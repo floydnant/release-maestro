@@ -80,8 +80,9 @@ settings approval. Declining either hook does not break allocation or cleanup. T
 
 Use `pnpm exec nx build metadata-engine` to build only the host sidecar.
 
-`make dev` also opens local debug endpoints for agent inspection. See
-[`inspect-running-app`](.agents/skills/inspect-running-app/SKILL.md) for attachment and profiling.
+For live UI inspection and screenshots, use [`inspect-running-app`](.agents/skills/inspect-running-app/SKILL.md)
+to attach to the Electron window that `make dev` opens. The Angular dev server supplies assets to
+Electron. Opening its URL in a browser leaves the renderer without Electron APIs or IPC.
 
 ## Commands
 

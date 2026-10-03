@@ -5,6 +5,9 @@ bundle with a renderer port, Electron CDP port, and Node inspector port. Slot ze
 and 5858. Later slots offset all three ports together. If any port in a slot is busy, the manager
 tries the next complete slot. Debug endpoints listen on loopback.
 
+The renderer port serves assets to Electron. For live UI inspection, attach to the Electron CDP
+port with [`inspect-running-app`](../.agents/skills/inspect-running-app/SKILL.md).
+
 The manager stores a manifest at `.release-maestro-instance.json` in the worktree and a locked,
 user-scoped registry under the home directory. The manifest holds a generated worktree ID, checkout
 identity, and a copy of its bundle. The registry owns the allocation. A branch change keeps the ID.
@@ -23,7 +26,7 @@ Run these from the worktree whose instance you want to manage.
 | `make dev-list`               | Show registered instances and unregistered worktree processes. `JSON=1` prints JSON.       |
 | `make dev-release`            | Release an idle allocation now. Refuses while holders are live.                            |
 | `make dev-reallocate`         | Give an idle instance a new bundle after a port conflict or a manual override.             |
-| `make dev-stop`               | Stop validated dev processes, direct local Nx dev servers, and orphaned E2E processes.     |
+| `make dev-stop`               | Stop validated dev and MCP processes, direct local Nx servers, and orphaned E2E processes. |
 | `make dev-recover`            | Reset a blocked registry after stopping live processes and inspecting quarantined copies.  |
 | `make dev-log`                | Read lifecycle events. `FOLLOW=1` follows; `JSON=1` prints JSON Lines.                     |
 | `make dev-instance-self-test` | Start two temporary worktrees and verify independent stacks and shutdown.                  |
