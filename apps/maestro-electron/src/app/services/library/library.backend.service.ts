@@ -1,4 +1,5 @@
 import { Observable } from 'rxjs'
+import { stat } from 'node:fs/promises'
 import {
     LibraryScanUpdate,
     MetadataPrescanUpdate,
@@ -25,7 +26,7 @@ export class LibraryBackendService {
                 let changed = 0
                 let newCount = 0
                 let errors = 0
-                let discoveryComplete = false
+                let prescanErrors = 0
                 let normalizationIssues = 0
 
                 await new Promise<void>((resolve, reject) => {
@@ -49,7 +50,7 @@ export class LibraryBackendService {
                                 })
                             } else if (update.phase == 'completed') {
                                 prescanCount = update.count
-                                discoveryComplete = update.errors == 0
+                                prescanErrors = update.errors
                             } else if (update.phase == 'itemError') {
                                 errors += 1
                                 subscriber.next(update)
@@ -108,7 +109,7 @@ export class LibraryBackendService {
                                 const openIssues = this.repository.ingestMetadata(
                                     update.metadata,
                                     fact,
-                                    new Date(),
+                                    new Date(Math.max(Date.now(), scanStartedAt.getTime())),
                                     extractorVersion,
                                 )
                                 ingested += 1
@@ -145,8 +146,30 @@ export class LibraryBackendService {
                 // scan must collect entities left behind even when it reads no files.
                 this.repository.removeUnusedCatalogEntities()
 
-                // Only a completed scan with error-free discovery can establish absence.
-                const missing = discoveryComplete ? this.repository.markNotSeenPresent(scanStartedAt) : 0
+                // A complete scan is needed to distinguish moves from copies in later batches.
+                // Failed/cancelled reads leave their discovery rows for the next scan to retry.
+                if (errors == 0 && prescanErrors == 0) {
+                    const moves = []
+                    for (const candidate of this.repository.findMovedSongCandidates(scanStartedAt)) {
+                        const absent = await pathIsAbsent(candidate.missing.path)
+                        if (abortSignal?.aborted) return
+                        if (absent) moves.push(candidate)
+                    }
+                    for (const candidate of moves) {
+                        this.repository.reconcileMovedSong(candidate)
+                        if (candidate.found.addedAt?.getTime() == scanStartedAt.getTime()) {
+                            newCount -= 1
+                            changed += 1
+                        }
+                    }
+                    if (moves.length > 0) {
+                        normalizationIssues = this.repository.countOpenIssuesForReadSongs(scanStartedAt)
+                        subscriber.next({ phase: 'normalization', normalizationIssues })
+                    }
+                }
+                // Retain the ADR 0003 guard: discovery errors are not proof of absence.
+                const missing = prescanErrors == 0 ? this.repository.markNotSeenPresent(scanStartedAt) : 0
+
                 subscriber.next({
                     phase: 'completed',
                     count: ingested,
@@ -190,5 +213,20 @@ export class LibraryBackendService {
                     complete: () => (terminalError ? reject(terminalError) : resolve()),
                 })
         })
+    }
+}
+
+/** An excluded but reachable original is a copy, not a move. Permission failures are inconclusive. */
+const pathIsAbsent = async (path: string): Promise<boolean> => {
+    try {
+        await stat(path)
+        return false
+    } catch (error) {
+        return (
+            typeof error == 'object' &&
+            error != null &&
+            'code' in error &&
+            (error.code == 'ENOENT' || error.code == 'ENOTDIR')
+        )
     }
 }
