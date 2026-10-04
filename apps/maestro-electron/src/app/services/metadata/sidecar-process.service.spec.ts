@@ -10,6 +10,8 @@ const worker = () =>
         stdin: new PassThrough(),
         stdout: new PassThrough(),
         stderr: new PassThrough(),
+        exitCode: null as number | null,
+        signalCode: null as NodeJS.Signals | null,
         kill: jest.fn(),
     })
 
@@ -32,4 +34,31 @@ it('fails pending requests on a broken pipe and ignores the old worker exiting a
     second.stdout.write(JSON.stringify(response) + '\n')
     await expect(ping.done).resolves.toEqual(response)
     sidecar.stop()
+})
+
+it.each<[{ exitCode: number | null; signalCode: NodeJS.Signals | null }]>([
+    [{ exitCode: 1, signalCode: null }],
+    [{ exitCode: null, signalCode: 'SIGKILL' }],
+])('rejects old requests when the worker exits before its streams close (%o)', async exit => {
+    const oldChild = worker()
+    const newChild = worker()
+    mockSpawn.mockReturnValueOnce(oldChild).mockReturnValueOnce(newChild)
+    const service = new SidecarProcessService('metadata-engine')
+
+    const first = service.startRequest('scan', {})
+    const firstRejection = expect(first.done).rejects.toThrow('exited before its streams closed')
+    // Node sets either exitCode or signalCode before 'close' after stdio drains.
+    oldChild.exitCode = exit.exitCode
+    oldChild.signalCode = exit.signalCode
+
+    const replacement = service.startRequest('cancel', { requestId: first.id })
+    await firstRejection
+
+    oldChild.stdout.end()
+    oldChild.stderr.end()
+    oldChild.emit('close', exit.exitCode, exit.signalCode)
+    newChild.stdout.write(`${JSON.stringify({ type: 'response', id: replacement.id, ok: true })}\n`)
+    await expect(replacement.done).resolves.toMatchObject({ ok: true })
+
+    service.stop()
 })

@@ -2,6 +2,7 @@ import { ChildProcessWithoutNullStreams, spawn } from 'child_process'
 import { randomUUID } from 'crypto'
 import { createInterface, Interface } from 'readline'
 import {
+    diagnosticEntry,
     MetadataEvent,
     MetadataMethod,
     MetadataRequest,
@@ -10,7 +11,6 @@ import {
 } from '@release-maestro/core'
 import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { createMainLogger, isDebugLoggingEnabled, writeDiagnosticEntry } from '../../logging/logger'
-import { diagnosticEntry } from '@release-maestro/core'
 
 const log = createMainLogger('metadata-worker')
 
@@ -42,8 +42,19 @@ export class SidecarProcessService {
     constructor(private readonly binaryPath: string) {}
 
     private ensureStarted(): ChildProcessWithoutNullStreams {
-        if (this.process && this.process.exitCode == null && !this.process.killed) {
+        if (
+            this.process &&
+            this.process.exitCode == null &&
+            this.process.signalCode == null &&
+            !this.process.killed
+        ) {
             return this.process
+        }
+
+        // 'exit' can precede 'close'. A new request may arrive while the old
+        // streams still drain, so settle its requests before replacing the child.
+        if (this.process) {
+            this.handleExit(this.process, new Error('metadata-engine exited before its streams closed'))
         }
 
         const child = spawn(
@@ -116,7 +127,7 @@ export class SidecarProcessService {
                 return
             }
         } catch {
-            // Panic output and older workers can write plain stderr. The shared sanitizer removes paths.
+            // Panic output and older workers can write plain stderr. Only record its length.
         }
         log.warn('worker.stderr.unstructured', { lineLength: line.length })
     }
@@ -156,9 +167,8 @@ export class SidecarProcessService {
         this.stderrReadline = null
         this.process = null
 
-        if (this.pending.size > 0) {
-            log.error('worker.request.interrupted', error, { pendingRequests: this.pending.size })
-        }
+        if (this.pending.size === 0) return
+        log.error('worker.request.interrupted', error, { pendingRequests: this.pending.size })
 
         // Fail any in-flight requests so callers don't hang forever.
         for (const [, pending] of this.pending) pending.reject(error)
