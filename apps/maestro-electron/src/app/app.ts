@@ -7,6 +7,9 @@ import { developmentAppName, rendererAppName, rendererAppPort } from './constant
 import { nativeWindowBackgroundColor } from './design-tokens.generated'
 import { configurePermissionPolicy } from './permissions'
 import { openUrlInNativeBrowser } from './external-url'
+import { createMainLogger } from './logging/logger'
+
+const log = createMainLogger('app')
 
 const isSameWebOrigin = (url: string, currentUrl: string) => {
     try {
@@ -57,7 +60,7 @@ export default class App {
         try {
             await App.initializeServices()
         } catch (error) {
-            console.error('Failed to initialize services:', error)
+            log.error('services.initialize.failed', error)
         }
 
         if (rendererAppName) {
@@ -81,7 +84,7 @@ export default class App {
             const { LibraryScanService } = await import('./services/library/library-scan.service')
             const scanService = await diContainer.get(LibraryScanService)
             await scanService.startScan('startup')
-        })().catch(error => console.error('Failed to start library startup scan:', error))
+        })().catch(error => log.error('library.startup-scan.failed', error))
     }
 
     private static async initializeServices() {
@@ -94,7 +97,7 @@ export default class App {
         await diContainer.get(DatabaseClient)
         await diContainer.get(SettingsBackendService)
 
-        console.log('Services initialized successfully')
+        log.info('services.initialize.completed')
     }
 
     private static onActivate() {

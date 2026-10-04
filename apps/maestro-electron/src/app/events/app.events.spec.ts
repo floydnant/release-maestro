@@ -56,7 +56,10 @@ describe.each([
         try {
             await handler()
             await starting
-            expect(report).toHaveBeenCalledWith(expect.any(String), failure)
+            expect(report).toHaveBeenCalledWith(
+                '[main:ipc] ipc.cancel.failed',
+                expect.objectContaining({ provider: provide.name, errorMessage: failure.message }),
+            )
         } finally {
             report.mockRestore()
         }
@@ -89,7 +92,7 @@ describe('open-url IPC boundary', () => {
         async url => {
             await openUrlHandler({}, url)
             expect(openExternal).not.toHaveBeenCalled()
-            expect(console.warn).toHaveBeenCalledWith(expect.any(String), url)
+            expect(console.warn).toHaveBeenCalledWith('[main:external-url] external-url.refused', {})
         },
     )
 })

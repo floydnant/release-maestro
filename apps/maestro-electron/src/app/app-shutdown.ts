@@ -1,3 +1,6 @@
+import { createMainLogger } from './logging/logger'
+
+const log = createMainLogger('app-shutdown')
 const SHUTDOWN_TIMEOUT_MS = 10_000
 
 let cleanup: Promise<void> | null = null
@@ -9,11 +12,12 @@ export function cleanupApplication(): Promise<void> {
 }
 
 async function waitForCleanup(): Promise<void> {
+    log.info('app.cleanup.started')
     let step = 'loading the DI container'
     let timer: ReturnType<typeof setTimeout> | undefined
     const deadline = new Promise<void>(resolve => {
         timer = setTimeout(() => {
-            console.error(`Shutdown timed out after ${SHUTDOWN_TIMEOUT_MS}ms while ${step}`)
+            log.errorEvent('app.cleanup.timed-out', { timeoutMs: SHUTDOWN_TIMEOUT_MS, step })
             resolve()
         }, SHUTDOWN_TIMEOUT_MS)
     })
@@ -23,7 +27,8 @@ async function waitForCleanup(): Promise<void> {
                 step = current
             }),
         )
-        .catch(error => console.error('Error during cleanup:', error))
+        .then(() => log.info('app.cleanup.completed'))
+        .catch(error => log.error('app.cleanup.failed', error))
 
     // Only release the quit request. Skipping a stalled hook could close a dependency it still uses.
     try {

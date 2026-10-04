@@ -271,6 +271,9 @@ importers:
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(@types/better-sqlite3@9.6.0)(better-sqlite3@13.2.0)
+      electron-log:
+        specifier: 5.4.4
+        version: 5.4.4
       env-paths:
         specifier: 4.0.0
         version: 4.0.0
@@ -4863,6 +4866,10 @@ packages:
   electron-is-dev@3.0.1:
     resolution: {integrity: sha512-8TjjAh8Ec51hUi3o4TaU0mD3GMTOESi866oRNavj9A3IQJ7pmv+MJVmdZBFGw4GFT36X7bkqnuDNYvkQgvyI8Q==}
     engines: {node: '>=18'}
+
+  electron-log@5.4.4:
+    resolution: {integrity: sha512-istWgaXjBfURBSS8LWVW9C3jsc6+ac+tY1lXrQEOTp0lVj+a4OlO1Tmqb36GgnEUDv92DGC9VI1HNXwJinWpgA==}
+    engines: {node: '>= 14'}
 
   electron-publish@26.18.1:
     resolution: {integrity: sha512-VlAkMx9kgPP/TGn5q5sgCSYwKtMUXBGhXT2XwFi3p3lMJZDgCIWErikWBaI6tJg8PbMeXZ6vK1eR2+DzcZsb5w==}
@@ -12335,6 +12342,8 @@ snapshots:
       electron-is-dev: 3.0.1
 
   electron-is-dev@3.0.1: {}
+
+  electron-log@5.4.4: {}
 
   electron-publish@26.18.1(supports-color@8.1.1):
     dependencies:

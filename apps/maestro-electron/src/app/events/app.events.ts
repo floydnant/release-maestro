@@ -23,6 +23,9 @@ import { LibraryScanService } from '../services/library/library-scan.service'
 import { MetadataBackendService } from '../services/metadata/metadata.backend.service'
 import { SettingsBackendService } from '../services/settings.backend.service'
 import type { InjectionToken } from '../utils/dependency-injection.util'
+import { createMainLogger } from '../logging/logger'
+
+const log = createMainLogger('ipc')
 
 const ipc = asAppIpcMain(ipcMain)
 
@@ -32,7 +35,7 @@ async function cancelExisting(token: InjectionToken<{ cancel(): void }>): Promis
         const service = await diContainer.getExisting(token)
         service?.cancel()
     } catch (error) {
-        console.error(`Failed to cancel '${token.name}':`, error)
+        log.error('ipc.cancel.failed', error, { provider: token.name })
     }
 }
 
@@ -84,7 +87,7 @@ ipc.handle('load-feed', async (_event, { index, count, excludedIds }) => {
     const feedService = await diContainer.get(FeedBackendService)
 
     return await feedService.loadFeed(index, count, excludedIds).catch(err => {
-        console.error('Error loading feed:', err)
+        log.error('feed.load.failed', err)
 
         if (err instanceof Error) {
             return {
@@ -107,7 +110,7 @@ ipc.handle('has-feed', async () => {
     const feedService = await diContainer.get(FeedBackendService)
 
     return await feedService.hasFeed().catch(err => {
-        console.error('Error checking if feed exists:', err)
+        log.error('feed.exists-check.failed', err)
         return false
     })
 })

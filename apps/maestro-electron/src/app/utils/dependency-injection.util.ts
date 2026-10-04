@@ -1,5 +1,7 @@
+import { createMainLogger } from '../logging/logger'
 import { DiProviderNotFoundException } from './dependency-injection.exceptions'
 
+const log = createMainLogger('dependency-injection')
 const PROVIDER_INIT_TIMEOUT_MS = 30_000
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -72,22 +74,20 @@ export class DiContainer {
      */
     async get<TValue extends object>(injectionToken: InjectionToken<TValue>): Promise<TValue> {
         if (this.config.debugLogs) {
-            console.group(`Retrieving '${injectionToken.name}'`)
+            log.debug('di.resolve.started', { provider: injectionToken.name })
         }
 
         // check current scope's cache
         const cachedValue = this.getExisting(injectionToken)
         if (cachedValue) {
             if (this.config.debugLogs) {
-                console.debug(`Found cached value for '${injectionToken.name}'`)
-                console.groupEnd()
+                log.debug('di.resolve.cached', { provider: injectionToken.name })
             }
 
             return cachedValue
         }
 
         if (this.teardownStarted) {
-            if (this.config.debugLogs) console.groupEnd()
             throw new Error(`Cannot initialize '${injectionToken.name}' during teardown`)
         }
 
@@ -98,16 +98,10 @@ export class DiContainer {
             const initialization = Promise.resolve().then(() => this.initProvider(provider))
             this.instances.set(injectionToken, initialization)
 
-            try {
-                const instance = await initialization
-                this.initializationOrder.add(injectionToken)
-                return instance
-            } finally {
-                if (this.config.debugLogs) console.groupEnd()
-            }
+            const instance = await initialization
+            this.initializationOrder.add(injectionToken)
+            return instance
         }
-
-        if (this.config.debugLogs) console.groupEnd()
 
         throw new DiProviderNotFoundException(injectionToken)
     }
@@ -125,7 +119,7 @@ export class DiContainer {
         if (isValueProvider(provider)) return provider.useValue
 
         const token = provider.provide
-        if (this.config.debugLogs) console.group(`Instantiating '${token.name}'`)
+        if (this.config.debugLogs) log.debug('di.provider.initialize.started', { provider: token.name })
 
         let timer: ReturnType<typeof setTimeout> | undefined
         let timedOut = false
@@ -158,11 +152,14 @@ export class DiContainer {
         try {
             return await Promise.race([work, timeout])
         } catch (error) {
+            log.error('di.provider.initialize.failed', error, { provider: token.name, timedOut })
             if (timedOut) {
                 // A timeout cannot cancel the factory. Keep retries from creating a second instance
                 // until the abandoned attempt settles and any late resource has been released.
                 void work
-                    .catch(error => console.error(`Late initialization of '${token.name}' failed:`, error))
+                    .catch(error =>
+                        log.error('di.provider.late-initialize.failed', error, { provider: token.name }),
+                    )
                     .finally(() => this.instances.delete(token))
             } else {
                 this.instances.delete(token)
@@ -170,7 +167,6 @@ export class DiContainer {
             throw error
         } finally {
             clearTimeout(timer)
-            if (this.config.debugLogs) console.groupEnd()
         }
     }
 
@@ -186,7 +182,7 @@ export class DiContainer {
         if (provider) return provider as Provider<InjectionToken<TValue>>
 
         if (this.config.debugLogs) {
-            console.debug(`No provider for '${injectionToken.name}' in the current scope`)
+            log.debug('di.provider.missing', { provider: injectionToken.name })
         }
 
         return undefined
@@ -197,20 +193,16 @@ export class DiContainer {
 
         if (existingProviderIndex == -1) {
             if (this.config.debugLogs) {
-                console.debug(
-                    `Tried overriding '${provider.provide.name}' but no existing provider was found. Adding`,
-                    provider,
-                    'instead.',
-                )
+                log.debug('di.provider.override-added', { provider: provider.provide.name })
             }
 
             this.config.providers.unshift(provider)
             return this
         }
 
-        const [originalProvider] = this.config.providers.splice(existingProviderIndex, 1, provider)
+        this.config.providers.splice(existingProviderIndex, 1, provider)
         if (this.config.debugLogs) {
-            console.debug('Overridden provider', originalProvider, 'with', provider)
+            log.debug('di.provider.overridden', { provider: provider.provide.name })
         }
 
         return this
@@ -218,7 +210,7 @@ export class DiContainer {
 
     async destroy(injectionToken: InjectionToken<object>): Promise<void> {
         if (this.config.debugLogs) {
-            console.debug(`Destroying '${injectionToken.name}'`)
+            log.debug('di.provider.destroy.started', { provider: injectionToken.name })
         }
 
         let instance: object | undefined
@@ -240,12 +232,12 @@ export class DiContainer {
                 await instance[PROVIDER_DESTROY]()
             }
         } catch (error) {
-            console.error(`Failed to destroy '${token.name}':`, error)
+            log.error('di.provider.destroy.failed', error, { provider: token.name })
         }
     }
 
     async destroyAll(onProgress?: (step: string) => void): Promise<void> {
-        if (this.config.debugLogs) console.group('Destroying all instances')
+        if (this.config.debugLogs) log.debug('di.destroy-all.started')
 
         // The live iterator also visits dependencies requested while a factory is still running.
         for (const [token, initialization] of this.instances) {
@@ -265,11 +257,11 @@ export class DiContainer {
                 try {
                     await fn()
                 } catch (error) {
-                    console.error('Error during global cleanup:', error)
+                    log.error('di.cleanup.failed', error)
                 }
             }),
         )
 
-        if (this.config.debugLogs) console.groupEnd()
+        if (this.config.debugLogs) log.debug('di.destroy-all.completed')
     }
 }
