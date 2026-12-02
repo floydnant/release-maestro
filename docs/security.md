@@ -93,10 +93,12 @@ establish safety.
 Nx and other build tools still pin vulnerable dependency versions. Exact-version overrides in
 `pnpm-workspace.yaml` select Axios 1.20.0, brace-expansion 5.0.12, smol-toml 1.9.1,
 follow-redirects 1.16.2, Undici 7.30.1, basic-ftp 6.2.1, esbuild 0.25.0,
-serialize-javascript 7.1.4, Zod 4.6.6, Glob 14.0.2, and Minimatch 11.0.1.
+serialize-javascript 7.1.4, Zod 4.6.6, Glob 14.0.6, and Minimatch 11.0.9.
 The Angular build package now uses fixed Vite 8.3.5, so its override was removed.
-Minimatch 9 and 10 use exact-version overrides to 11.0.1. Legacy versions 3 and 5 remain
+Minimatch 9 and 10 use exact-version overrides to 11.0.9. Legacy versions 3 and 5 remain
 on their upstream ranges because overriding them produced an empty fixture archive.
+Exact-version overrides also select cross-spawn 7.1.0, tar 8.0.2, terser 5.51.3, and ws 8.23.0.
+The tar override crosses a major version and requires maintainer review of packaging compatibility.
 Remove an override when upstream uses a fixed version.
 
 GitHub [withdrew GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
