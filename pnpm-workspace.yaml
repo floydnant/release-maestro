@@ -88,12 +88,14 @@ overrides:
     undici@7.29.0: 7.30.1
     esbuild@0.18.20: 0.25.0
     serialize-javascript@6.0.2: 7.1.4
-    glob@10.5.0: 14.0.2
-    glob@13.0.6: 14.0.2
-    minimatch@10.2.5: 11.0.1
-    minimatch@9.0.9: 11.0.1
+    glob@10.5.0: 14.0.6
+    glob@13.0.6: 14.0.6
+    minimatch@10.2.5: 11.0.9
+    minimatch@9.0.9: 11.0.9
     cross-spawn@7.0.6: 7.1.0
     tar@7.5.22: 8.0.2
+    terser@5.51.2: 5.51.3
     ws@8.22.1: 8.23.0
 patchedDependencies:
     '@spartan-ng/brain@1.10.1': patches/@spartan-ng__brain@1.10.1.patch
+    node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
