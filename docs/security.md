@@ -98,8 +98,9 @@ The Angular build package now uses fixed Vite 8.3.5, so its override was removed
 Minimatch 9 and 10 use exact-version overrides to 11.0.9. Legacy versions 3 and 5 remain
 on their upstream ranges because overriding them produced an empty fixture archive.
 Exact-version overrides also select cross-spawn 7.1.0, tar 8.0.2, terser 5.51.3, and ws 8.23.0.
-The tar override crosses a major version. Tar 8 does not return the extraction stream that
-node-gyp expects, so this candidate must not merge until that compatibility blocker is resolved.
+The tar override crosses a major version. A local node-gyp 12.4.0 patch passes the downloaded
+header iterable to tar 8 while preserving the checksum pipeline and extraction filter.
+The repository tools suite verifies header extraction and rejection of incorrect checksums.
 Remove an override when upstream uses a fixed version.
 
 GitHub [withdrew GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)

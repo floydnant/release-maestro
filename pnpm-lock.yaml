@@ -202,6 +202,7 @@ overrides:
 
 patchedDependencies:
   '@spartan-ng/brain@1.10.1': 8c70e8704c6b76203f2bb985bb1fd987f46181e0a4a425a6b1c4ef999456c645
+  node-gyp@12.4.0: f60730dec7a1fb8e604940589890ff70b225f9ca149958a450f3e491f55d190e
 
 importers:
 
@@ -9255,7 +9256,7 @@ snapshots:
       debug: 4.4.3(supports-color@8.1.1)
       node-abi: 4.40.0
       node-api-version: 0.2.1
-      node-gyp: 12.4.0
+      node-gyp: 12.4.0(patch_hash=f60730dec7a1fb8e604940589890ff70b225f9ca149958a450f3e491f55d190e)
       read-binary-file-arch: 1.0.6(supports-color@8.1.1)
     transitivePeerDependencies:
       - supports-color
@@ -14031,7 +14032,7 @@ snapshots:
       detect-libc: 2.1.2
     optional: true
 
-  node-gyp@12.4.0:
+  node-gyp@12.4.0(patch_hash=f60730dec7a1fb8e604940589890ff70b225f9ca149958a450f3e491f55d190e):
     dependencies:
       env-paths: 2.2.1
       exponential-backoff: 3.1.3
