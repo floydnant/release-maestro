@@ -52,7 +52,11 @@ for (const corruptChecksum of [false, true]) {
                         `--dist-url=http://127.0.0.1:${server.address().port}`,
                         `--devdir=${join(root, 'cache')}`,
                     ],
-                    { env: { ...process.env, NO_PROXY: '127.0.0.1' } },
+                    {
+                        env: { ...process.env, NO_PROXY: '127.0.0.1' },
+                        timeout: 10000,
+                        killSignal: 'SIGKILL',
+                    },
                 )
                 let output = ''
                 child.stdout.on('data', data => {
