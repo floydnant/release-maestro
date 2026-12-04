@@ -73,7 +73,7 @@ and have no dependency-submission write permission. This supplies the transitive
 GitHub's current graph. Submitted dependencies
 receive [Dependabot alerts and security updates](https://docs.github.com/en/rest/dependency-graph/dependency-submission). `.github/dependabot.yml` groups security updates
 for npm, Cargo, and GitHub Actions. Security updates are triggered by alerts rather than the
-weekly version-update schedule or the daily OSV scan. Dependabot cannot fix every OSV finding, exact
+scheduled version-update checks or the daily OSV scan. Dependabot cannot fix every OSV finding, exact
 upstream pin, or advisory without a patch. [Automated remediation](#automated-remediation) retries
 the remaining npm findings; other findings need maintainer follow-up. Fix PRs run normal CI and are
 reviewed before merging. GitHub's documented pnpm support currently ends at v10; this repository
@@ -284,7 +284,30 @@ existing required PR comparison or release publication gate.
 PR runs use `make security-runtimes INVENTORY_ONLY=1`. They publish the same freshness findings in
 an artifact and job summary, and fail on missing or unknown inventory. They do not fail on freshness
 findings, including newly introduced stale runtimes. Main pushes, schedules, and manual runs fail on
-both. This mode does not clear findings or grant exceptions.
+inventory errors and overdue freshness reviews. Supported runtime updates have a seven-day grace
+period from the earliest newer upstream release. This is an upstream freshness deadline, independent
+of pnpm's three-day quarantine, which starts at npm publication. A late Playwright or Puppeteer
+package can therefore become eligible after that deadline; an overdue review can mean no eligible
+package exists, rather than a missed merge. The seven days budget for quarantine and PR verification
+when publication is prompt, but do not guarantee four days to review an eligible npm update.
+Reports mark these `update-pending` and include `updateDueAt`.
+Subsequent releases do not reset the deadline. Unsupported Electron lines get no grace.
+Invalid release dates fail as unknown inventory. Chrome release history is fetched only for stale
+browser declarations. A history outage or a missing matching release date preserves the declared
+browser inventory and reports a freshness review with `timingUnavailable`, granting no grace.
+That review fails main freshness enforcement but does not fail PR inventory-only checks.
+Electron dates come from its release feed; Chrome
+Stable dates come from Google's [VersionHistory API](https://developer.chrome.com/docs/web-platform/versionhistory/guide),
+using Stable history across platforms alongside the existing Chrome for Testing comparison. This is still
+package declaration coverage, not cross-platform binary attestation. Confirmed vulnerabilities remain
+subject to the independent advisory gate and security review; freshness grace does not accept them.
+This mode does not clear findings or grant exceptions.
+
+Dependabot checks npm every day at 07:00 UTC, including weekends, retaining the three-day cooldown.
+Browser runtime packages (`electron`, `playwright*`, `@playwright/*`, `puppeteer*`, `@puppeteer/*`)
+have a separate minor/patch version-update group. Other npm groups share the daily schedule because
+Dependabot does not allow overlapping root npm entries. GitHub Actions and Cargo remain weekly.
+Dependabot proposes PRs; passing CI and review are still required before merge.
 
 The inventory describes package declarations, not binary attestation. It does not prove that a
 cached or custom browser executable matches its package, inspect a running CDP endpoint, or establish

@@ -16,11 +16,14 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 export const sources = {
     electron: 'https://releases.electronjs.org/releases.json',
     chrome: 'https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json',
+    chromeHistory:
+        'https://versionhistory.googleapis.com/v1/chrome/platforms/all/channels/stable/versions/all/releases?pageSize=1000',
 }
 const runtimePackages = ['electron', 'playwright-core', 'puppeteer-core']
 const requiredRuntimePackages = new Set(['electron', 'playwright-core'])
 const supportedElectronMajorCount = 3
 const hour = 60 * 60 * 1000
+const updateGrace = 7 * 24 * hour // Upstream freshness deadline; npm quarantine has its own clock.
 const maxChromeFeedAge = 48 * hour
 const maxChromeFeedClockSkew = hour
 
@@ -74,7 +77,26 @@ const fetchUpstream = async (fetchJson, now) => {
     const [electronFeed, chromeFeed] = results.map(result => result.value)
     const electron = parseElectronReleases(electronFeed)
     const chrome = parseChromeStable(chromeFeed, now)
-    return { electron, chrome: chrome.version, chromeFeedTimestamp: chrome.timestamp }
+    return { electron, chrome: chrome.version, chromeFeedTimestamp: chrome.timestamp, now }
+}
+
+// Release timing is optional assessment data, independent of the browser inventory.
+const fetchChromeHistory = async fetchJson => {
+    const releases = []
+    let url = sources.chromeHistory
+    const seen = new Set()
+    while (url) {
+        if (seen.has(url)) throw new Error('Repeated Chrome history page')
+        seen.add(url)
+        const page = await fetchJson(url)
+        if (!Array.isArray(page.releases) || !page.releases.length)
+            throw new Error('Missing Chrome release history')
+        releases.push(...page.releases)
+        url = page.nextPageToken
+            ? `${sources.chromeHistory}&pageToken=${encodeURIComponent(page.nextPageToken)}`
+            : null
+    }
+    return releases
 }
 
 // Declared browsers
@@ -141,7 +163,7 @@ const supportedElectronLines = electronReleases => {
 
 // Older Electron lines can backport Chromium fixes. Require the current patch on that Electron line,
 // and escalate unsupported lines, rather than guessing CVE applicability.
-const assessElectron = (runtime, electronReleases) => {
+const assessElectron = (runtime, electronReleases, now) => {
     const latest = supportedElectronLines(electronReleases).get(majorOf(runtime.packageVersion))
     if (!latest)
         return {
@@ -149,31 +171,81 @@ const assessElectron = (runtime, electronReleases) => {
             status: 'review-required',
             reason: 'Electron line is outside the latest three stable majors',
         }
+    const status = latest.version === runtime.packageVersion ? 'current' : 'review-required'
+    const newer = electronReleases.filter(
+        release =>
+            majorOf(release.version) === majorOf(runtime.packageVersion) &&
+            compareVersions(release.version, runtime.packageVersion) > 0,
+    )
     return {
         ...runtime,
-        status: latest.version === runtime.packageVersion ? 'current' : 'review-required',
+        ...freshness(
+            status,
+            newer.map(release => release.fullDate),
+            now,
+        ),
         latestPackageVersion: latest.version,
         reason: 'Electron patch freshness; Chromium CVE applicability requires upstream backport evidence',
     }
 }
 
-const assessBrowser = (runtime, chrome) => ({
-    ...runtime,
-    status: compareVersions(runtime.browserVersion, chrome) < 0 ? 'review-required' : 'current',
-    latestBrowserVersion: chrome,
-    reason: 'Bundled Chrome compared with Chrome for Testing Stable; freshness is not a CVE verdict',
-})
+// Use the earliest newer release, so a succession of releases cannot postpone an overdue update.
+const freshness = (status, dates, now) => {
+    if (status === 'current') return { status }
+    const times = dates.map(date => {
+        // Date.parse normalizes impossible calendar dates, such as November 31.
+        const match =
+            typeof date === 'string' && date.match(/^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/)
+        const time = Date.parse(date)
+        if (!match || !Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== match[1])
+            throw new Error('Missing or invalid upstream release time')
+        return time
+    })
+    if (!times.length || times.some(time => !Number.isFinite(time) || time > now.getTime()))
+        throw new Error('Missing or invalid upstream release time')
+    const updateDueAt = new Date(Math.min(...times) + updateGrace).toISOString()
+    return { status: now < new Date(updateDueAt) ? 'update-pending' : status, updateDueAt }
+}
 
-export const assessRuntime = (runtime, { chrome, electron }) => {
+const assessBrowser = (runtime, { chrome, releases, timingError, now }) => {
+    const status = compareVersions(runtime.browserVersion, chrome) < 0 ? 'review-required' : 'current'
+    const newer = (releases ?? []).filter(
+        release =>
+            compareVersions(release.version, runtime.browserVersion) > 0 &&
+            compareVersions(release.version, chrome) <= 0,
+    )
+    return {
+        ...runtime,
+        ...(status !== 'current' && (!newer.length || timingError)
+            ? { status, timingUnavailable: timingError ?? 'No matching Chrome Stable release date' }
+            : freshness(
+                  status,
+                  newer.map(release => release.serving?.startTime),
+                  now,
+              )),
+        latestBrowserVersion: chrome,
+        reason: 'Bundled Chrome compared with Chrome for Testing Stable; freshness is not a CVE verdict',
+    }
+}
+
+export const assessRuntime = (runtime, upstream) => {
     parseVersion(runtime.browserVersion)
-    return runtime.package === 'electron' ? assessElectron(runtime, electron) : assessBrowser(runtime, chrome)
+    return runtime.package === 'electron'
+        ? assessElectron(runtime, upstream.electron, upstream.now ?? new Date())
+        : assessBrowser(runtime, { ...upstream, now: upstream.now ?? new Date() })
 }
 
 // Report
 
 // A failure for one locked version is recorded against it, and the remaining versions are still
 // inventoried. The caller treats a thrown error as unknown coverage for the whole inventory.
-const inventoryRuntimes = (directory, lockfile, upstream) => {
+const inventoryRuntimes = async (directory, lockfile, upstream, fetchJson) => {
+    let historyPromise
+    const history = () =>
+        (historyPromise ??= fetchChromeHistory(fetchJson).then(
+            releases => ({ releases }),
+            error => ({ timingError: error.message }),
+        ))
     const storeEntries = readdirSync(join(directory, 'node_modules/.pnpm'))
     const runtimes = []
     const errors = []
@@ -188,8 +260,15 @@ const inventoryRuntimes = (directory, lockfile, upstream) => {
                         ? electronBrowsers(version, upstream.electron)
                         : installedBrowsers(directory, storeEntries, name, version)
                 // Assess every browser before recording any, so a version is inventoried whole or not at all.
+                const needsHistory =
+                    name !== 'electron' &&
+                    browsers.some(browser => compareVersions(browser.browserVersion, upstream.chrome) < 0)
+                const timing = needsHistory ? await history() : {}
                 const assessed = browsers.map(browser =>
-                    assessRuntime({ package: name, packageVersion: version, ...browser }, upstream),
+                    assessRuntime(
+                        { package: name, packageVersion: version, ...browser },
+                        { ...upstream, ...timing },
+                    ),
                 )
                 runtimes.push(...assessed)
             } catch (error) {
@@ -219,14 +298,16 @@ export const checkRuntimes = async ({
         const lockfile = readLockfile(directory)
         const upstream = await fetchUpstream(fetchJson, now)
         report.chromeFeedTimestamp = upstream.chromeFeedTimestamp
-        Object.assign(report, inventoryRuntimes(directory, lockfile, upstream))
+        Object.assign(report, await inventoryRuntimes(directory, lockfile, upstream, fetchJson))
     } catch (error) {
         report.errors.push(error.message)
     }
     report.status =
-        report.errors.length || report.runtimes.some(r => r.status !== 'current')
+        report.errors.length || report.runtimes.some(r => r.status === 'review-required')
             ? 'review-required'
-            : 'current'
+            : report.runtimes.some(r => r.status === 'update-pending')
+              ? 'update-pending'
+              : 'current'
 
     const output = join(directory, 'dist/security')
     mkdirSync(output, { recursive: true })
@@ -236,22 +317,25 @@ export const checkRuntimes = async ({
 
 // Gate policy. Unknown coverage (any inventory error) fails every run. PR runs pass `inventoryOnly`:
 // they report every freshness review, including newly introduced stale runtimes, without failing on
-// them. Main, scheduled, and manual runs also fail on freshness reviews.
+// them. Main, scheduled, and manual runs fail on overdue reviews, allowing pending updates.
 export const runtimeGateFailed = (report, { inventoryOnly }) =>
-    report.errors.length > 0 || (!inventoryOnly && report.status !== 'current')
+    report.errors.length > 0 || (!inventoryOnly && report.status === 'review-required')
 
 export const describeRuntime = runtime =>
     `${runtime.status.toUpperCase()} ${runtime.package}@${runtime.packageVersion}: ` +
-    `${runtime.browser} ${runtime.browserVersion}${runtime.node ? `, Node ${runtime.node}` : ''}`
+    `${runtime.browser} ${runtime.browserVersion}${runtime.node ? `, Node ${runtime.node}` : ''}` +
+    (runtime.updateDueAt ? `; update due ${runtime.updateDueAt}` : '') +
+    (runtime.timingUnavailable ? `; release timing unavailable: ${runtime.timingUnavailable}` : '')
 
 export const stepSummary = (report, { inventoryOnly }) => {
-    const reviews = report.runtimes.filter(runtime => runtime.status !== 'current').length
+    const reviews = report.runtimes.filter(runtime => runtime.status === 'review-required').length
+    const pending = report.runtimes.filter(runtime => runtime.status === 'update-pending').length
     const enforcement = inventoryOnly
         ? 'This PR reports freshness findings. Main and scheduled scans enforce them.'
         : 'This run enforces freshness findings.'
     return (
         `Runtime inventory: ${reviews} freshness reviews, ${report.errors.length} inventory errors. ` +
-        `See the runtime-security artifact.\n${enforcement}\n`
+        `${pending} updates pending within the seven-day grace period. See the runtime-security artifact.\n${enforcement}\n`
     )
 }
 

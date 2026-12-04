@@ -122,7 +122,8 @@ for dependency inventories. See [security checks](security.md) for setup, CI, an
 `make security-runtimes` separately inventories locked Electron, Playwright, and Puppeteer browser
 declarations against current upstream releases. A review-required result is not a confirmed CVE.
 PRs use `make security-runtimes INVENTORY_ONLY=1` to report freshness reviews and fail on unknown
-inventory. Main and scheduled scans use the full freshness check.
+inventory. Main and scheduled scans enforce a seven-day upstream update grace period.
+Unsupported Electron lines get no grace. See `docs/security.md` for release timing and quarantine.
 The tools suite covers runtime freshness, missing inventories, stale feeds, and network failures.
 
 Production packaging is cached. The launcher resolves electron-builder's unpacked layout on macOS,
