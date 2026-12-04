@@ -81,20 +81,18 @@ const fetchUpstream = async (fetchJson, now) => {
 }
 
 // Release timing is optional assessment data, independent of the browser inventory.
-const fetchChromeHistory = async fetchJson => {
+const fetchChromeHistory = async (fetchJson, browserVersion, stableVersion) => {
+    const requestUrl = `${sources.chromeHistory}&filter=${encodeURIComponent(`version>${browserVersion},version<=${stableVersion}`)}`
     const releases = []
-    let url = sources.chromeHistory
+    let url = requestUrl
     const seen = new Set()
     while (url) {
         if (seen.has(url)) throw new Error('Repeated Chrome history page')
         seen.add(url)
         const page = await fetchJson(url)
-        if (!Array.isArray(page.releases) || !page.releases.length)
-            throw new Error('Missing Chrome release history')
+        if (!Array.isArray(page.releases)) throw new Error('Missing Chrome release history')
         releases.push(...page.releases)
-        url = page.nextPageToken
-            ? `${sources.chromeHistory}&pageToken=${encodeURIComponent(page.nextPageToken)}`
-            : null
+        url = page.nextPageToken ? `${requestUrl}&pageToken=${encodeURIComponent(page.nextPageToken)}` : null
     }
     return releases
 }
@@ -214,15 +212,20 @@ const assessBrowser = (runtime, { chrome, releases, timingError, now }) => {
             compareVersions(release.version, runtime.browserVersion) > 0 &&
             compareVersions(release.version, chrome) <= 0,
     )
+    const dates = newer.map(release => release.serving?.startTime)
+    const presentDates = dates.filter(date => date != null)
+    // Validate supplied dates even when another entry lacks timing. Missing data cannot hide malformed data.
+    const assessment = presentDates.length ? freshness(status, presentDates, now) : { status }
+    const timingUnavailable =
+        timingError ??
+        (!newer.length
+            ? 'No matching Chrome Stable release date'
+            : dates.length !== presentDates.length
+              ? 'Missing Chrome Stable release timestamp'
+              : null)
     return {
         ...runtime,
-        ...(status !== 'current' && (!newer.length || timingError)
-            ? { status, timingUnavailable: timingError ?? 'No matching Chrome Stable release date' }
-            : freshness(
-                  status,
-                  newer.map(release => release.serving?.startTime),
-                  now,
-              )),
+        ...(status !== 'current' && timingUnavailable ? { status, timingUnavailable } : assessment),
         latestBrowserVersion: chrome,
         reason: 'Bundled Chrome compared with Chrome for Testing Stable; freshness is not a CVE verdict',
     }
@@ -240,12 +243,18 @@ export const assessRuntime = (runtime, upstream) => {
 // A failure for one locked version is recorded against it, and the remaining versions are still
 // inventoried. The caller treats a thrown error as unknown coverage for the whole inventory.
 const inventoryRuntimes = async (directory, lockfile, upstream, fetchJson) => {
-    let historyPromise
-    const history = () =>
-        (historyPromise ??= fetchChromeHistory(fetchJson).then(
-            releases => ({ releases }),
-            error => ({ timingError: error.message }),
-        ))
+    const histories = new Map()
+    const history = browserVersion => {
+        if (!histories.has(browserVersion))
+            histories.set(
+                browserVersion,
+                fetchChromeHistory(fetchJson, browserVersion, upstream.chrome).then(
+                    releases => ({ releases }),
+                    error => ({ timingError: error.message }),
+                ),
+            )
+        return histories.get(browserVersion)
+    }
     const storeEntries = readdirSync(join(directory, 'node_modules/.pnpm'))
     const runtimes = []
     const errors = []
@@ -260,15 +269,17 @@ const inventoryRuntimes = async (directory, lockfile, upstream, fetchJson) => {
                         ? electronBrowsers(version, upstream.electron)
                         : installedBrowsers(directory, storeEntries, name, version)
                 // Assess every browser before recording any, so a version is inventoried whole or not at all.
-                const needsHistory =
-                    name !== 'electron' &&
-                    browsers.some(browser => compareVersions(browser.browserVersion, upstream.chrome) < 0)
-                const timing = needsHistory ? await history() : {}
-                const assessed = browsers.map(browser =>
-                    assessRuntime(
-                        { package: name, packageVersion: version, ...browser },
-                        { ...upstream, ...timing },
-                    ),
+                const assessed = await Promise.all(
+                    browsers.map(async browser => {
+                        const needsHistory =
+                            name !== 'electron' &&
+                            compareVersions(browser.browserVersion, upstream.chrome) < 0
+                        const timing = needsHistory ? await history(browser.browserVersion) : {}
+                        return assessRuntime(
+                            { package: name, packageVersion: version, ...browser },
+                            { ...upstream, ...timing },
+                        )
+                    }),
                 )
                 runtimes.push(...assessed)
             } catch (error) {

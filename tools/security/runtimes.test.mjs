@@ -170,6 +170,7 @@ test('parses browser declarations as data and rejects changed manifest formats',
 })
 
 describe('checkRuntimes', () => {
+    const historyUrl = `${sources.chromeHistory}&filter=${encodeURIComponent('version>155.0.1.1,version<=156.0.8078.80')}`
     const now = new Date('2026-11-03T22:00:00Z')
     const puppeteerDirectory = 'node_modules/.pnpm/puppeteer-core@2.0.0_peer@1/node_modules/puppeteer-core'
     let directory
@@ -222,7 +223,7 @@ describe('checkRuntimes', () => {
 
         feeds = {
             [sources.electron]: upstream.electron,
-            [sources.chromeHistory]: { releases: upstream.releases },
+            [historyUrl]: { releases: upstream.releases },
             [sources.chrome]: {
                 timestamp: now.toISOString(),
                 channels: { Stable: { version: upstream.chrome } },
@@ -264,15 +265,15 @@ describe('checkRuntimes', () => {
     })
 
     test('follows Chrome history pagination', async () => {
-        feeds[sources.chromeHistory] = { releases: upstream.releases, nextPageToken: 'next' }
-        feeds[`${sources.chromeHistory}&pageToken=next`] = { releases: upstream.releases }
+        feeds[historyUrl] = { releases: upstream.releases, nextPageToken: 'next' }
+        feeds[`${historyUrl}&pageToken=next`] = { releases: upstream.releases }
         assert.deepEqual((await check()).errors, [])
     })
 
     test('history outage preserves inventory and is a freshness review, not a PR inventory error', async () => {
         const report = await check({
             fetchJson: async url => {
-                if (url === sources.chromeHistory) throw new Error('history offline')
+                if (url === historyUrl) throw new Error('history offline')
                 return feeds[url]
             },
         })
@@ -291,25 +292,59 @@ describe('checkRuntimes', () => {
         const report = await check({
             fetchJson: async url => {
                 calls.push(url)
-                if (url === sources.chromeHistory) throw new Error('unnecessary history lookup')
+                if (url === historyUrl) throw new Error('unnecessary history lookup')
                 return feeds[url]
             },
         })
-        assert.equal(calls.includes(sources.chromeHistory), false)
+        assert.equal(
+            calls.some(url => url.startsWith(sources.chromeHistory)),
+            false,
+        )
         assert.equal(report.runtimes.length, 2)
         assert.deepEqual(report.errors, [])
     })
 
     test('missing Chrome history preserves declarations without granting grace', async () => {
-        feeds[sources.chromeHistory] = {}
+        feeds[historyUrl] = {}
         const report = await check()
         assert.equal(report.runtimes.length, 4)
         assert.deepEqual(report.errors, [])
         assert.match(report.runtimes[2].timingUnavailable, /Missing Chrome release history/)
     })
 
+    test.each([{}, { serving: {} }, { serving: { startTime: null } }])(
+        'missing Chrome timestamps preserve inventory without granting grace: %j',
+        async timing => {
+            feeds[historyUrl] = { releases: [{ version: upstream.chrome, ...timing }] }
+            const report = await check()
+            assert.equal(report.runtimes.length, 4)
+            assert.deepEqual(report.errors, [])
+            assert.equal(report.runtimes[2].status, 'review-required')
+            assert.equal(report.runtimes[2].updateDueAt, undefined)
+            assert.match(report.runtimes[2].timingUnavailable, /Missing.*timestamp/)
+            assert.equal(runtimeGateFailed(report, { inventoryOnly: true }), false)
+            assert.equal(runtimeGateFailed(report, { inventoryOnly: false }), true)
+        },
+    )
+
+    test('history requests restrict versions and preserve the filter across pages', async () => {
+        const calls = []
+        feeds[historyUrl] = { releases: upstream.releases, nextPageToken: 'next' }
+        feeds[`${historyUrl}&pageToken=next`] = { releases: upstream.releases }
+        await check({
+            fetchJson: async url => {
+                calls.push(url)
+                return feeds[url]
+            },
+        })
+        const requests = calls.filter(url => url.startsWith(sources.chromeHistory))
+        assert.equal(requests.length, 2)
+        for (const url of requests)
+            assert.equal(new URL(url).searchParams.get('filter'), 'version>155.0.1.1,version<=156.0.8078.80')
+    })
+
     test('rejects invalid calendar dates as inventory errors', async () => {
-        feeds[sources.chromeHistory] = {
+        feeds[historyUrl] = {
             releases: [
                 {
                     version: upstream.chrome,

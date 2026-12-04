@@ -293,7 +293,8 @@ when publication is prompt, but do not guarantee four days to review an eligible
 Reports mark these `update-pending` and include `updateDueAt`.
 Subsequent releases do not reset the deadline. Unsupported Electron lines get no grace.
 Invalid release dates fail as unknown inventory. Chrome release history is fetched only for stale
-browser declarations. A history outage or a missing matching release date preserves the declared
+browser declarations, restricted to versions newer than the declaration and no newer than Stable.
+A history outage, a missing matching release date, or an absent timestamp preserves the declared
 browser inventory and reports a freshness review with `timingUnavailable`, granting no grace.
 That review fails main freshness enforcement but does not fail PR inventory-only checks.
 Electron dates come from its release feed; Chrome
