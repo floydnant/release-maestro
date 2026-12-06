@@ -51,7 +51,7 @@ export const appSettingsSchema = z.object({
             snoozeHours: feedSnoozeHoursSchema.optional(),
         })
         .optional(),
-    emailPluginConfig: emailPluginConfigSchema.catch({}),
+    emailPluginConfig: emailPluginConfigSchema.default({}),
 })
 export type AppSettings = z.infer<typeof appSettingsSchema>
 

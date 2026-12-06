@@ -19,7 +19,6 @@ jest.mock('./app/app', () => ({
     default: { main: jest.fn(), isDevelopmentMode: () => true },
 }))
 jest.mock('./app/constants', () => ({ developmentAppName: null }))
-jest.mock('./app/renderer-protocol', () => ({ rendererScheme: 'maestro' }))
 jest.mock('./app/events/squirrel.events', () => ({
     __esModule: true,
     default: { handleEvents: () => false },

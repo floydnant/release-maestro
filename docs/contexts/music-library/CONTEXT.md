@@ -87,8 +87,8 @@ reports the number of _distinct songs_ with open issues, not the number of issue
 _Avoid_: tag error, validation error — those mean read failures
 
 **Album preview**:
-A deduped album cover streamed to the renderer during a scan for the import mosaic. Keyed by cover
-path, which works as a dedup key because the cover cache is content-addressed.
+A deduped album cover streamed to the renderer during a scan for the import mosaic. The scanner
+dedupes by cover path. The renderer dedupes by the URL issued for that path during the app launch.
 
 ### Catalog
 

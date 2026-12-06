@@ -18,25 +18,6 @@ import type { ExternalRefs } from './external-refs.schema'
 // Browse windowing — the shape shared by every browse surface
 // ---------------------------------------------------------------------------
 
-export const LibraryBrowseIpcChannel = {
-    queryArtists: 'library:query-artists',
-    getArtistDetail: 'library:get-artist-detail',
-    queryArtistRecordLabels: 'library:query-artist-record-labels',
-    queryGenres: 'library:query-genres',
-    getGenreDetail: 'library:get-genre-detail',
-    queryGenreRelated: 'library:query-genre-related',
-    queryRecordLabels: 'library:query-record-labels',
-    getRecordLabelDetail: 'library:get-record-label-detail',
-    queryRecordLabelArtists: 'library:query-record-label-artists',
-    querySongs: 'library:query-songs',
-    describeSongFilter: 'library:describe-song-filter',
-    queryAlbums: 'library:query-albums',
-    describeAlbumFilter: 'library:describe-album-filter',
-    getAlbumDetail: 'library:get-album-detail',
-} as const
-
-export type LibraryBrowseIpcChannel = (typeof LibraryBrowseIpcChannel)[keyof typeof LibraryBrowseIpcChannel]
-
 /** Hard ceiling on rows per window, enforced in the main process. A viewport is never this tall. */
 export const BROWSE_WINDOW_MAX_LIMIT = 500
 
@@ -233,20 +214,6 @@ export interface SongRow {
 
 export type SongWindowResult = BrowseWindowResult<SongRow>
 
-export interface QuerySongsRequest {
-    query: SongQuery
-    window: BrowseWindow
-}
-
-/**
- * Resolves the entity ids in a filter to display names, so the filter bar can show
- * removable chips. Deliberately separate from {@link QuerySongsRequest}: a filter
- * changes far less often than a viewport, and windows stay pure rows + total.
- */
-export interface DescribeSongFilterRequest {
-    filter: SongFilter
-}
-
 /**
  * The applied filter's entities, in the order their ids were given. Ids that no
  * longer resolve are dropped, so a stale URL degrades to a narrower chip set rather
@@ -384,15 +351,6 @@ export interface AlbumRow {
 
 export type AlbumWindowResult = BrowseWindowResult<AlbumRow>
 
-export interface QueryAlbumsRequest {
-    query: AlbumQuery
-    window: BrowseWindow
-}
-
-export interface DescribeAlbumFilterRequest {
-    filter: AlbumFilter
-}
-
 export interface AlbumFilterDescription {
     albumArtists: CatalogEntityRef[]
     recordLabels: CatalogEntityRef[]
@@ -402,10 +360,6 @@ export interface AlbumFilterDescription {
 // ---------------------------------------------------------------------------
 // Album detail
 // ---------------------------------------------------------------------------
-
-export interface GetAlbumDetailRequest {
-    albumId: string
-}
 
 /**
  * One album's own attributes, everything the detail header shows.
@@ -491,15 +445,7 @@ export interface GenreRow extends CatalogEntityRef {
     albumCount: number
 }
 
-export interface QueryGenresRequest {
-    query: GenreQuery
-    window: BrowseWindow
-}
-
 export type GenreWindowResult = BrowseWindowResult<GenreRow>
-export interface GetGenreDetailRequest {
-    genreId: string
-}
 export interface GenreDetail extends GenreRow {
     recordLabelCount: number
 }
@@ -511,10 +457,6 @@ export interface GenreRelatedQuery {
     genreId: string
     kind: GenreRelatedKind
 }
-export interface QueryGenreRelatedRequest {
-    query: GenreRelatedQuery
-    window: BrowseWindow
-}
 export type GenreRelatedWindowResult = BrowseWindowResult<CatalogEntityRef>
 
 export type ArtistQuery = NameSortedQuery
@@ -524,24 +466,13 @@ export interface ArtistRow extends CatalogEntityRef {
     firstYear: number | null
     lastYear: number | null
 }
-export interface QueryArtistsRequest {
-    query: ArtistQuery
-    window: BrowseWindow
-}
 export type ArtistWindowResult = BrowseWindowResult<ArtistRow>
-export interface GetArtistDetailRequest {
-    artistId: string
-}
 export interface ArtistDetail extends ArtistRow {
     externalRefs: ExternalRefs
     recordLabelCount: number
     appearanceCount: number
 }
 export type ArtistDetailResult = ArtistDetail | null
-export interface QueryArtistRecordLabelsRequest {
-    artistId: string
-    window: BrowseWindow
-}
 export type ArtistRecordLabelWindowResult = BrowseWindowResult<CatalogEntityRef>
 
 export type RecordLabelQuery = NameSortedQuery
@@ -552,22 +483,11 @@ export interface RecordLabelRow extends CatalogEntityRef {
     firstYear: number | null
     lastYear: number | null
 }
-export interface QueryRecordLabelsRequest {
-    query: RecordLabelQuery
-    window: BrowseWindow
-}
 export type RecordLabelWindowResult = BrowseWindowResult<RecordLabelRow>
-export interface GetRecordLabelDetailRequest {
-    recordLabelId: string
-}
 export interface RecordLabelDetail extends RecordLabelRow {
     externalRefs: ExternalRefs
 }
 export type RecordLabelDetailResult = RecordLabelDetail | null
-export interface QueryRecordLabelArtistsRequest {
-    recordLabelId: string
-    window: BrowseWindow
-}
 export interface RecordLabelArtistRow extends CatalogEntityRef {
     hasSongCredits: boolean
     hasAlbumCredits: boolean

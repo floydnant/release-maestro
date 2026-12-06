@@ -1,7 +1,6 @@
 import { coverArtUrl } from '../../cover-art-url'
 import {
     LibraryAlbumPreview,
-    LibraryIpcChannel,
     LibraryLastScanInfo,
     LibraryScanFailureStage,
     LibraryScanFileFailure,
@@ -11,6 +10,7 @@ import {
     LibraryScanTerminalError,
     LibraryScanTerminalResult,
     LibraryScanTrigger,
+    rendererOperations,
     toRendererEmitter,
 } from '@release-maestro/core'
 import { BrowserWindow } from 'electron'
@@ -400,7 +400,7 @@ export class LibraryScanService {
         }
         for (const win of BrowserWindow.getAllWindows()) {
             if (!win.isDestroyed()) {
-                toRendererEmitter(win.webContents).send(LibraryIpcChannel.scanStatus, event)
+                toRendererEmitter(win.webContents).send(rendererOperations.onScanStatus, event)
             }
         }
     }

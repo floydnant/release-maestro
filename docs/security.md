@@ -269,8 +269,9 @@ The [preload](../apps/maestro-electron/src/app/api/main.preload.ts) exposes name
 The [IPC handlers](../apps/maestro-electron/src/app/events/desktop-ipc.ts) check the app's top frame and
 request payload. Metadata editing from the debug console is available in development builds.
 
-The packaged UI loads from `maestro://app`. The main process issues signed `maestro://cover-art` URLs
+The packaged UI loads from `release-maestro://app`. The main process issues signed `release-maestro://cover-art` URLs
 for images the library discovered. This also covers artwork stored alongside music files.
+Symlinked artwork targets need a recognized image extension.
 The [renderer protocol](../apps/maestro-electron/src/app/renderer-protocol.ts) limits which local
 resources the renderer can load and sets its content security policy in development and production.
 Bandcamp previews play directly in the browser's audio element.

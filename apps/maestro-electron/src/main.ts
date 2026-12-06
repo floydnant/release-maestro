@@ -7,7 +7,7 @@ import { app, BrowserWindow, protocol } from 'electron'
 import App from './app/app'
 import { developmentAppName } from './app/constants'
 import { cleanupApplication } from './app/app-shutdown'
-import { rendererScheme } from './app/renderer-protocol'
+import { rendererScheme } from './app/renderer-scheme'
 
 protocol.registerSchemesAsPrivileged([
     {

@@ -4,18 +4,8 @@ import type { MetadataErrorCode, MetadataScanUpdate, ScanResult } from './metada
 // Library scan — main-process-owned scan lifecycle, renderer-facing status
 // ---------------------------------------------------------------------------
 
-export const LibraryIpcChannel = {
-    pickFolders: 'library:pick-folders',
-    validateFolders: 'library:validate-folders',
-    startScan: 'library:start-scan',
-    cancelScan: 'library:cancel-scan',
-    getScanStatus: 'library:get-scan-status',
-    scanStatus: 'library:scan-status',
-} as const
-
-export type LibraryIpcChannel = (typeof LibraryIpcChannel)[keyof typeof LibraryIpcChannel]
-
-export type LibraryScanTrigger = 'startup' | 'manual' | 'onboarding' | 'debug'
+export const requestedLibraryScanTriggers = ['manual', 'onboarding', 'debug'] as const
+export type LibraryScanTrigger = 'startup' | (typeof requestedLibraryScanTriggers)[number]
 
 // ---------------------------------------------------------------------------
 // Folder validation
@@ -33,10 +23,6 @@ export interface LibraryFolderValidation {
     nestedUnder?: string
     /** Human-readable reason when `available` is false. */
     error?: string
-}
-
-export interface ValidateLibraryFoldersRequest {
-    paths: string[]
 }
 
 export type LibraryScanPhase = 'idle' | 'discovering' | 'reading' | LibraryScanOutcome
@@ -172,12 +158,6 @@ export interface LibraryScanSnapshot {
     /** Most recent album previews from the current/last scan, in arrival order. */
     albums: LibraryAlbumPreview[]
     lastScan: LibraryLastScanInfo | null
-}
-
-export interface StartLibraryScanRequest {
-    trigger: Exclude<LibraryScanTrigger, 'startup'>
-    /** Explicit paths override (debug tooling). Defaults to the configured library folders. */
-    paths?: string[]
 }
 
 /**

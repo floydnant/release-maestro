@@ -36,11 +36,20 @@ test('first run gates into onboarding, imports a library, and shows the cover mo
     electronApp = await launchReleaseMaestro(appDataDir, testInfo)
     page = await electronApp.firstWindow()
 
-    const desktopAccess = await page.evaluate(() => ({
-        desktop: typeof Reflect.get(window, 'maestro') === 'object',
-        node: typeof Reflect.get(window, 'require'),
-    }))
-    expect(desktopAccess).toEqual({ desktop: true, node: 'undefined' })
+    const desktopAccess = await page.evaluate(() => {
+        const desktop: unknown = Reflect.get(window, 'maestro')
+        const hasDesktop = typeof desktop === 'object' && desktop !== null
+        return {
+            settings: hasDesktop ? typeof Reflect.get(desktop, 'getSettings') : 'undefined',
+            debug: hasDesktop ? typeof Reflect.get(desktop, 'debug') : 'undefined',
+            node: typeof Reflect.get(window, 'require'),
+        }
+    })
+    expect(desktopAccess).toEqual({
+        settings: 'function',
+        debug: process.env['MAESTRO_E2E_PACKAGED'] === '1' ? 'undefined' : 'object',
+        node: 'undefined',
+    })
 
     // With no configured folders, the guard routes straight into onboarding.
     await expect(page.getByRole('heading', { name: 'Set up your music library' })).toBeVisible()
@@ -106,7 +115,7 @@ test('shows folder artwork for a track without embedded art', async ({}, testInf
     await expect(page.getByRole('heading', { name: 'Your library is ready' })).toBeVisible()
 
     const cover = page.getByTestId('import-mosaic').locator('img')
-    await expect(cover).toHaveAttribute('src', /^maestro:\/\/cover-art\//)
+    await expect(cover).toHaveAttribute('src', /^release-maestro:\/\/cover-art\//)
     await expect.poll(() => cover.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(300)
 })
 

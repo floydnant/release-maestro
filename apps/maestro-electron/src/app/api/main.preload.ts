@@ -1,12 +1,12 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { IpcRendererEvent } from 'electron'
-import type { EmailImportProgressUpdate, LibraryScanStatusEvent } from '@release-maestro/core'
 import {
     desktopCommands,
     desktopDebugRequests,
     desktopRequests,
     desktopSubscriptions,
     type DesktopApi,
+    type DesktopSubscriptions,
 } from '@release-maestro/core/desktop-api'
 
 const request =
@@ -40,10 +40,8 @@ function bindChannels<T extends Record<string, string>, R>(
 const api = {
     ...bindChannels(desktopRequests, request),
     ...bindChannels(desktopCommands, command),
-    onEmailImportProgress: subscription<EmailImportProgressUpdate>(
-        desktopSubscriptions.onEmailImportProgress,
-    ),
-    onScanStatus: subscription<LibraryScanStatusEvent>(desktopSubscriptions.onScanStatus),
+    // Each listener receives the payload declared for its channel.
+    ...(bindChannels(desktopSubscriptions, subscription) as DesktopSubscriptions),
     platform: process.platform,
     getPathForFile(file: File) {
         return webUtils.getPathForFile(file) || null

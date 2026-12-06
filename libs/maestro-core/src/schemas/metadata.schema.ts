@@ -265,28 +265,3 @@ export type MetadataPrescanUpdate =
     | { phase: 'itemError'; path: string; code?: MetadataErrorCode; error: string }
     | { phase: 'completed'; count: number; errors: number }
     | { phase: 'error'; error: MetadataProtocolError }
-
-// ---------------------------------------------------------------------------
-// Typed Electron <-> renderer IPC contract for this feature
-// ---------------------------------------------------------------------------
-
-export const MetadataIpcChannel = {
-    ping: 'metadata:ping',
-    read: 'metadata:read',
-    write: 'metadata:write',
-} as const
-
-export type MetadataIpcChannel = (typeof MetadataIpcChannel)[keyof typeof MetadataIpcChannel]
-
-/** Renderer-facing request payloads (the main process injects the cover-art cache dir). */
-export interface ReadMetadataRequest {
-    path: string
-}
-
-export interface WriteMetadataRequest {
-    path: string
-    update: SongMetadataUpdate
-}
-
-// The per-channel payload/result types above are wired into the app-wide typed IPC
-// contract in `ipc/app-ipc.contract.ts` (see `MainIpcContract` / `RendererIpcContract`).

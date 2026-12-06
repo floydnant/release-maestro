@@ -1,12 +1,12 @@
-import { net, protocol, type Session, type WebFrameMain } from 'electron'
+import { net, type Session, type WebFrameMain } from 'electron'
 import { constants } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { coverArtContentType, coverArtOrigin, resolveCoverArtPath } from './cover-art-url'
 import { rendererAppName, rendererAppPort } from './constants'
+import { rendererScheme } from './renderer-scheme'
 
-export const rendererScheme = 'maestro'
 const packagedOrigin = `${rendererScheme}://app`
 const developmentOrigin = `http://localhost:${rendererAppPort}`
 const rendererRoot = join(__dirname, '..', rendererAppName)
@@ -45,7 +45,7 @@ const contentSecurityPolicy = (development: boolean) =>
     ].join('; ')
 
 export function configureRendererProtocol(session: Session, packaged: boolean): void {
-    protocol.handle(rendererScheme, async request => {
+    session.protocol.handle(rendererScheme, async request => {
         if (request.method !== 'GET') return new Response(null, { status: 405 })
         const url = new URL(request.url)
         if (url.host === 'cover-art') return serveCoverArt(url.pathname)

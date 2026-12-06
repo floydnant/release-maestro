@@ -1,31 +1,19 @@
 import { app, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
-import {
-    asAppIpcMain,
-    desktopDebugRequests,
-    type EventChannels,
-    type MainIpcContract,
-    type PayloadArgs,
-    type PayloadOf,
-    type RequestChannels,
-    type ResponseOf,
-} from '@release-maestro/core'
+import type { IpcRequestDef, mainOperations, PayloadArgs, PayloadOf, ResponseOf } from '@release-maestro/core'
 import App from '../app'
 import { isRendererFrame } from '../renderer-protocol'
-import { ipcInput } from './ipc-input'
 
-const ipc = asAppIpcMain(ipcMain)
-const debugChannels = new Set<string>(Object.values(desktopDebugRequests))
+type MainOperation = (typeof mainOperations)[keyof typeof mainOperations]
+type MainRequest = Extract<MainOperation, { kind: 'request' }>
+type MainEvent = Extract<MainOperation, { kind: 'event' }>
 
-function parseArgs<K extends keyof MainIpcContract>(
-    channel: K,
-    args: PayloadArgs<PayloadOf<MainIpcContract[K]>>,
-): PayloadArgs<PayloadOf<MainIpcContract[K]>> {
-    const schema = ipcInput[channel]
-    if (!schema && args.length === 0) return args
-    if (schema && args.length === 1) {
-        const parsed = schema.safeParse(args[0])
-        // ipc-input checks that each non-void channel has a schema for its exact payload type.
-        if (parsed.success) return [parsed.data] as PayloadArgs<PayloadOf<MainIpcContract[K]>>
+function parseArgs<T extends IpcRequestDef>(operation: T, args: unknown[]): PayloadArgs<PayloadOf<T>> {
+    const { channel, input } = operation
+    // The descriptor supplies both the schema and the corresponding argument tuple type.
+    if (!input && args.length === 0) return [] as PayloadArgs<PayloadOf<T>>
+    if (input && args.length === 1) {
+        const parsed = input.safeParse(args[0])
+        if (parsed.success) return [parsed.data] as PayloadArgs<PayloadOf<T>>
     }
     throw new Error(`Invalid IPC payload for ${channel}`)
 }
@@ -42,33 +30,27 @@ function isTrustedSender(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
     )
 }
 
-export function handle<K extends RequestChannels<MainIpcContract>>(
-    channel: K,
+export function handle<T extends MainRequest>(
+    operation: T,
     listener: (
         event: IpcMainInvokeEvent,
-        ...args: PayloadArgs<PayloadOf<MainIpcContract[K]>>
-    ) => ResponseOf<MainIpcContract[K]> | Promise<ResponseOf<MainIpcContract[K]>>,
+        ...args: PayloadArgs<PayloadOf<T>>
+    ) => ResponseOf<T> | Promise<ResponseOf<T>>,
 ): void {
-    ipc.handle(channel, (event, ...args) => {
+    if (app.isPackaged && 'developmentOnly' in operation && operation.developmentOnly) return
+    ipcMain.handle(operation.channel, (event, ...args: unknown[]) => {
         if (!isTrustedSender(event)) throw new Error('Rejected IPC from an untrusted frame')
-        if (app.isPackaged && debugChannels.has(channel)) throw new Error('Debug IPC is disabled')
-        return listener(event, ...parseArgs(channel, args))
+        return listener(event, ...parseArgs(operation, args))
     })
 }
 
-export function on<K extends EventChannels<MainIpcContract>>(
-    channel: K,
-    listener: (event: IpcMainEvent, ...args: PayloadArgs<PayloadOf<MainIpcContract[K]>>) => void,
-): void {
-    ipc.on(channel, (event, ...args) => {
+export function on(operation: MainEvent, listener: (event: IpcMainEvent) => void): void {
+    ipcMain.on(operation.channel, (event, ...args: unknown[]) => {
         if (!isTrustedSender(event)) return
-        let payload: PayloadArgs<PayloadOf<MainIpcContract[K]>>
-        try {
-            payload = parseArgs(channel, args)
-        } catch (error) {
-            console.warn(error)
+        if (args.length !== 0) {
+            console.warn(`Invalid IPC payload for ${operation.channel}`)
             return
         }
-        listener(event, ...payload)
+        listener(event)
     })
 }

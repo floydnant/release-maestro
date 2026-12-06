@@ -137,7 +137,7 @@ test('a scanned library becomes a browsable, sortable albums grid', async ({}, t
 
     // Cover art comes from the content-addressed cache the scan populated, so this also
     // proves the path survives all the way to an img the renderer can load.
-    await expect(daybreak.locator('img')).toHaveAttribute('src', /^maestro:\/\/cover-art\/.+/)
+    await expect(daybreak.locator('img')).toHaveAttribute('src', /^release-maestro:\/\/cover-art\/.+/)
     await expect
         .poll(async () => daybreak.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth))
         .toBeGreaterThan(0)

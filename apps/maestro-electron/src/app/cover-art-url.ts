@@ -1,7 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { extname, isAbsolute } from 'node:path'
+import { rendererScheme } from './renderer-scheme'
 
-export const coverArtOrigin = 'maestro://cover-art'
+export const coverArtOrigin = `${rendererScheme}://cover-art`
 const secret = randomBytes(32)
 const contentTypes = new Map([
     ['.jpg', 'image/jpeg'],
@@ -18,7 +19,7 @@ const contentTypes = new Map([
 const sign = (encodedPath: string) => createHmac('sha256', secret).update(encodedPath).digest()
 export const coverArtContentType = (path: string) => contentTypes.get(extname(path).toLowerCase())
 
-/** Issue URLs only for paths discovered by the library, including artwork beside a music file. */
+/** Issue per-launch URLs for artwork paths discovered by the library. Persist the path. */
 export function coverArtUrl(path: string): string
 export function coverArtUrl(path: string | null): string | null
 export function coverArtUrl(path: string | null): string | null {

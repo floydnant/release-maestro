@@ -1,72 +1,73 @@
-import type { MainIpcContract, RendererIpcContract } from './app-ipc.contract'
-import type { EventChannels, PayloadArgs, PayloadOf, RequestChannels, ResponseOf } from './ipc-contract'
+import {
+    mainOperations,
+    rendererOperations,
+    type MainIpcContract,
+    type RendererIpcContract,
+} from './app-ipc.contract'
+import type {
+    IpcEventDef,
+    IpcOperation,
+    IpcOperations,
+    IpcRequestDef,
+    PayloadArgs,
+    PayloadOf,
+    ResponseOf,
+} from './ipc-contract'
 
-export const desktopRequests = {
-    minimizeWindow: 'window-minimize',
-    toggleMaximizeWindow: 'window-toggle-maximize',
-    closeWindow: 'window-close',
-    getAppVersion: 'get-app-version',
-    openUrl: 'open-url',
-    revealInFileManager: 'reveal-in-file-manager',
-    getSettings: 'get-settings',
-    setSettings: 'set-settings',
-    patchSettings: 'patch-settings',
-    triggerEmailImport: 'trigger-email-import',
-    loadFeed: 'load-feed',
-    hasFeed: 'has-feed',
-    markFeedItemViewed: 'mark-feed-item-viewed',
-    pickFolders: 'library:pick-folders',
-    validateFolders: 'library:validate-folders',
-    startScan: 'library:start-scan',
-    getScanStatus: 'library:get-scan-status',
-    queryArtists: 'library:query-artists',
-    getArtistDetail: 'library:get-artist-detail',
-    queryArtistRecordLabels: 'library:query-artist-record-labels',
-    queryGenres: 'library:query-genres',
-    getGenreDetail: 'library:get-genre-detail',
-    queryGenreRelated: 'library:query-genre-related',
-    queryRecordLabels: 'library:query-record-labels',
-    getRecordLabelDetail: 'library:get-record-label-detail',
-    queryRecordLabelArtists: 'library:query-record-label-artists',
-    querySongs: 'library:query-songs',
-    describeSongFilter: 'library:describe-song-filter',
-    queryAlbums: 'library:query-albums',
-    describeAlbumFilter: 'library:describe-album-filter',
-    getAlbumDetail: 'library:get-album-detail',
-} as const satisfies Record<string, RequestChannels<MainIpcContract>>
+type ChannelMap<T extends IpcOperations, Match extends IpcOperation> = {
+    [K in keyof T as T[K] extends Match ? K : never]: T[K]['channel']
+}
 
-export const desktopDebugRequests = {
-    pingMetadata: 'metadata:ping',
-    readMetadata: 'metadata:read',
-    writeMetadata: 'metadata:write',
-} as const satisfies Record<string, RequestChannels<MainIpcContract>>
+function selectChannels<T extends IpcOperations, Match extends IpcOperation>(
+    operations: T,
+    matches: (operation: IpcOperation) => operation is Match,
+): ChannelMap<T, Match> {
+    // The filter and mapped type select the same operation keys.
+    return Object.fromEntries(
+        Object.entries(operations)
+            .filter(([, operation]) => matches(operation))
+            .map(([name, operation]) => [name, operation.channel]),
+    ) as ChannelMap<T, Match>
+}
 
-export const desktopCommands = {
-    cancelEmailImport: 'email-import-abort',
-    cancelScan: 'library:cancel-scan',
-} as const satisfies Record<string, EventChannels<MainIpcContract>>
+export const desktopRequests = selectChannels(
+    mainOperations,
+    (operation): operation is IpcRequestDef & { developmentOnly?: never } =>
+        operation.kind === 'request' && !operation.developmentOnly,
+)
+export const desktopDebugRequests = selectChannels(
+    mainOperations,
+    (operation): operation is IpcRequestDef & { developmentOnly: true } =>
+        operation.kind === 'request' && operation.developmentOnly === true,
+)
+export const desktopCommands = selectChannels(
+    mainOperations,
+    (operation): operation is IpcEventDef => operation.kind === 'event',
+)
+export const desktopSubscriptions = selectChannels(
+    rendererOperations,
+    (operation): operation is IpcEventDef => operation.kind === 'event',
+)
 
-export const desktopSubscriptions = {
-    onEmailImportProgress: 'email-import-progress',
-    onScanStatus: 'library:scan-status',
-} as const satisfies Record<string, EventChannels<RendererIpcContract>>
+type RequestChannel = Extract<MainIpcContract[keyof MainIpcContract], IpcRequestDef>['channel']
 
-type DesktopRequests<T extends Record<string, RequestChannels<MainIpcContract>>> = {
+type DesktopRequests<T extends Record<string, RequestChannel>> = {
     [K in keyof T]: (
         ...args: PayloadArgs<PayloadOf<MainIpcContract[T[K]]>>
     ) => Promise<ResponseOf<MainIpcContract[T[K]]>>
 }
 
-export type DesktopApi = DesktopRequests<typeof desktopRequests> & {
-    [K in keyof typeof desktopCommands]: (
-        ...args: PayloadArgs<PayloadOf<MainIpcContract[(typeof desktopCommands)[K]]>>
-    ) => void
-} & {
+export type DesktopSubscriptions = {
     [K in keyof typeof desktopSubscriptions]: (
         listener: (payload: PayloadOf<RendererIpcContract[(typeof desktopSubscriptions)[K]]>) => void,
     ) => () => void
-} & {
-    readonly platform: string
-    getPathForFile(file: File): string | null
-    readonly debug?: DesktopRequests<typeof desktopDebugRequests>
 }
+
+export type DesktopApi = DesktopRequests<typeof desktopRequests> &
+    DesktopSubscriptions & {
+        [K in keyof typeof desktopCommands]: () => void
+    } & {
+        readonly platform: string
+        getPathForFile(file: File): string | null
+        readonly debug?: DesktopRequests<typeof desktopDebugRequests>
+    }
