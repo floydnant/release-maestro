@@ -81,7 +81,11 @@ uses v12. Recent Dependabot PRs have updated the lockfile successfully, but that
 complete remediation coverage. Dependency submission fills graph coverage; it cannot guarantee that
 Dependabot can resolve a compatible fix.
 
-`tools/security/exceptions.json` is empty. No findings are currently accepted.
+`tools/security/exceptions.json` proposes a temporary allowance for Glob 7.2.3 and
+GHSA-c6wh-w8c3-cv3g through December 12, 2026 UTC. It expires on December 13.
+Applicability to Glob 7 remains unverified. The fixed Glob 14 removes the callback API used by
+`@electron/asar` 3.4.1 through `util.promisify`; a direct override can stall archive creation.
+This class C allowance requires maintainer approval and does not establish safety.
 Exceptions require ecosystem, package, exact version, advisory ID, reason, review date (`reviewed`) and
 UTC expiry date. The expiry may be at most 30 days after the review date, and the review date cannot be
 in the future. `make security-policy-check` enforces both. Exceptions expire at the start of the
@@ -93,11 +97,11 @@ establish safety.
 Nx and other build tools still pin vulnerable dependency versions. Exact-version overrides in
 `pnpm-workspace.yaml` select Axios 1.20.0, brace-expansion 5.0.12, smol-toml 1.9.1,
 follow-redirects 1.16.2, Undici 7.30.1, basic-ftp 6.2.1, esbuild 0.25.0,
-serialize-javascript 7.1.4, Zod 4.6.6, Glob 14.0.6, and Minimatch 11.0.9.
+serialize-javascript 7.1.4, Zod 4.6.6, Glob 14.0.6, and Minimatch 11.0.10.
 The Angular build package now uses fixed Vite 8.3.5, so its override was removed.
-Minimatch 9 and 10 use exact-version overrides to 11.0.9. Legacy versions 3 and 5 remain
+Minimatch 9 and 10 use exact-version overrides to 11.0.10. Legacy versions 3 and 5 remain
 on their upstream ranges because overriding them produced an empty fixture archive.
-Exact-version overrides also select cross-spawn 7.1.0, tar 8.0.2, terser 5.51.3, and ws 8.23.0.
+Exact-version overrides also select cross-spawn 7.1.1, tar 8.0.2, terser 5.51.3, and ws 8.23.0.
 The tar override crosses a major version. A local node-gyp 12.4.0 patch passes the downloaded
 header iterable to tar 8 while preserving the checksum pipeline and extraction filter.
 The repository tools suite verifies header extraction and rejection of incorrect checksums.
