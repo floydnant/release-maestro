@@ -100,3 +100,6 @@ overrides:
 patchedDependencies:
     '@spartan-ng/brain@1.10.1': patches/@spartan-ng__brain@1.10.1.patch
     node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
+    # Review the restart fix before changing nx-electron. Port this patch or remove it if upstream
+    # fixes the behavior; tools/dev-instance/nx-electron-restart.test.mjs must still pass.
+    nx-electron@22.0.0: patches/nx-electron@22.0.0.patch
