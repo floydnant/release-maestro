@@ -80,7 +80,7 @@ const config = [
             // These canonical imports resolve to owned local families, including calls between
             // copied Helm components. All other workspace boundary options still apply.
             '@nx/enforce-module-boundaries': [
-                'warn',
+                'error',
                 {
                     ...moduleBoundaryOptions,
                     allow: [...moduleBoundaryOptions.allow, '@spartan-ng/helm/*'],

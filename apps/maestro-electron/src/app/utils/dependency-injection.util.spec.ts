@@ -1,0 +1,128 @@
+import { DiContainer, PROVIDER_DESTROY, PROVIDER_INIT } from './dependency-injection.util'
+
+const deferred = () => {
+    let resolve!: () => void
+    const promise = new Promise<void>(done => (resolve = done))
+    return { promise, resolve }
+}
+
+describe('DiContainer singleton initialization', () => {
+    class Resource {}
+
+    it('shares an async factory between concurrent callers and caches its result', async () => {
+        const ready = deferred()
+        const useFactory = jest.fn(async () => {
+            await ready.promise
+            return new Resource()
+        })
+        const container = new DiContainer({ providers: [{ provide: Resource, useFactory }] })
+
+        const first = container.get(Resource)
+        const second = container.get(Resource)
+        ready.resolve()
+
+        const [firstResource, secondResource] = await Promise.all([first, second])
+        expect(firstResource).toBe(secondResource)
+        expect(await container.get(Resource)).toBe(firstResource)
+        expect(useFactory).toHaveBeenCalledTimes(1)
+    })
+
+    it('waits for one initialization hook before exposing the shared instance', async () => {
+        const started = deferred()
+        const ready = deferred()
+        const resource = {
+            [PROVIDER_INIT]: jest.fn(async () => {
+                started.resolve()
+                await ready.promise
+            }),
+        }
+        const useFactory = jest.fn(() => resource)
+        const container = new DiContainer({ providers: [{ provide: Resource, useFactory }] })
+        const resolved = jest.fn()
+
+        const first = container.get(Resource).then(value => {
+            resolved()
+            return value
+        })
+        const second = container.get(Resource)
+        await started.promise
+        expect(resolved).not.toHaveBeenCalled()
+        ready.resolve()
+
+        expect(await first).toBe(resource)
+        expect(await second).toBe(resource)
+        expect(useFactory).toHaveBeenCalledTimes(1)
+        expect(resource[PROVIDER_INIT]).toHaveBeenCalledTimes(1)
+    })
+
+    it('shares a failed initialization and allows a later retry', async () => {
+        const error = new Error('Initialization failed')
+        const resource = new Resource()
+        const useFactory = jest.fn().mockRejectedValueOnce(error).mockResolvedValue(resource)
+        const container = new DiContainer({ providers: [{ provide: Resource, useFactory }] })
+
+        const outcomes = await Promise.allSettled([container.get(Resource), container.get(Resource)])
+
+        expect(outcomes).toEqual([
+            { status: 'rejected', reason: error },
+            { status: 'rejected', reason: error },
+        ])
+        expect(useFactory).toHaveBeenCalledTimes(1)
+        expect(await container.get(Resource)).toBe(resource)
+        expect(useFactory).toHaveBeenCalledTimes(2)
+    })
+
+    it('drains initialization before destroying the instance during shutdown', async () => {
+        const ready = deferred()
+        const resource = { [PROVIDER_DESTROY]: jest.fn() }
+        const container = new DiContainer({
+            providers: [
+                {
+                    provide: Resource,
+                    useFactory: async () => {
+                        await ready.promise
+                        return resource
+                    },
+                },
+            ],
+        })
+
+        const requested = container.get(Resource)
+        const destroyed = container.destroyAll()
+        expect(resource[PROVIDER_DESTROY]).not.toHaveBeenCalled()
+        ready.resolve()
+        await requested
+        await destroyed
+
+        expect(resource[PROVIDER_DESTROY]).toHaveBeenCalledTimes(1)
+    })
+
+    it('destroys dependencies created while shutdown waits for initialization', async () => {
+        class Dependency {}
+        const ready = deferred()
+        const dependency = { [PROVIDER_DESTROY]: jest.fn() }
+        const resource = { [PROVIDER_DESTROY]: jest.fn() }
+        const container = new DiContainer({
+            providers: [
+                { provide: Dependency, useValue: dependency },
+                {
+                    provide: Resource,
+                    useFactory: async di => {
+                        await ready.promise
+                        await di.get(Dependency)
+                        return resource
+                    },
+                },
+            ],
+        })
+
+        const requested = container.get(Resource)
+        const destroyed = container.destroyAll()
+        ready.resolve()
+        await requested
+        await destroyed
+
+        expect(resource[PROVIDER_DESTROY]).toHaveBeenCalledTimes(1)
+        expect(dependency[PROVIDER_DESTROY]).toHaveBeenCalledTimes(1)
+    })
+})
