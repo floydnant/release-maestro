@@ -5,9 +5,9 @@ GitHub Actions dependencies. The pnpm policy restricts provenance, release age, 
 
 ## Runtime security
 
-The supported Node.js ranges start at 22.23.4 and 24.22.1. These releases include the
+The supported Node.js ranges start at 22.23.5 and 24.22.3. These releases include the
 [October 21, 2026 security fixes](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases),
-including the Brotli decoder vulnerability CVE-2026-111497. `.node-version` pins 24.22.2 for
+including the Brotli decoder vulnerability CVE-2026-111497. `.node-version` pins 24.22.3 for
 development and CI. Change the active shell runtime too; the version file does not replace an
 already running Node.js installation.
 
@@ -73,7 +73,7 @@ and have no dependency-submission write permission. This supplies the transitive
 GitHub's current graph. Submitted dependencies
 receive [Dependabot alerts and security updates](https://docs.github.com/en/rest/dependency-graph/dependency-submission). `.github/dependabot.yml` groups security updates
 for npm, Cargo, and GitHub Actions. Security updates are triggered by alerts rather than the
-weekly version-update schedule or the daily OSV scan. Dependabot cannot fix every OSV finding, exact
+scheduled version-update checks or the daily OSV scan. Dependabot cannot fix every OSV finding, exact
 upstream pin, or advisory without a patch. [Automated remediation](#automated-remediation) retries
 the remaining npm findings; other findings need maintainer follow-up. Fix PRs run normal CI and are
 reviewed before merging. GitHub's documented pnpm support currently ends at v10; this repository
@@ -81,9 +81,11 @@ uses v12. Recent Dependabot PRs have updated the lockfile successfully, but that
 complete remediation coverage. Dependency submission fills graph coverage; it cannot guarantee that
 Dependabot can resolve a compatible fix.
 
-`tools/security/exceptions.json` contains one patch-bound allowance for deepmerge 4.3.1 and
-GHSA-gcqx-w48m-w2h4, expiring November 24, 2026 at 00:00 UTC. Floyd Haremsa owns the upstream
-replacement and removal, recorded in [MAE-181](https://linear.app/floyd-haremsa/issue/MAE-181).
+`tools/security/exceptions.json` proposes a temporary allowance for Glob 7.2.3 and
+GHSA-c6wh-w8c3-cv3g through December 12, 2026 UTC. It expires on December 13.
+Applicability to Glob 7 remains unverified. The fixed Glob 14 removes the callback API used by
+`@electron/asar` 3.4.1 through `util.promisify`; a direct override can stall archive creation.
+This class C allowance requires maintainer approval and does not establish safety.
 Exceptions require ecosystem, package, exact version, advisory ID, reason, review date (`reviewed`) and
 UTC expiry date. The expiry may be at most 30 days after the review date, and the review date cannot be
 in the future. `make security-policy-check` enforces both. Exceptions expire at the start of the
@@ -95,26 +97,28 @@ establish safety.
 Nx and other build tools still pin vulnerable dependency versions. Exact-version overrides in
 `pnpm-workspace.yaml` select Axios 1.20.0, brace-expansion 5.0.12, smol-toml 1.9.1,
 follow-redirects 1.16.2, Undici 7.30.1, basic-ftp 6.2.1, esbuild 0.25.0,
-serialize-javascript 7.1.4, Zod 4.6.6, Glob 14.0.2, and Minimatch 11.0.1.
+serialize-javascript 7.1.4, Zod 4.6.6, Glob 14.0.6, and Minimatch 11.0.10.
 The Angular build package now uses fixed Vite 8.3.5, so its override was removed.
-Minimatch 9 and 10 use exact-version overrides to 11.0.1. Legacy versions 3 and 5 remain
+Minimatch 9 and 10 use exact-version overrides to 11.0.10. Legacy versions 3 and 5 remain
 on their upstream ranges because overriding them produced an empty fixture archive.
+Exact-version overrides also select cross-spawn 7.1.1, tar 8.0.2, terser 5.51.3, and ws 8.23.0.
+The tar override crosses a major version. A local node-gyp 12.4.0 patch passes the downloaded
+header iterable to tar 8 while preserving the checksum pipeline and extraction filter.
+The repository tools suite verifies header extraction and rejection of incorrect checksums.
 Remove an override when upstream uses a fixed version.
 
-The full scan reports one accepted finding while the reviewed deepmerge patch allowance remains valid.
-Removing bandcamp-fetch also removed extract-zip and both of its findings. The scan reports no minimatch findings.
+GitHub [withdrew GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
+because it does not describe a security vulnerability. The picomatch 2.3.2, 4.0.4 and 4.0.7
+patches, their regression tests and their allowances are removed together. The packages remain
+on their upstream releases. This withdrawal does not establish which packages or binaries shipped
+in earlier installers.
 
-| Package         | Advisory            | Remediation                                                                                   |
-| --------------- | ------------------- | --------------------------------------------------------------------------------------------- |
-| deepmerge 4.3.1 | GHSA-gcqx-w48m-w2h4 | Local pnpm patch blocks `__proto__` copying; patch-bound allowance expires November 24, 2026. |
+GitHub [withdrew GHSA-gcqx-w48m-w2h4](https://github.com/advisories/GHSA-gcqx-w48m-w2h4)
+because it does not describe a security vulnerability. The deepmerge 4.3.1 patch, its regression
+tests and its allowance are removed together. The package remains on its upstream release.
+This withdrawal does not establish which packages or binaries shipped in earlier installers.
 
-The local `patches/deepmerge@4.3.1.patch` rejects `__proto__` in both target and source
-copy loops, in the source and both distributed builds. Regression tests in
-`tools/security-patches/deepmerge.test.mjs` exercise the installed package through Jest and
-fork-ts-checker-webpack-plugin dependency resolution. This mitigates the
-reported returned-object prototype poisoning. It does not establish packaged/shipped exposure.
-The scanner still reports the advisory as accepted until the allowance expires. Before scanning,
-the gate verifies the patch SHA-256, workspace registration, lockfile patch hash, and every locked
+Before scanning a patch-bound allowance, the gate verifies the patch SHA-256, workspace registration, lockfile patch hash, and every locked
 snapshot for that package version. Missing, changed or unregistered patches fail closed. Frozen
 installation and installed-package regression tests verify application and behavior in CI.
 The PR comparison still uses no exceptions, so new vulnerabilities remain blocked.
@@ -128,13 +132,12 @@ file in `patches/` or `tools/security-patches/` that no registration or allowanc
 cannot leave its patch or tests behind. An allowance whose version is neither locked nor registered is
 stale and accepts nothing; remove it with its patch file and tests.
 
-This is a reviewed mitigation, not an upstream fix. Remove the patch and allowance together after
+A patch-bound allowance records a reviewed mitigation, not an upstream fix. Remove the patch and allowance together after
 an upstream fix passes the full scan and affected tooling checks. Expiry blocks the advisory again
 at midnight UTC. Renewals follow the
 [security-automation skill](../.agents/skills/security-automation/SKILL.md): agents may renew an
 unchanged patch for up to 90 days after `patch.since`; later renewals are maintainer decisions. The
-expiring gate triggers follow-up without keeping a mitigation ticket open. MAE-181 records the patch
-and the unresolved applicability or shipped-exposure limitations.
+expiring gate triggers follow-up without keeping a mitigation ticket open.
 The Rust `paste` 1.0.15
 maintenance notice, RUSTSEC-2024-0436, remains informational.
 
@@ -289,7 +292,31 @@ existing required PR comparison or release publication gate.
 PR runs use `make security-runtimes INVENTORY_ONLY=1`. They publish the same freshness findings in
 an artifact and job summary, and fail on missing or unknown inventory. They do not fail on freshness
 findings, including newly introduced stale runtimes. Main pushes, schedules, and manual runs fail on
-both. This mode does not clear findings or grant exceptions.
+inventory errors and overdue freshness reviews. Supported runtime updates have a seven-day grace
+period from the earliest newer upstream release. This is an upstream freshness deadline, independent
+of pnpm's three-day quarantine, which starts at npm publication. A late Playwright or Puppeteer
+package can therefore become eligible after that deadline; an overdue review can mean no eligible
+package exists, rather than a missed merge. The seven days budget for quarantine and PR verification
+when publication is prompt, but do not guarantee four days to review an eligible npm update.
+Reports mark these `update-pending` and include `updateDueAt`.
+Subsequent releases do not reset the deadline. Unsupported Electron lines get no grace.
+Invalid release dates fail as unknown inventory. Chrome release history is fetched only for stale
+browser declarations, restricted to versions newer than the declaration and no newer than Stable.
+A history outage, a missing matching release date, or an absent timestamp preserves the declared
+browser inventory and reports a freshness review with `timingUnavailable`, granting no grace.
+That review fails main freshness enforcement but does not fail PR inventory-only checks.
+Electron dates come from its release feed; Chrome
+Stable dates come from Google's [VersionHistory API](https://developer.chrome.com/docs/web-platform/versionhistory/guide),
+using Stable history across platforms alongside the existing Chrome for Testing comparison. This is still
+package declaration coverage, not cross-platform binary attestation. Confirmed vulnerabilities remain
+subject to the independent advisory gate and security review; freshness grace does not accept them.
+This mode does not clear findings or grant exceptions.
+
+Dependabot checks npm every day at 07:00 UTC, including weekends, retaining the three-day cooldown.
+Browser runtime packages (`electron`, `playwright*`, `@playwright/*`, `puppeteer*`, `@puppeteer/*`)
+have a separate minor/patch version-update group. Other npm groups share the daily schedule because
+Dependabot does not allow overlapping root npm entries. GitHub Actions and Cargo remain weekly.
+Dependabot proposes PRs; passing CI and review are still required before merge.
 
 The inventory describes package declarations, not binary attestation. It does not prove that a
 cached or custom browser executable matches its package, inspect a running CDP endpoint, or establish

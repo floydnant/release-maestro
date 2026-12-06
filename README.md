@@ -50,7 +50,7 @@ launch or Electron test run needs network access or a populated Electron downloa
 version on the supported Node.js 24 LTS line. `package.json` declares the supported range and project
 pnpm release. Use `pnpm` normally; pnpm downloads and runs the project's declared release when necessary.
 If an older pnpm fails to switch versions with `ENOEXEC` on macOS, install the declared release
-with `npm install --global --allow-scripts=pnpm pnpm@12.18.0`, then retry. `make install`
+with `npm install --global --allow-scripts=pnpm pnpm@12.23.0`, then retry. `make install`
 installs the root package from the lockfile, fetches the locked Rust crates, and installs Playwright
 Chromium with its system dependencies. Linux system dependencies may require sudo. Chromium
 requires an OS supported by the installed Playwright version.
@@ -89,7 +89,7 @@ make e2e           # full Electron E2E against the development build
 make e2e-production # package and test the production desktop app for this OS
 make e2e-renderer  # renderer-only E2E (type-checks itself first)
 make security     # scan npm and Rust dependencies for known vulnerabilities
-make security-runtimes # inventory bundled Chromium/Node and flag stale or unknown browser versions
+make security-runtimes # inventory bundled Chromium/Node; fail on overdue updates or unknown inventory
 make security-runtimes INVENTORY_ONLY=1 # report freshness reviews; fail on unknown inventory
 make security-remediation-plan # preview eligible npm and Node security fixes
 make security-remediate # apply verified fixes in a disposable checkout
