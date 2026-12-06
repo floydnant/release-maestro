@@ -95,15 +95,17 @@ The Bandcamp notification about releases bought by fans the user follows
 (`EMAIL.BANDCAMP_FANS_BOUGHT_MUSIC`). It associates bought release URLs with fan profiles and photos.
 Import groups purchases under the parent album. The album shows every involved fan, and each track
 shows only its buyers. A fan who bought the whole album appears on every track. Later notifications
-merge attribution into the existing album item. Missing or malformed release pages keep the purchase
-and its fan attribution available.
+merge attribution into the album's existing feed item. Missing or malformed release pages keep the
+purchase and its fan attribution available.
 
 **Fan**:
 A Bandcamp listener named in a purchase notification. The profile URL identifies the fan; display
 names are not unique. A fan has a display name and may have a profile photo. The app keeps each fan
 once: a later notification updates the name, and a notification without a photo keeps the known one.
 Track portraits name their fans in a tooltip. Above a release, each fan's name links to their
-Bandcamp profile.
+Bandcamp profile. A fan who bought a given release or track is its **buyer**; "Bought by" in the UI
+names them.
+_Avoid_: purchaser
 
 **Purchase attribution**:
 The association between a bought album or track and its fans. Buying an album attributes every
@@ -117,32 +119,27 @@ through merges.
 The Bandcamp album containing a track. Import reads the track page to resolve its parent album
 before choosing the feed item's identity. A genuine standalone track keeps its own release URL. A
 missing, malformed or refused track page keeps the original track URL because its album is unknown.
-Refused means any client error except a timeout or a rate limit. When a stored album item already
-owns the track, import uses that album without reading the page; a stored track item is read again,
-because it may have gained an album since. Reimport retains the album and its view state. Network
-failures leave the import checkpoint unchanged so the next pass can retry. Import schedules parent
-lookups continuously across emails. The Bandcamp request gate limits active Bandcamp requests.
-Network and server failures get two retries. Bandcamp page requests share the app-wide cooldown
-described below. A processing failure stops the remaining export before the import reports its final
+Refused means any client error except a timeout or a rate limit. When a stored feed item for an
+album already owns the track, import uses that album without reading the page; a stored track item
+is read again, because it may have gained an album since. Reimport retains the album and its view state. Network
+failures leave the import checkpoint unchanged so the next pass can retry. Lookups run through the
+Bandcamp request gate and share its cooldown; network and server failures are retried before the
+import fails. A processing failure stops the remaining export before the import reports its final
 error.
 
 **Bandcamp request gate**:
-The one place every Bandcamp request is admitted. It starts feed requests at once and lets
-background work (imports and link previews) wait for free slots, spacing and request budgets. During
-a cooldown it refuses feed and preview requests and holds imports.
+The one place every Bandcamp request is admitted. Feed requests start at once; background work
+(imports, then link previews) waits its turn and stays inside request budgets that leave the feed
+headroom. During a cooldown the gate refuses feed and preview requests and holds imports. Its limits
+and pacing are policy, documented on `BandcampRequestGate`.
 
 **Bandcamp request cooldown**:
-A time without Bandcamp requests after Bandcamp rejects excessive requests. Imports and feed
-hydration share the same cooldown across Bandcamp pages. Imports can wait and retry; the feed
-reports unavailable data while retaining the release link and purchase attribution. Visible releases
-retry after the cooldown and keep their position in the feed. Link previews share the same cooldown,
-so loading them cannot bypass it. Background imports and previews yield while the feed hydrates and
-slow down after rate limiting. An import can wait out a cooldown until Bandcamp allows requests
-again; cancellation remains available. Feed loading runs concurrently and does not wait behind
-background work. Background work follows short and sustained request budgets. Feed requests count
-against them but never wait for them. Rate limiting lowers the sustained background allowance for
-the rest of the app session. Consecutive rejected retries extend the cooldown without lowering that
-allowance again. A longer cooldown requested by the server always takes precedence.
+A time without Bandcamp requests after Bandcamp rejects excessive requests. Imports, feed hydration
+and link previews share one app-wide cooldown, so none can bypass it. An import waits it out and
+continues; cancellation remains available. The feed reports unavailable data while retaining the
+release link and purchase attribution, and visible releases retry after the cooldown in their place.
+After a rate limit, background work slows down for the rest of the app session. A longer cooldown
+requested by the server always takes precedence.
 
 **Link preview**:
 The title and favicon shown for a link from a notification. Previews load after the release appears
@@ -215,14 +212,15 @@ album, the first imported entry keeps its identity, source, viewed state and sno
 history from every merged entry follows that identity. An announcement received after the feed
 item's event date, such as the album after one of its singles, makes the item unviewed again. So
 does absorbing an entry the user has not seen. The item then shows that email and takes its date.
-The same URL with a different feed item type would not collapse.
-**Release URLs** are every URL a feed item answers to: its own release, its announcement's release,
-and each URL bought through it. Each release URL belongs to one feed item. Import finds an existing
-item through any of them, so a reimported track whose page has become unavailable still reaches its
-known album.
-Bandcamp release URLs use HTTPS and omit queries, fragments and trailing slashes. Links
-served through a custom domain retain their original Bandcamp host for release and track identities.
-Open windows can still mark a merged track as viewed or snoozed through its original ID until they close.
+The same URL with a different feed item type would not collapse. Open windows can still mark a
+merged track as viewed or snoozed through its original ID until they close.
+
+**Release URLs**:
+Every URL a feed item answers to: its own release, its announcement's release, and each URL bought
+through it. Each release URL belongs to one feed item. Import finds an existing item through any of
+them, so a reimported track whose page has become unavailable still reaches its known album. Bandcamp
+release URLs use HTTPS and omit queries, fragments and trailing slashes. Links served through a
+custom domain retain their original Bandcamp host for release and track identities.
 
 **Event date**:
 When the thing the feed item describes actually happened — for a notification, when the email was
