@@ -85,6 +85,8 @@ export type HydratedBandcampReleaseFeedItem = {
         imageUrl: string | undefined
         iframeUrl: string | null
         tracks: (ScrapedTralbumInfo['tracks'][number] & { fans: BandcampFan[] })[]
+        /** The track an announcement of a single named, which plays first. */
+        announcedTrackIndex: number | null
     }
     /** `isPermanent`: Bandcamp refused the release, so loading it again will not help. */
     error: { message: string; retryAt?: number; isPermanent?: boolean } | null

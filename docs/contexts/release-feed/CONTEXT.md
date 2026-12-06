@@ -87,7 +87,8 @@ _Avoid_: email alert, notification email
 **New release notification**:
 The notification announcing one release from an artist the user follows
 (`EMAIL.BANDCAMP_NEW_RELEASE`). Carries a single release URL, a release type, and the links from the
-mail body.
+mail body. Its release URL comes only from a Bandcamp album or track page link. An announced track
+joins its parent album's item, and that track plays first when the item comes into view.
 
 **Fans-bought-music notification**:
 The Bandcamp notification about releases bought by fans the user follows
