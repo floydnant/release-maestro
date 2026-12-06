@@ -8,8 +8,10 @@ import {
 } from './feed-source.schema'
 import { BandData, ScrapedTralbumInfo } from './bandcamp-api.schema'
 
+/** Most releases one reload request may ask for. */
+export const MAX_RELOAD_FEED_ITEMS = 20
 export const reloadFeedItemsRequestSchema = z.object({
-    ids: z.array(z.string().min(1).max(200)).min(1).max(20),
+    ids: z.array(z.string().min(1).max(200)).min(1).max(MAX_RELOAD_FEED_ITEMS),
 })
 export type ReloadFeedItemsRequest = z.infer<typeof reloadFeedItemsRequestSchema>
 

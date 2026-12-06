@@ -64,6 +64,7 @@ import {
     INITIAL_FEED_STATE,
     isSameAutomaticReload,
     nextAutomaticReload,
+    NUM_PREFETCH_ITEMS,
     recoveryOfRelease,
     ReleaseRecovery,
     releasesToReload,
@@ -71,7 +72,6 @@ import {
 } from './feed-state'
 import { ReleaseLoadStatusComponent } from './release-load-status.component'
 
-const NUM_PREFETCH_ITEMS = 5
 const SEEK_BY_SECONDS = 30
 
 const getUserFacingErrorMessage = (error: unknown) => {
