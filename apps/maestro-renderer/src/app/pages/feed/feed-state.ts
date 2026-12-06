@@ -1,9 +1,9 @@
-import { HydratedFeedItem } from '@release-maestro/core'
+import { HydratedFeedItem, MAX_RELOAD_FEED_ITEMS } from '@release-maestro/core'
 
-/** Releases that failed on a rate limit reload on their own when current or among the next five. */
-const AUTO_RETRY_WINDOW = 6
-/** Most releases one reload request may ask for (see `reloadFeedItemsRequestSchema`). */
-const MAX_RELOAD_BATCH = 20
+/** Releases the feed keeps loaded beyond the furthest one scrolled to. */
+export const NUM_PREFETCH_ITEMS = 5
+/** Releases that failed on a rate limit reload on their own when current or prefetched. */
+const AUTO_RETRY_WINDOW = 1 + NUM_PREFETCH_ITEMS
 
 export type PageFailure = { message: string }
 
@@ -110,7 +110,7 @@ export const releasesToReload = (
                     (untriedDeadline(state, item) !== null && isInAutoRetryWindow(index, currentIndex)))
             )
         })
-        .slice(0, MAX_RELOAD_BATCH)
+        .slice(0, MAX_RELOAD_FEED_ITEMS)
 
 /** Marks releases as reloading. An automatic reload uses up their current deadline. */
 export const startReloading = (
