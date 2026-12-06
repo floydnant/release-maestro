@@ -45,9 +45,6 @@ const EMAIL_IMPORT_CHECKPOINT_OVERLAP_MS = 1000 * 60 * 60 * 24
 const MAX_PARENT_ALBUM_LOOKUPS = 8
 const PARENT_ALBUM_LOOKUP_RETRY_MS = [250, 1000]
 
-/** Client errors that a later request can answer differently. */
-const RETRYABLE_CLIENT_STATUSES = [408, 429]
-
 /**
  * The track page cannot name its album: it is malformed, its redirects fail, or Bandcamp refuses it
  * (gone, forbidden, unavailable here). Rethrowing would stop every later import at the same email.
@@ -55,10 +52,7 @@ const RETRYABLE_CLIENT_STATUSES = [408, 429]
 const parentAlbumIsUnknowable = (error: unknown) =>
     error instanceof BandcampApiRedirectException ||
     error instanceof BandcampApiMalformedTralbumDataException ||
-    (error instanceof BandcampApiFailedToFetchTralbumException &&
-        error.status >= 400 &&
-        error.status < 500 &&
-        !RETRYABLE_CLIENT_STATUSES.includes(error.status))
+    (error instanceof BandcampApiFailedToFetchTralbumException && error.isPermanent)
 
 /**
  * Worth another attempt: the network or Bandcamp's servers failed. A failure that outlasts the
@@ -68,7 +62,7 @@ const parentAlbumIsUnknowable = (error: unknown) =>
 const isTransientFailure = (error: unknown) =>
     error instanceof FetchFailedException ||
     (error instanceof BandcampApiFailedToFetchTralbumException &&
-        (error.status >= 500 || RETRYABLE_CLIENT_STATUSES.includes(error.status)))
+        (error.status >= 500 || error.status === 408))
 
 /** A track's parent album, or the track itself when it is standalone or its page cannot say. */
 const findParentAlbum = async (

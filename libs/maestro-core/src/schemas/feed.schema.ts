@@ -84,7 +84,8 @@ export type HydratedBandcampReleaseFeedItem = {
         iframeUrl: string | null
         tracks: (ScrapedTralbumInfo['tracks'][number] & { fans: BandcampFan[] })[]
     }
-    error: { message: string; retryAt?: number } | null
+    /** `isPermanent`: Bandcamp refused the release, so loading it again will not help. */
+    error: { message: string; retryAt?: number; isPermanent?: boolean } | null
     id: string
     type: 'BANDCAMP.TRALBUM'
     sourceType: BandcampFeedItem['source']['type']

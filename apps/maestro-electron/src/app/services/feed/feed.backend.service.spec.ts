@@ -892,6 +892,7 @@ describe('FeedBackendService email import', () => {
         [
             new BandcampApiFailedToFetchTralbumException('https://test.bandcamp.com/album/first', 404),
             'The Bandcamp track or album could not be found',
+            true,
         ],
         [
             new BandcampApiRateLimitedException(
@@ -899,26 +900,32 @@ describe('FeedBackendService email import', () => {
                 new Date(Date.now() + 120_000),
             ),
             'Bandcamp is limiting requests. Please try again later.',
+            false,
         ],
-    ])('retains a failed fan purchase while other releases hydrate: %s', async (error, message) => {
-        const { updates } = await runImport()
-        emails$.next({ current: 1, total: 1, email: fansBoughtMusicEmail })
-        emails$.complete()
-        await updates
-        scrapeTralbumInfo.mockRejectedValueOnce(error)
+    ])(
+        'retains a failed fan purchase while other releases hydrate: %s',
+        async (error, message, isPermanent) => {
+            const { updates } = await runImport()
+            emails$.next({ current: 1, total: 1, email: fansBoughtMusicEmail })
+            emails$.complete()
+            await updates
+            scrapeTralbumInfo.mockRejectedValueOnce(error)
 
-        const hydrated = await service.loadFeed(0, 10)
-        expect(hydrated).toHaveLength(2)
-        expect(hydrated.filter(item => item.error)).toHaveLength(1)
-        const failed = hydrated.find(item => item.error)
-        expect(failed).toMatchObject({
-            sourceType: 'EMAIL.BANDCAMP_FANS_BOUGHT_MUSIC',
-            error: { message },
-        })
-        expect(failed?.data.releaseName).toBe(failed?.data.releaseUrl)
-        expect(failed?.data.fans.length).toBeGreaterThan(0)
-        expect(hydrated.find(item => !item.error)?.data.tracks).toMatchObject(scrapedBandcampAlbum.tracks)
-    })
+            const hydrated = await service.loadFeed(0, 10)
+            expect(hydrated).toHaveLength(2)
+            expect(hydrated.filter(item => item.error)).toHaveLength(1)
+            const failed = hydrated.find(item => item.error)
+            expect(failed).toMatchObject({
+                sourceType: 'EMAIL.BANDCAMP_FANS_BOUGHT_MUSIC',
+                error: { message },
+            })
+            // Only a refused release can be passed for good.
+            expect(failed?.error?.isPermanent ?? false).toBe(isPermanent)
+            expect(failed?.data.releaseName).toBe(failed?.data.releaseUrl)
+            expect(failed?.data.fans.length).toBeGreaterThan(0)
+            expect(hydrated.find(item => !item.error)?.data.tracks).toMatchObject(scrapedBandcampAlbum.tracks)
+        },
+    )
 
     it('imports no releases from a fan notification without release links', async () => {
         const { updates } = await runImport()

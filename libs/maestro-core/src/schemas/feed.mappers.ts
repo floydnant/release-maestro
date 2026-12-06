@@ -135,7 +135,7 @@ const renderEmailAbout = (plainBody: string, unsubscribeLink: string | null, rel
 export function mapBandcampReleaseFeedItemToHydratedFeedItem(
     { data, source, purchases, ...item }: Extract<FeedItemWithPurchases, { type: 'BANDCAMP.TRALBUM' }>,
     tralbum: ScrapedTralbumInfo | null,
-    error: { userFacingMessage: string; retryAt?: Date } | null,
+    error: { userFacingMessage: string; retryAt?: Date; isPermanent?: boolean } | null,
 ): HydratedBandcampReleaseFeedItem {
     const newRelease = source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' ? source : null
     const sourceLinks = newRelease?.links ?? []
@@ -156,6 +156,7 @@ export function mapBandcampReleaseFeedItemToHydratedFeedItem(
             ? {
                   message: error.userFacingMessage,
                   ...(error.retryAt ? { retryAt: error.retryAt.getTime() } : {}),
+                  ...(error.isPermanent ? { isPermanent: true } : {}),
               }
             : null,
         data: {
