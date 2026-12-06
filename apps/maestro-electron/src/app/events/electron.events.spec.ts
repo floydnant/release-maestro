@@ -1,5 +1,8 @@
 import { EventEmitter } from 'node:events'
 
+const frame = { origin: 'http://localhost:4200', url: 'http://localhost:4200/' }
+const sender = { mainFrame: frame }
+const trustedEvent = { senderFrame: frame, sender }
 const mockIpcMain = Object.assign(new EventEmitter(), { handle: jest.fn() })
 const mockExit = jest.fn<void, [number]>()
 const mockStop = jest.fn<Promise<void>, []>()
@@ -7,10 +10,11 @@ const mockDestroyAll = jest.fn<Promise<void>, []>()
 const mockGet = jest.fn(async () => ({ stop: mockStop }))
 
 jest.mock('electron', () => ({
-    app: { exit: mockExit },
+    app: { isPackaged: false, exit: mockExit },
     BrowserWindow: {},
     ipcMain: mockIpcMain,
 }))
+jest.mock('../app', () => ({ __esModule: true, default: { mainWindow: { webContents: sender } } }))
 jest.mock('../di', () => ({ diContainer: { get: mockGet, destroyAll: mockDestroyAll } }))
 jest.mock('../services/feed/email-import.service', () => ({ EmailImportService: class {} }))
 jest.mock('../../environments/environment', () => ({ environment: { version: 'test' } }))
@@ -53,7 +57,7 @@ describe('quit IPC', () => {
             mockExit.mockImplementation(() => resolve())
         })
 
-        mockIpcMain.emit('quit', {}, 17)
+        mockIpcMain.emit('quit', trustedEvent, 17)
         expect(mockExit).not.toHaveBeenCalled()
         await stopStarted
         expect(mockDestroyAll).not.toHaveBeenCalled()
@@ -77,7 +81,7 @@ describe('quit IPC', () => {
             mockExit.mockImplementation(() => resolve())
         })
 
-        mockIpcMain.emit('quit', {}, 23)
+        mockIpcMain.emit('quit', trustedEvent, 23)
         await exited
 
         expect(consoleError).toHaveBeenCalledWith('Error during cleanup:', failure)
@@ -104,7 +108,7 @@ describe('quit IPC', () => {
 
         const firstCleanup = cleanupApplication()
         expect(cleanupApplication()).toBe(firstCleanup)
-        mockIpcMain.emit('quit', {}, 31)
+        mockIpcMain.emit('quit', trustedEvent, 31)
         await stopStarted
         expect(mockStop).toHaveBeenCalledTimes(1)
         expect(mockExit).not.toHaveBeenCalled()

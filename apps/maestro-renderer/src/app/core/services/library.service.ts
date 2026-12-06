@@ -2,14 +2,13 @@ import { computed, inject, Injectable, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import {
     LibraryAlbumPreview,
-    LibraryIpcChannel,
     LibraryLastScanInfo,
     LibraryFolderValidation,
     LibraryScanStatus,
     LibraryScanStatusEvent,
     StartLibraryScanRequest,
 } from '@release-maestro/core'
-import { fromEventPattern, map } from 'rxjs'
+import { fromEventPattern } from 'rxjs'
 import { ElectronService } from './electron/electron.service'
 import { SettingsService } from '../settings/settings.service'
 
@@ -41,7 +40,7 @@ export class LibraryService {
     private readonly mosaicAlbums_ = signal<LibraryAlbumPreview[]>([])
     private readonly lastScan_ = signal<LibraryLastScanInfo | null>(null)
     private readonly mosaicAlbumCount_ = signal(0)
-    private seenCoverPaths = new Set<string>()
+    private seenCoverUrls = new Set<string>()
 
     /** Latest scan status snapshot (null until the first scan of this app session). */
     readonly scanStatus = this.scanStatus_.asReadonly()
@@ -74,37 +73,34 @@ export class LibraryService {
             return
         }
 
-        fromEventPattern<[Electron.IpcRendererEvent, LibraryScanStatusEvent]>(
-            handler => this.electronService.ipcRenderer.on(LibraryIpcChannel.scanStatus, handler),
-            handler => this.electronService.ipcRenderer.off(LibraryIpcChannel.scanStatus, handler),
+        fromEventPattern<LibraryScanStatusEvent>(
+            handler => this.electronService.api.onScanStatus(handler),
+            (_handler, unsubscribe: () => void) => unsubscribe(),
         )
-            .pipe(
-                map(([_event, statusEvent]) => statusEvent),
-                takeUntilDestroyed(),
-            )
+            .pipe(takeUntilDestroyed())
             .subscribe(statusEvent => this.applyStatusEvent(statusEvent))
 
         this.synced = this.refreshSnapshot()
     }
 
     async refreshSnapshot(): Promise<void> {
-        const snapshot = await this.electronService.ipcRenderer.invoke(LibraryIpcChannel.getScanStatus)
+        const snapshot = await this.electronService.api.getScanStatus()
         this.lastScan_.set(snapshot.lastScan)
         if (snapshot.status && this.applyStatus(snapshot.status)) {
             // The pulled snapshot is authoritative for this scan: reseed the mosaic
             // from its retained album tail (dedup state included).
-            this.seenCoverPaths = new Set(snapshot.albums.map(album => album.coverPath))
+            this.seenCoverUrls = new Set(snapshot.albums.map(album => album.coverUrl))
             this.mosaicAlbums_.set(snapshot.albums)
             this.mosaicAlbumCount_.set(snapshot.albums.length)
         }
     }
 
     pickFolders(): Promise<string[] | null> {
-        return this.electronService.ipcRenderer.invoke(LibraryIpcChannel.pickFolders)
+        return this.electronService.api.pickFolders()
     }
 
     validateFolders(paths: string[]): Promise<LibraryFolderValidation[]> {
-        return this.electronService.ipcRenderer.invoke(LibraryIpcChannel.validateFolders, { paths })
+        return this.electronService.api.validateFolders({ paths })
     }
 
     /**
@@ -116,7 +112,7 @@ export class LibraryService {
         trigger: StartLibraryScanRequest['trigger'],
         paths?: string[],
     ): Promise<LibraryScanStatus> {
-        const status = await this.electronService.ipcRenderer.invoke(LibraryIpcChannel.startScan, {
+        const status = await this.electronService.api.startScan({
             trigger,
             paths,
         })
@@ -125,7 +121,7 @@ export class LibraryService {
     }
 
     cancelScan(): void {
-        this.electronService.ipcRenderer.send(LibraryIpcChannel.cancelScan)
+        this.electronService.api.cancelScan()
     }
 
     /**
@@ -166,7 +162,7 @@ export class LibraryService {
             if (incoming.scanId === current.scanId && incoming.revision <= current.revision) return false
         }
         if (!current || current.scanId !== incoming.scanId) {
-            this.seenCoverPaths = new Set()
+            this.seenCoverUrls = new Set()
             this.mosaicAlbums_.set([])
             this.mosaicAlbumCount_.set(0)
         }
@@ -178,15 +174,15 @@ export class LibraryService {
         this.applyStatus(statusEvent.status)
 
         // Album deltas are safe to merge whenever they belong to the scan we are
-        // showing — cover-path dedup makes replays idempotent.
+        // showing — cover URL dedup makes replays idempotent.
         const current = this.scanStatus_()
         if (!current || current.scanId !== statusEvent.status.scanId) return
-        const additions = statusEvent.newAlbums.filter(album => !this.seenCoverPaths.has(album.coverPath))
+        const additions = statusEvent.newAlbums.filter(album => !this.seenCoverUrls.has(album.coverUrl))
         if (additions.length === 0) return
         const retained = [...this.mosaicAlbums_(), ...additions].slice(-MOSAIC_ALBUM_LIMIT)
         // Dedup tracks the retained tail: only that tail is ever replayed to us, so
         // there is nothing older left to guard against — and the set stays bounded.
-        this.seenCoverPaths = new Set(retained.map(album => album.coverPath))
+        this.seenCoverUrls = new Set(retained.map(album => album.coverUrl))
         this.mosaicAlbums_.set(retained)
         this.mosaicAlbumCount_.update(count => count + additions.length)
     }

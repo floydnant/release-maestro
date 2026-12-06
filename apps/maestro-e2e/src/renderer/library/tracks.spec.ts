@@ -103,12 +103,12 @@ test.describe('rendering a window', () => {
     })
 
     test('shows cover art at the start of a row that has any', async ({ page }) => {
-        const withCover = createSongRow({ coverPath: fixtureCoverPath('daybreak') })
+        const withCover = createSongRow({ coverUrl: fixtureCoverPath('daybreak') })
         await openTracks(page, scenarioBuilder().songs([withCover]).build())
 
         const cover = rowByTitle(page, 'Dawn').locator('img')
         // The row turns its cover path into a file URL; the harness then paints stand-in art.
-        await expect(cover).toHaveAttribute('data-fixture-src', 'file:///fixtures/covers/daybreak.svg')
+        await expect(cover).toHaveAttribute('data-fixture-src', '/fixtures/covers/daybreak.svg')
         await expect
             .poll(() => cover.evaluate((img: HTMLImageElement) => img.naturalWidth))
             .toBeGreaterThan(0)

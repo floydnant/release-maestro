@@ -1,3 +1,4 @@
+import { coverArtUrl } from '../../cover-art-url'
 import {
     LibraryAlbumPreview,
     LibraryIpcChannel,
@@ -371,7 +372,7 @@ export class LibraryScanService {
         const preview: LibraryAlbumPreview = {
             albumTitle: metadata.albumTitle,
             artist: metadata.albumArtist ?? metadata.artist,
-            coverPath: metadata.coverPath,
+            coverUrl: coverArtUrl(metadata.coverPath),
         }
         this.recentAlbums.push(preview)
         if (this.recentAlbums.length > SNAPSHOT_ALBUM_LIMIT) this.recentAlbums.shift()

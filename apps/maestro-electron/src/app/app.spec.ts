@@ -15,6 +15,7 @@ const mainWindow = {
 const BrowserWindow = jest.fn(() => mainWindow)
 
 jest.mock('electron', () => ({
+    app: { isPackaged: false },
     BrowserWindow,
     screen: {
         getPrimaryDisplay: () => ({ workAreaSize: { height: 800, width: 1200 } }),

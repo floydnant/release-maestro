@@ -4,20 +4,11 @@ import { Subject } from 'rxjs'
 @Injectable({ providedIn: 'root' })
 export class WebAudioPlayer {
     private audioElem: HTMLAudioElement
-    private sourceNode: MediaElementAudioSourceNode
-    private gainNode: GainNode
     private pendingSeekPercent = 0
     private playRequestId = 0
 
     private constructor() {
         this.audioElem = new Audio()
-        const audioCtx = new AudioContext()
-        this.gainNode = audioCtx.createGain()
-        this.gainNode.gain.value = 1
-        this.gainNode.connect(audioCtx.destination)
-
-        this.sourceNode = audioCtx.createMediaElementSource(this.audioElem)
-        this.sourceNode.connect(this.gainNode)
 
         this.audioElem.addEventListener('pause', () => this.isPlaying.set(false))
         this.audioElem.addEventListener('play', () => this.isPlaying.set(true))
@@ -89,8 +80,6 @@ export class WebAudioPlayer {
 
     playSource(url: string, seekPercent = 0) {
         this.logInfo('Playing source', url)
-
-        // const convertedPath = convertFileSrc(source.path).replace("?", "%3F");
 
         this.audioElem.pause()
         this.audioElem.currentTime = 0

@@ -143,7 +143,7 @@ export class LibraryImportComponent {
         // The configured folders are loaded either way: "Change folders" must show
         // the saved selection even when we resumed straight into a running scan.
         if (this.electronService.isElectron) {
-            const settings = await this.electronService.ipcRenderer.invoke('get-settings')
+            const settings = await this.electronService.api.getSettings()
             this.pendingFolders.set(settings.library?.folders ?? [])
         }
         if (this.library.isScanning()) {

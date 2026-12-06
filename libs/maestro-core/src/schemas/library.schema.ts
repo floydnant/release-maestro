@@ -105,14 +105,14 @@ export interface LibraryScanTerminalResult {
 
 /**
  * Deduped album preview streamed to the renderer for the import cover mosaic.
- * The cover-art cache is content-addressed, so `coverPath` doubles as the dedup
+ * The cover-art cache is content-addressed, so `coverUrl` doubles as the dedup
  * key — identical artwork is never shown twice.
  */
 export interface LibraryAlbumPreview {
     albumTitle: string | null
     artist: string | null
-    /** Absolute filesystem path to cached cover art (render via a file:// URL). Unique per preview. */
-    coverPath: string
+    /** URL for library cover art. Unique per preview. */
+    coverUrl: string
 }
 
 /**

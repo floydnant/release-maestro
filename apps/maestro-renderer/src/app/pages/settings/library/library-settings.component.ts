@@ -139,7 +139,7 @@ export class LibrarySettingsComponent {
 
     private async loadFolders(): Promise<void> {
         if (!this.electronService.isElectron) return
-        const settings = await this.electronService.ipcRenderer.invoke('get-settings')
+        const settings = await this.electronService.api.getSettings()
         const folders = settings.library?.folders ?? []
         this.folders.set(folders)
         this.savedFolders.set(folders)

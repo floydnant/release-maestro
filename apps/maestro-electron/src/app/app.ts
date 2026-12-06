@@ -1,23 +1,12 @@
-import { BrowserWindow, screen, session } from 'electron'
+import { app, BrowserWindow, screen, session } from 'electron'
 import { join } from 'path'
-import { format } from 'url'
 import { environment } from '../environments/environment'
 import { showMainWindow } from './app-window'
-import { developmentAppName, rendererAppName, rendererAppPort } from './constants'
+import { developmentAppName } from './constants'
 import { nativeWindowBackgroundColor } from './design-tokens.generated'
 import { configurePermissionPolicy } from './permissions'
 import { openUrlInNativeBrowser } from './external-url'
-
-const isSameWebOrigin = (url: string, currentUrl: string) => {
-    try {
-        const destination = new URL(url)
-        const current = new URL(currentUrl)
-
-        return ['http:', 'https:'].includes(current.protocol) && destination.origin === current.origin
-    } catch {
-        return false
-    }
-}
+import { configureRendererProtocol, isRendererUrl, rendererOrigin } from './renderer-protocol'
 
 export default class App {
     // Keep a global reference of the window object, if you don't, the window will
@@ -51,8 +40,6 @@ export default class App {
         // initialization and is ready to create browser windows.
         // Some APIs can only be used after this event occurs.
 
-        configurePermissionPolicy(session.defaultSession)
-
         // Initialize DI container and services
         try {
             await App.initializeServices()
@@ -60,14 +47,13 @@ export default class App {
             console.error('Failed to initialize services:', error)
         }
 
-        if (rendererAppName) {
-            // Added delay to fix black background issue (from original code)
-            setTimeout(() => {
-                App.initMainWindow()
-                App.loadMainWindow()
-                App.startLibraryStartupScan()
-            }, 400)
-        }
+        // Added delay to fix black background issue (from original code).
+        setTimeout(() => {
+            if (App.mainWindow) return
+            App.initMainWindow()
+            App.loadMainWindow()
+            App.startLibraryStartupScan()
+        }, 400)
     }
 
     /**
@@ -127,12 +113,14 @@ export default class App {
             backgroundColor: nativeWindowBackgroundColor,
             show: false,
             webPreferences: {
-                nodeIntegration: true,
+                nodeIntegration: false,
                 allowRunningInsecureContent: false,
-                contextIsolation: false,
-                webSecurity: false, // Disabled to allow cross-origin audio/media from Bandcamp CDN
+                contextIsolation: true,
+                sandbox: true,
+                webSecurity: true,
                 backgroundThrottling: false,
-                // preload: join(__dirname, 'main.preload.js'), // Disabled for compatibility
+                preload: join(__dirname, 'main.preload.js'),
+                additionalArguments: app.isPackaged ? [] : ['--release-maestro-debug'],
             },
         })
         App.mainWindow.setMenu(null)
@@ -152,12 +140,14 @@ export default class App {
             openUrlInNativeBrowser(url)
             return { action: 'deny' }
         })
-        App.mainWindow.webContents.on('will-navigate', (event, url) => {
-            if (isSameWebOrigin(url, App.mainWindow?.webContents.getURL() ?? '')) return
+        const restrictNavigation = (event: Electron.Event, url: string) => {
+            if (isRendererUrl(url, app.isPackaged)) return
 
             event.preventDefault()
             openUrlInNativeBrowser(url)
-        })
+        }
+        App.mainWindow.webContents.on('will-navigate', restrictNavigation)
+        App.mainWindow.webContents.on('will-redirect', restrictNavigation)
 
         // Emitted when the window is closed.
         App.mainWindow.on('closed', () => {
@@ -169,18 +159,7 @@ export default class App {
     }
 
     private static loadMainWindow() {
-        // load the index.html of the app.
-        if (!App.application.isPackaged) {
-            App.mainWindow?.loadURL(`http://localhost:${rendererAppPort}`)
-        } else {
-            App.mainWindow?.loadURL(
-                format({
-                    pathname: join(__dirname, '..', rendererAppName, 'index.html'),
-                    protocol: 'file:',
-                    slashes: true,
-                }),
-            )
-        }
+        void App.mainWindow?.loadURL(`${rendererOrigin(app.isPackaged)}/`)
     }
 
     static main(app: Electron.App, browserWindow: typeof BrowserWindow) {
@@ -193,7 +172,11 @@ export default class App {
         App.application = app
 
         App.application.on('window-all-closed', App.onWindowAllClosed) // Quit when all windows are closed.
-        App.application.on('ready', App.onReady) // App is ready to load data
+        App.application.once('ready', () => {
+            configurePermissionPolicy(session.defaultSession)
+            configureRendererProtocol(session.defaultSession, app.isPackaged)
+            void App.onReady()
+        })
         App.application.on('activate', App.onActivate) // App is activated
     }
 }

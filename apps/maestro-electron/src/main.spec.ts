@@ -9,12 +9,17 @@ const mockDestroyAll = jest.fn<Promise<void>, []>()
 const mockGet = jest.fn(async () => ({ stop: mockStop }))
 
 jest.mock('dotenv/config', () => ({}))
-jest.mock('electron', () => ({ app: mockApp, BrowserWindow: {} }))
+jest.mock('electron', () => ({
+    app: mockApp,
+    BrowserWindow: {},
+    protocol: { registerSchemesAsPrivileged: jest.fn() },
+}))
 jest.mock('./app/app', () => ({
     __esModule: true,
     default: { main: jest.fn(), isDevelopmentMode: () => true },
 }))
 jest.mock('./app/constants', () => ({ developmentAppName: null }))
+jest.mock('./app/renderer-protocol', () => ({ rendererScheme: 'maestro' }))
 jest.mock('./app/events/squirrel.events', () => ({
     __esModule: true,
     default: { handleEvents: () => false },

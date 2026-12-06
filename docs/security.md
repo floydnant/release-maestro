@@ -262,7 +262,18 @@ need separate coverage. License metadata may be incomplete; there is no license 
 CI uploads source SBOMs and the full set after Linux, macOS, and Windows packaging.
 Future release publishing should attach the same files.
 
-Electron hardening is tracked in [MAE-167](https://linear.app/floyd-haremsa/issue/MAE-167/harden-electron-renderer-isolation-and-ipc-access).
+## Electron renderer
+
+The desktop window enables Chromium web security, context isolation, and the renderer sandbox.
+The [preload](../apps/maestro-electron/src/app/api/main.preload.ts) exposes named desktop operations.
+The [IPC handlers](../apps/maestro-electron/src/app/events/desktop-ipc.ts) check the app's top frame and
+request payload. Metadata editing from the debug console is available in development builds.
+
+The packaged UI loads from `maestro://app`. The main process issues signed `maestro://cover-art` URLs
+for images the library discovered. This also covers artwork stored alongside music files.
+The [renderer protocol](../apps/maestro-electron/src/app/renderer-protocol.ts) limits which local
+resources the renderer can load and sets its content security policy in development and production.
+Bandcamp previews play directly in the browser's audio element.
 
 ## Bundled runtimes and advisory coverage
 

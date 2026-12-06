@@ -95,7 +95,7 @@ test('a scanned library is browsable, sortable and filterable end to end', async
     await expect(dawn).toContainText('8A')
     // Cover art comes from the content-addressed cache the scan populated, so this
     // also proves the path survives all the way to an img the renderer can load.
-    await expect(dawn.locator('img')).toHaveAttribute('src', /^file:\/\/.+/)
+    await expect(dawn.locator('img')).toHaveAttribute('src', /^maestro:\/\/cover-art\/.+/)
     await expect
         .poll(async () => dawn.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth))
         .toBeGreaterThan(0)

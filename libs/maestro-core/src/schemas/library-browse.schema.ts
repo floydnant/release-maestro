@@ -198,11 +198,11 @@ export interface SongRow {
     present: boolean
     title: string
     /**
-     * Absolute filesystem path to cached cover art, rendered through a `file://` URL.
+     * URL for library cover art.
      * The song's own artwork when it has any, otherwise its album's — a track tagged
      * without embedded art still belongs to an album that has some.
      */
-    coverPath: string | null
+    coverUrl: string | null
     /** The credit exactly as tagged; `null` when the file carries no artist tag. */
     artistText: string | null
     artistCredit: ArtistCreditSegment[]
@@ -359,8 +359,8 @@ export const emptyAlbumQuery = (): AlbumQuery => ({
 export interface AlbumRow {
     id: string
     title: string
-    /** Absolute filesystem path to cached cover art, rendered through a `file://` URL. */
-    coverPath: string | null
+    /** URL for library cover art. */
+    coverUrl: string | null
     /** The album artist exactly as tagged; `null` when the files carry no album artist. */
     albumArtistText: string | null
     /**
@@ -419,7 +419,7 @@ export interface GetAlbumDetailRequest {
 export interface AlbumDetail {
     id: string
     title: string
-    coverPath: string | null
+    coverUrl: string | null
     albumArtistText: string | null
     albumArtists: CatalogEntityRef[]
     year: number | null

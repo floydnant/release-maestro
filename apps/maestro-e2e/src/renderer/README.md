@@ -17,7 +17,7 @@ sequenceDiagram
     Test->>CodecN: Serialize scenario
     CodecN->>Page: addInitScript(runtime source, scenario)
     Page->>CodecB: Create runtime and decode scenario
-    App->>Page: ipcRenderer.invoke(channel, payload)
+    App->>Page: named desktop API method
     Page->>CodecB: Serialize responder request
     CodecB->>Test: __maestroRespond(encoded request)
     Test->>CodecN: Decode request and run responder
@@ -31,12 +31,10 @@ sequenceDiagram
 `createRendererScenario(page, scenario)` installs an init script before navigation. The script makes
 the browser look enough like Electron for the renderer:
 
-- `window.process.type` is set to `renderer`.
-- `window.process.platform` defaults to `darwin`.
-- `window.require('electron')` returns a fake `ipcRenderer`.
+- `window.maestro` supplies the named desktop API, reports `darwin`, and maps each call to a scenario channel.
 - No Node modules are mocked. Renderer features that need backend behavior should use typed IPC.
 
-The fake `ipcRenderer` supports:
+The scenario transport supports:
 
 - `invoke(channel, payload?)` for request/response channels.
 - `send(channel, payload?)` for fire-and-forget channels.

@@ -1,13 +1,10 @@
 import type { Session } from 'electron'
 
-type PermissionSession = Pick<Session, 'setPermissionRequestHandler'>
+type PermissionSession = Pick<Session, 'setPermissionCheckHandler' | 'setPermissionRequestHandler'>
 
-/**
- * Release Maestro only plays audio; it never captures from user devices.
- * Deny permission requests explicitly so Chromium does not ask macOS for
- * microphone access while initializing playback-only Web Audio.
- */
+/** The renderer needs playback only. Deny device capture and other browser permissions. */
 export function configurePermissionPolicy(session: PermissionSession): void {
+    session.setPermissionCheckHandler(() => false)
     session.setPermissionRequestHandler((_webContents, _permission, respond) => {
         respond(false)
     })

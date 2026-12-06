@@ -31,21 +31,10 @@ const deferred = () => {
 describe(WebAudioPlayer.name, () => {
     let audio: FakeAudio
     let player: WebAudioPlayer
-    let originalAudioContext: PropertyDescriptor | undefined
 
     beforeEach(() => {
         audio = new FakeAudio()
         jest.spyOn(globalThis, 'Audio').mockImplementation(() => fromPartial(audio))
-
-        originalAudioContext = Object.getOwnPropertyDescriptor(globalThis, 'AudioContext')
-        Object.defineProperty(globalThis, 'AudioContext', {
-            configurable: true,
-            value: jest.fn(() => ({
-                createGain: () => ({ gain: { value: 0 }, connect: jest.fn() }),
-                createMediaElementSource: () => ({ connect: jest.fn() }),
-                destination: {},
-            })),
-        })
 
         TestBed.configureTestingModule({})
         player = TestBed.inject(WebAudioPlayer)
@@ -55,11 +44,6 @@ describe(WebAudioPlayer.name, () => {
 
     afterEach(() => {
         jest.restoreAllMocks()
-        if (originalAudioContext) {
-            Object.defineProperty(globalThis, 'AudioContext', originalAudioContext)
-        } else {
-            Reflect.deleteProperty(globalThis, 'AudioContext')
-        }
     })
 
     it('tracks loading from playback events without treating stalled as waiting', () => {

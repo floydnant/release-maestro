@@ -5,6 +5,10 @@ import {
     AlbumRow,
     AlbumWindowResult,
     AppSettings,
+    desktopRequests,
+    desktopDebugRequests,
+    desktopCommands,
+    desktopSubscriptions,
     FeedLoadError,
     HydratedFeedItem,
     MainIpcContract,
@@ -371,9 +375,9 @@ export const createSongRow = (overrides: Partial<SongRow> = {}): SongRow => {
         path: '/scenario/music/dawn.mp3',
         present: true,
         title: 'Dawn',
-        // No cover path by default: a `file://` src would 404 in a browser scenario,
+        // No cover URL by default. Supply stand-in artwork
         // and the fallback placeholder is what most rows render anyway.
-        coverPath: null,
+        coverUrl: null,
         artistText,
         artistCredit: artistText ? [{ artistId: 'artist-1', creditedAs: artistText, joinPhrase: '' }] : [],
         albumId: 'album-1',
@@ -394,10 +398,10 @@ export const createSongRow = (overrides: Partial<SongRow> = {}): SongRow => {
 
 /** A handful of rows that disagree on every sortable column. */
 export const createSongRows = (): SongRow[] => [
-    createSongRow({ coverPath: fixtureCoverPath('daybreak') }),
+    createSongRow({ coverUrl: fixtureCoverPath('daybreak') }),
     createSongRow({
         id: 'song-2',
-        coverPath: fixtureCoverPath('afterglow'),
+        coverUrl: fixtureCoverPath('afterglow'),
         path: '/scenario/music/dusk.mp3',
         title: 'Dusk',
         artistText: 'Night Cartel',
@@ -438,13 +442,13 @@ export const createSongRows = (): SongRow[] => [
 ]
 
 /**
- * One album tile, with stand-in cover art (see `cover-art.fixture`). Pass `coverPath: null`
+ * One album tile, with stand-in cover art (see `cover-art.fixture`). Pass `coverUrl: null`
  * for the placeholder tile.
  */
 export const createAlbumRow = (overrides: Partial<AlbumRow> = {}): AlbumRow => ({
     id: 'album-1',
     title: 'Daybreak',
-    coverPath: fixtureCoverPath('daybreak'),
+    coverUrl: fixtureCoverPath('daybreak'),
     albumArtistText: 'Aurora Fields',
     albumArtists: [{ id: 'artist-1', name: 'Aurora Fields' }],
     year: 2019,
@@ -466,13 +470,13 @@ export const createAlbumRows = (): AlbumRow[] => [
         recordLabelId: 'label-2',
         recordLabelText: 'Hardwire',
         songCount: 12,
-        coverPath: fixtureCoverPath('afterglow'),
+        coverUrl: fixtureCoverPath('afterglow'),
     }),
     createAlbumRow({
         id: 'album-3',
         // Everything absent that can be, which is the row the tile's fallbacks are for.
         title: 'Untitled Tape',
-        coverPath: null,
+        coverUrl: null,
         albumArtistText: null,
         albumArtists: [],
         year: null,
@@ -485,7 +489,7 @@ export const createAlbumRows = (): AlbumRow[] => [
 export const createAlbumDetail = (overrides: Partial<AlbumDetail> = {}): AlbumDetail => ({
     id: 'album-1',
     title: 'Daybreak',
-    coverPath: fixtureCoverPath('daybreak'),
+    coverUrl: fixtureCoverPath('daybreak'),
     albumArtistText: 'Aurora Fields',
     albumArtists: [{ id: 'artist-1', name: 'Aurora Fields' }],
     year: 2019,
@@ -761,7 +765,16 @@ export const createRendererScenario = async (
     scenario: RendererScenario,
     path = '/feed',
 ): Promise<RendererScenarioController> => {
-    const initializeScenario = (createRuntime: typeof createScenarioRuntime, scenario: string) => {
+    const initializeScenario = (
+        createRuntime: typeof createScenarioRuntime,
+        scenario: string,
+        channels: {
+            requests: typeof desktopRequests
+            debugRequests: typeof desktopDebugRequests
+            commands: typeof desktopCommands
+            subscriptions: typeof desktopSubscriptions
+        },
+    ) => {
         type Listener = (event: unknown, payload?: unknown) => void
         const {
             serializeScenarioValue,
@@ -851,8 +864,40 @@ export const createRendererScenario = async (
             },
         }
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ;(window as any).process = { type: 'renderer', platform: 'darwin' }
+        Object.assign(window, {
+            maestro: {
+                ...Object.fromEntries(
+                    Object.entries(channels.requests).map(([name, channel]) => [
+                        name,
+                        (payload?: unknown) => ipcRenderer.invoke(channel, payload),
+                    ]),
+                ),
+                ...Object.fromEntries(
+                    Object.entries(channels.commands).map(([name, channel]) => [
+                        name,
+                        (payload?: unknown) => ipcRenderer.send(channel, payload),
+                    ]),
+                ),
+                ...Object.fromEntries(
+                    Object.entries(channels.subscriptions).map(([name, channel]) => [
+                        name,
+                        (listener: (payload: unknown) => void) => {
+                            const handler: Listener = (_event, payload) => listener(payload)
+                            ipcRenderer.on(channel, handler)
+                            return () => ipcRenderer.off(channel, handler)
+                        },
+                    ]),
+                ),
+                platform: 'darwin',
+                getPathForFile: () => null,
+                debug: Object.fromEntries(
+                    Object.entries(channels.debugRequests).map(([name, channel]) => [
+                        name,
+                        (payload?: unknown) => ipcRenderer.invoke(channel, payload),
+                    ]),
+                ),
+            },
+        })
         const originalRequire = window.require
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         ;(window as any).require = (moduleName: string) => {
@@ -888,8 +933,14 @@ export const createRendererScenario = async (
 
     // Init scripts cannot capture module imports. Pass the self-contained factory's
     // source alongside the installer so the browser uses the helpers Jest exercises.
+    const channels = {
+        requests: desktopRequests,
+        debugRequests: desktopDebugRequests,
+        commands: desktopCommands,
+        subscriptions: desktopSubscriptions,
+    }
     await page.addInitScript({
-        content: `(${initializeScenario.toString()})(${createScenarioRuntime.toString()}, ${JSON.stringify(serializeScenarioValue(scenario))})`,
+        content: `(${initializeScenario.toString()})(${createScenarioRuntime.toString()}, ${JSON.stringify(serializeScenarioValue(scenario))}, ${JSON.stringify(channels)})`,
     })
     await page.addInitScript({
         content: `(${installFixtureCoverArt.toString()})(${coverArtSvg.toString()}, ${JSON.stringify(FIXTURE_COVER_ROOT)})`,

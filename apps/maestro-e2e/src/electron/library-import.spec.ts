@@ -3,6 +3,7 @@ import { ElectronApplication, Page } from 'playwright'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { buildTaggedLibrary, cleanupTaggedLibraries } from '../fixtures/tagged-library.fixture'
+import { coverArtSvg } from '../fixtures/cover-art.fixture'
 import { launchReleaseMaestro } from './launch-release-maestro'
 
 /** Replace the native folder picker with a stub returning the given directory. */
@@ -34,6 +35,12 @@ test('first run gates into onboarding, imports a library, and shows the cover mo
 
     electronApp = await launchReleaseMaestro(appDataDir, testInfo)
     page = await electronApp.firstWindow()
+
+    const desktopAccess = await page.evaluate(() => ({
+        desktop: typeof Reflect.get(window, 'maestro') === 'object',
+        node: typeof Reflect.get(window, 'require'),
+    }))
+    expect(desktopAccess).toEqual({ desktop: true, node: 'undefined' })
 
     // With no configured folders, the guard routes straight into onboarding.
     await expect(page.getByRole('heading', { name: 'Set up your music library' })).toBeVisible()
@@ -76,6 +83,31 @@ test('first run gates into onboarding, imports a library, and shows the cover mo
     // while the persisted aggregate still reports the library size.
     await expect(page.getByLabel('Latest scan result')).toContainText('Completed', { timeout: 20_000 })
     await expect(page.getByText(/Last completed scan: .*6 tracks/)).toBeVisible({ timeout: 20_000 })
+})
+
+test('shows folder artwork for a track without embedded art', async ({}, testInfo) => {
+    const appDataDir = testInfo.outputPath('app-data')
+    await mkdir(appDataDir, { recursive: true })
+    const libraryDir = await buildTaggedLibrary(testInfo, [
+        {
+            fileName: 'track.mp3',
+            title: 'Folder artwork',
+            artist: 'Test artist',
+            album: 'Test album',
+        },
+    ])
+    await writeFile(join(libraryDir, 'Cover #1.svg'), coverArtSvg('folder-artwork'))
+
+    electronApp = await launchReleaseMaestro(appDataDir, testInfo)
+    page = await electronApp.firstWindow()
+    await stubFolderPicker(electronApp, libraryDir)
+    await page.getByRole('button', { name: 'Add folders' }).click()
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByRole('heading', { name: 'Your library is ready' })).toBeVisible()
+
+    const cover = page.getByTestId('import-mosaic').locator('img')
+    await expect(cover).toHaveAttribute('src', /^maestro:\/\/cover-art\//)
+    await expect.poll(() => cover.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(300)
 })
 
 test('failed files surface in Library Settings, linked from onboarding', async ({}, testInfo) => {
@@ -143,6 +175,7 @@ test('library routes are available after onboarding is skipped', async ({}, test
 
     await page.getByRole('link', { name: 'Tracks' }).click()
     await expect(page).toHaveURL(/\/tracks$/)
+    await page.reload()
     await expect(page.getByRole('heading', { name: 'Tracks' })).toBeVisible()
 
     await page.getByRole('link', { name: 'Library settings' }).click()

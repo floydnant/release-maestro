@@ -2,9 +2,8 @@
  * Stand-in cover art for renderer scenarios: a gradient sleeve with a disc, hued by its seed, so
  * walls of covers read like real artwork and stay identical between runs.
  *
- * Release artwork takes the data URL directly. Library covers go through the renderer's `fileUrl`,
- * which a browser scenario cannot load, so library rows carry a {@link fixtureCoverPath} instead
- * and the renderer harness swaps each such `file://` image for the sleeve it names.
+ * Release artwork takes the data URL directly. Library covers go through the renderer's artwork URL. A scenario supplies a {@link fixtureCoverPath} instead,
+ * and the harness swaps it for the sleeve it names.
  */
 
 /** Paths under this root resolve to stand-in art in renderer scenarios. */
@@ -40,12 +39,12 @@ export const fixtureCoverPath = (seed: string): string =>
     `${FIXTURE_COVER_ROOT}/${seed.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.svg`
 
 /**
- * Page-side installer: replaces fixture-cover `file://` images with their stand-in art as they
- * appear, keeping the `file://` URL the renderer produced in `data-fixture-src` for assertions.
+ * Page-side installer: replaces fixture-cover URLs with their stand-in art as they
+ * appear, keeping the fixture URL the renderer produced in `data-fixture-src` for assertions.
  * Self-contained; the harness passes it {@link coverArtSvg} and the root as arguments.
  */
 export const installFixtureCoverArt = (svgFor: (seed: string) => string, root: string): void => {
-    const prefix = `file://${root}/`
+    const prefix = `${root}/`
     const resolve = (image: HTMLImageElement) => {
         const source = image.getAttribute('src') ?? ''
         if (!source.startsWith(prefix)) return

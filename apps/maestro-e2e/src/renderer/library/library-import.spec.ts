@@ -166,7 +166,7 @@ test('the import page only goes dark once there is cover art to show behind it',
 
     await controller.emit('library:scan-status', {
         status: { ...status, revision: 2 },
-        newAlbums: [{ albumTitle: 'Karasu', artist: 'Kodama', coverPath: fixtureCoverPath('karasu') }],
+        newAlbums: [{ albumTitle: 'Karasu', artist: 'Kodama', coverUrl: fixtureCoverPath('karasu') }],
     })
     await expect(backdrop).toHaveCSS('background-color', 'rgb(0, 0, 0)')
 })

@@ -3,11 +3,10 @@
  * between the frontend and the electron backend.
  */
 
-import { dialog, ipcMain, shell } from 'electron'
+import { app, dialog, ipcMain, shell } from 'electron'
 import { diContainer } from '../di'
 // import { DatabaseClient } from '../database/database.client' // TODO: Use when needed
 import {
-    asAppIpcMain,
     emailImportTriggerSchema,
     FeedLoadError,
     LibraryBrowseIpcChannel,
@@ -22,7 +21,7 @@ import { LibraryScanService } from '../services/library/library-scan.service'
 import { MetadataBackendService } from '../services/metadata/metadata.backend.service'
 import { SettingsBackendService } from '../services/settings.backend.service'
 
-const ipc = asAppIpcMain(ipcMain)
+import { handle, on } from './desktop-ipc'
 
 export default class AppEvents {
     static bootstrapAppEvents(): Electron.IpcMain {
@@ -31,48 +30,48 @@ export default class AppEvents {
 }
 
 // Handle opening URLs in external browser
-ipc.handle('open-url', async (_event, url) => {
+handle('open-url', async (_event, url) => {
     openUrlInNativeBrowser(url)
 })
 
 // Reveal a file/folder in the OS file manager (e.g. a failed import from settings)
-ipc.handle('reveal-in-file-manager', async (_event, path) => {
+handle('reveal-in-file-manager', async (_event, path) => {
     shell.showItemInFolder(path)
 })
 
 // Settings management (all reads/writes go through schema validation)
-ipc.handle('get-settings', async () => {
+handle('get-settings', async () => {
     const settingsService = await diContainer.get(SettingsBackendService)
     return settingsService.getSettings()
 })
 
-ipc.handle('set-settings', async (_event, store) => {
+handle('set-settings', async (_event, store) => {
     const settingsService = await diContainer.get(SettingsBackendService)
     return settingsService.setSettings(store)
 })
 
-ipc.handle('patch-settings', async (_event, patch) => {
+handle('patch-settings', async (_event, patch) => {
     const settingsService = await diContainer.get(SettingsBackendService)
     return settingsService.patchSettings(patch)
 })
 
 // Email imports (lifecycle owned by EmailImportService; progress is streamed to all windows on
 // `email-import-progress`)
-ipc.handle('trigger-email-import', async (_event, request) => {
+handle('trigger-email-import', async (_event, request) => {
     const trigger = emailImportTriggerSchema.parse(request?.trigger)
     const { EmailImportService } = await import('../services/feed/email-import.service')
     const importService = await diContainer.get(EmailImportService)
     await importService.start(trigger)
 })
 
-ipc.on('email-import-abort', async () => {
+on('email-import-abort', async () => {
     const { EmailImportService } = await import('../services/feed/email-import.service')
     const importService = await diContainer.get(EmailImportService)
     importService.cancel()
 })
 
 // Handle feed loading
-ipc.handle('load-feed', async (_event, { index, count, excludedIds }) => {
+handle('load-feed', async (_event, { index, count, excludedIds }) => {
     const { FeedBackendService } = await import('../services/feed/feed.backend.service')
     const feedService = await diContainer.get(FeedBackendService)
 
@@ -95,7 +94,7 @@ ipc.handle('load-feed', async (_event, { index, count, excludedIds }) => {
 })
 
 // Check if feed has items
-ipc.handle('has-feed', async () => {
+handle('has-feed', async () => {
     const { FeedBackendService } = await import('../services/feed/feed.backend.service')
     const feedService = await diContainer.get(FeedBackendService)
 
@@ -106,7 +105,7 @@ ipc.handle('has-feed', async () => {
 })
 
 // Mark feed item as viewed
-ipc.handle('mark-feed-item-viewed', async (_event, { id, type, isSnoozed = false }) => {
+handle('mark-feed-item-viewed', async (_event, { id, type, isSnoozed = false }) => {
     const { FeedBackendService } = await import('../services/feed/feed.backend.service')
     const feedService = await diContainer.get(FeedBackendService)
     return await feedService.markFeedItemAsViewed(id, type, isSnoozed)
@@ -116,17 +115,17 @@ ipc.handle('mark-feed-item-viewed', async (_event, { id, type, isSnoozed = false
 // Music-metadata engine (Rust JSONL worker) IPC
 // ---------------------------------------------------------------------------
 
-ipc.handle(MetadataIpcChannel.ping, async () => {
+handle(MetadataIpcChannel.ping, async () => {
     const metadataService = await diContainer.get(MetadataBackendService)
     return metadataService.ping()
 })
 
-ipc.handle(MetadataIpcChannel.read, async (_event, request) => {
+handle(MetadataIpcChannel.read, async (_event, request) => {
     const metadataService = await diContainer.get(MetadataBackendService)
     return metadataService.readFile(request.path)
 })
 
-ipc.handle(MetadataIpcChannel.write, async (_event, request) => {
+handle(MetadataIpcChannel.write, async (_event, request) => {
     const metadataService = await diContainer.get(MetadataBackendService)
     return metadataService.writeTags(request.path, request.update)
 })
@@ -136,7 +135,7 @@ ipc.handle(MetadataIpcChannel.write, async (_event, request) => {
 // all windows on `library:scan-status`)
 // ---------------------------------------------------------------------------
 
-ipc.handle(LibraryIpcChannel.pickFolders, async () => {
+handle(LibraryIpcChannel.pickFolders, async () => {
     const options: Electron.OpenDialogOptions = {
         properties: ['openDirectory', 'multiSelections', 'createDirectory'],
     }
@@ -149,22 +148,25 @@ ipc.handle(LibraryIpcChannel.pickFolders, async () => {
     return foldersService.canonicalizeSelection(result.filePaths)
 })
 
-ipc.handle(LibraryIpcChannel.validateFolders, async (_event, request) => {
+handle(LibraryIpcChannel.validateFolders, async (_event, request) => {
     const foldersService = await diContainer.get(LibraryFoldersService)
     return foldersService.validate(request.paths)
 })
 
-ipc.handle(LibraryIpcChannel.startScan, async (_event, request) => {
+handle(LibraryIpcChannel.startScan, async (_event, request) => {
+    if (app.isPackaged && (request.trigger === 'debug' || request.paths !== undefined)) {
+        throw new Error('Custom scan paths are available only in development')
+    }
     const scanService = await diContainer.get(LibraryScanService)
     return scanService.startScan(request.trigger, request.paths)
 })
 
-ipc.on(LibraryIpcChannel.cancelScan, async () => {
+on(LibraryIpcChannel.cancelScan, async () => {
     const scanService = await diContainer.get(LibraryScanService)
     scanService.cancel()
 })
 
-ipc.handle(LibraryIpcChannel.getScanStatus, async () => {
+handle(LibraryIpcChannel.getScanStatus, async () => {
     const scanService = await diContainer.get(LibraryScanService)
     return scanService.getSnapshot()
 })
@@ -175,66 +177,66 @@ ipc.handle(LibraryIpcChannel.getScanStatus, async () => {
 // superseded window is simply dropped there.
 // ---------------------------------------------------------------------------
 
-ipc.handle(LibraryBrowseIpcChannel.querySongs, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.querySongs, async (_event, request) => {
     const browseRepository = await diContainer.get(LibraryBrowseRepository)
     return browseRepository.querySongs(request)
 })
 
-ipc.handle(LibraryBrowseIpcChannel.describeSongFilter, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.describeSongFilter, async (_event, request) => {
     const browseRepository = await diContainer.get(LibraryBrowseRepository)
     return browseRepository.describeSongFilter(request.filter)
 })
 
-ipc.handle(LibraryBrowseIpcChannel.queryAlbums, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.queryAlbums, async (_event, request) => {
     const browseRepository = await diContainer.get(LibraryBrowseRepository)
     return browseRepository.queryAlbums(request)
 })
 
-ipc.handle(LibraryBrowseIpcChannel.describeAlbumFilter, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.describeAlbumFilter, async (_event, request) => {
     const browseRepository = await diContainer.get(LibraryBrowseRepository)
     return browseRepository.describeAlbumFilter(request.filter)
 })
 
-ipc.handle(LibraryBrowseIpcChannel.getAlbumDetail, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.getAlbumDetail, async (_event, request) => {
     const browseRepository = await diContainer.get(LibraryBrowseRepository)
     return browseRepository.getAlbumDetail(request.albumId)
 })
 
-ipc.handle(LibraryBrowseIpcChannel.queryArtists, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.queryArtists, async (_event, request) => {
     const repository = await diContainer.get(LibraryBrowseRepository)
     return repository.queryArtists(request)
 })
-ipc.handle(LibraryBrowseIpcChannel.getArtistDetail, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.getArtistDetail, async (_event, request) => {
     const repository = await diContainer.get(LibraryBrowseRepository)
     return repository.getArtistDetail(request.artistId)
 })
-ipc.handle(LibraryBrowseIpcChannel.queryArtistRecordLabels, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.queryArtistRecordLabels, async (_event, request) => {
     const repository = await diContainer.get(LibraryBrowseRepository)
     return repository.queryArtistRecordLabels(request.artistId, request.window)
 })
 
-ipc.handle(LibraryBrowseIpcChannel.queryGenres, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.queryGenres, async (_event, request) => {
     const repository = await diContainer.get(LibraryBrowseRepository)
     return repository.queryGenres(request)
 })
-ipc.handle(LibraryBrowseIpcChannel.getGenreDetail, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.getGenreDetail, async (_event, request) => {
     const repository = await diContainer.get(LibraryBrowseRepository)
     return repository.getGenreDetail(request.genreId)
 })
-ipc.handle(LibraryBrowseIpcChannel.queryGenreRelated, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.queryGenreRelated, async (_event, request) => {
     const repository = await diContainer.get(LibraryBrowseRepository)
     return repository.queryGenreRelated(request)
 })
 
-ipc.handle(LibraryBrowseIpcChannel.queryRecordLabels, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.queryRecordLabels, async (_event, request) => {
     const repository = await diContainer.get(LibraryBrowseRepository)
     return repository.queryRecordLabels(request)
 })
-ipc.handle(LibraryBrowseIpcChannel.getRecordLabelDetail, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.getRecordLabelDetail, async (_event, request) => {
     const repository = await diContainer.get(LibraryBrowseRepository)
     return repository.getRecordLabelDetail(request.recordLabelId)
 })
-ipc.handle(LibraryBrowseIpcChannel.queryRecordLabelArtists, async (_event, request) => {
+handle(LibraryBrowseIpcChannel.queryRecordLabelArtists, async (_event, request) => {
     const repository = await diContainer.get(LibraryBrowseRepository)
     return repository.queryRecordLabelArtists(request)
 })

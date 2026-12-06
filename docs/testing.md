@@ -32,7 +32,7 @@ paths that need real IPC, files, database state, or the sidecar.
 
 ### Renderer scenario harness
 
-`apps/maestro-e2e/src/renderer/scenario-harness.ts` installs a browser-side Electron IPC fake before
+`apps/maestro-e2e/src/renderer/scenario-harness.ts` installs a browser-side desktop API fake before
 Angular starts. Scenario responders can run in Node when an answer depends on the request, such as a
 windowed query. See [the harness README](../apps/maestro-e2e/src/renderer/README.md) for builders,
 presets, pending handlers, sequences, and computed responders.
@@ -103,7 +103,7 @@ make sure                              # formats, then lint/build/unit/developme
 ```
 
 `make sure` mutates formatting. `make e2e-production` remains separate because it packages the app,
-excludes the development-only debug-console spec, and checks file-URL routing, lazy chunks, and
+excludes the development-only debug-console spec, and checks packaged protocol routing, lazy chunks, and
 cross-platform packaging behavior.
 
 CI runs `make dev-instance-self-test` as a separate job. Run it locally after committing changes to

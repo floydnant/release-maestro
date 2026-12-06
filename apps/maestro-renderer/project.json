@@ -32,7 +32,10 @@
             },
             "configurations": {
                 "production": {
-                    "baseHref": "./",
+                    "optimization": {
+                        "scripts": true,
+                        "styles": { "minify": true, "inlineCritical": false }
+                    },
                     "fileReplacements": [
                         {
                             "replace": "apps/maestro-renderer/src/environments/environment.ts",

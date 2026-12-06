@@ -1,10 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import {
-    LibraryIpcChannel,
-    LibraryScanSnapshot,
-    LibraryScanStatus,
-    LibraryScanStatusEvent,
-} from '@release-maestro/core'
+import { LibraryScanSnapshot, LibraryScanStatus, LibraryScanStatusEvent } from '@release-maestro/core'
 import { ElectronService } from './electron/electron.service'
 import { LibraryService } from './library.service'
 
@@ -33,37 +28,38 @@ const status = (
     ...overrides,
 })
 
-const album = (coverPath: string) => ({ albumTitle: null, artist: null, coverPath })
+const album = (coverUrl: string) => ({ albumTitle: null, artist: null, coverUrl })
 
 describe('LibraryService snapshot/event ordering', () => {
     let pushEvent: (event: LibraryScanStatusEvent) => void
     let resolveSnapshot: (snapshot: LibraryScanSnapshot) => void
 
-    const ipcRenderer = {
-        on: jest.fn((_channel: string, handler: (event: unknown, payload: unknown) => void) => {
-            pushEvent = statusEvent => handler({}, statusEvent)
+    const api = {
+        onScanStatus: jest.fn((handler: (event: LibraryScanStatusEvent) => void) => {
+            pushEvent = handler
+            return jest.fn()
         }),
-        off: jest.fn(),
-        send: jest.fn(),
-        invoke: jest.fn((channel: string) => {
-            if (channel === LibraryIpcChannel.getScanStatus) {
-                return new Promise<LibraryScanSnapshot>(resolve => {
+        getScanStatus: jest.fn(
+            () =>
+                new Promise<LibraryScanSnapshot>(resolve => {
                     resolveSnapshot = resolve
-                })
-            }
-            return Promise.resolve(undefined)
-        }),
+                }),
+        ),
+        validateFolders: jest.fn(),
+        patchSettings: jest.fn(),
     }
 
     const setup = () => {
         TestBed.configureTestingModule({
-            providers: [{ provide: ElectronService, useValue: { isElectron: true, ipcRenderer } }],
+            providers: [{ provide: ElectronService, useValue: { isElectron: true, api } }],
         })
         return TestBed.inject(LibraryService)
     }
 
     beforeEach(() => {
-        ipcRenderer.invoke.mockClear()
+        api.getScanStatus.mockClear()
+        api.validateFolders.mockReset()
+        api.patchSettings.mockReset()
     })
 
     it('applies a snapshot that arrives before any push event', async () => {
@@ -77,7 +73,7 @@ describe('LibraryService snapshot/event ordering', () => {
         await service.synced
 
         expect(service.scanStatus()?.revision).toBe(5)
-        expect(service.mosaicAlbums().map(a => a.coverPath)).toEqual(['/covers/a', '/covers/b'])
+        expect(service.mosaicAlbums().map(a => a.coverUrl)).toEqual(['/covers/a', '/covers/b'])
     })
 
     it('applies a push event that arrives before the snapshot resolves', () => {
@@ -119,7 +115,7 @@ describe('LibraryService snapshot/event ordering', () => {
         await service.synced
 
         expect(service.scanStatus()?.readDone).toBe(9)
-        expect(service.mosaicAlbums().map(a => a.coverPath)).toEqual(['/covers/a', '/covers/b'])
+        expect(service.mosaicAlbums().map(a => a.coverUrl)).toEqual(['/covers/a', '/covers/b'])
     })
 
     it('rejects push events from an older scan', () => {
@@ -140,11 +136,11 @@ describe('LibraryService snapshot/event ordering', () => {
 
         // Reset on the scan transition, then the same cover may reappear once.
         expect(service.scanStatus()?.scanId).toBe(2)
-        expect(service.mosaicAlbums().map(a => a.coverPath)).toEqual(['/covers/a'])
+        expect(service.mosaicAlbums().map(a => a.coverUrl)).toEqual(['/covers/a'])
 
         // Replayed deltas within the same scan stay deduped.
         pushEvent({ status: status(2, 2), newAlbums: [album('/covers/a'), album('/covers/b')] })
-        expect(service.mosaicAlbums().map(a => a.coverPath)).toEqual(['/covers/a', '/covers/b'])
+        expect(service.mosaicAlbums().map(a => a.coverUrl)).toEqual(['/covers/a', '/covers/b'])
     })
 
     it('ignores a re-delivered status whose revision it already has', () => {
@@ -167,69 +163,39 @@ describe('LibraryService snapshot/event ordering', () => {
         pushEvent({ status: status(1, 1), newAlbums: arrivals })
 
         expect(service.mosaicAlbums()).toHaveLength(200)
-        expect(service.mosaicAlbums().at(0)?.coverPath).toBe('/covers/50')
-        expect(service.mosaicAlbums().at(-1)?.coverPath).toBe('/covers/249')
+        expect(service.mosaicAlbums().at(0)?.coverUrl).toBe('/covers/50')
+        expect(service.mosaicAlbums().at(-1)?.coverUrl).toBe('/covers/249')
         expect(service.mosaicAlbumCount()).toBe(250)
     })
 
     it('canonicalizes and deduplicates every folder source before persisting', async () => {
-        ipcRenderer.invoke.mockImplementation((channel: string) => {
-            if (channel === LibraryIpcChannel.getScanStatus) {
-                return new Promise<LibraryScanSnapshot>(resolve => {
-                    resolveSnapshot = resolve
-                })
-            }
-            if (channel === LibraryIpcChannel.validateFolders) {
-                return Promise.resolve([
-                    { path: '/link', canonicalPath: '/music', available: true },
-                    { path: '/music', canonicalPath: '/music', available: true },
-                    {
-                        path: '/offline',
-                        canonicalPath: '/offline',
-                        available: false,
-                        error: 'Folder not found',
-                    },
-                ])
-            }
-            if (channel === 'patch-settings') {
-                return Promise.resolve({
-                    library: { folders: ['/music', '/offline'] },
-                    emailPluginConfig: {},
-                })
-            }
-            return Promise.resolve(undefined)
-        })
+        api.validateFolders.mockResolvedValue([
+            { path: '/link', canonicalPath: '/music', available: true },
+            { path: '/music', canonicalPath: '/music', available: true },
+            { path: '/offline', canonicalPath: '/offline', available: false, error: 'Folder not found' },
+        ])
+        api.patchSettings.mockResolvedValue({ library: { folders: ['/music', '/offline'] } })
         const service = setup()
         resolveSnapshot({ status: null, albums: [], lastScan: null })
         await service.synced
 
         await service.saveFolders(['/link', '/music', '/offline'])
 
-        expect(ipcRenderer.invoke).toHaveBeenCalledWith('patch-settings', {
+        expect(api.patchSettings).toHaveBeenCalledWith({
             library: { folders: ['/music', '/offline'] },
         })
     })
 
     it('keeps the library accessible when the last folder is removed', async () => {
-        ipcRenderer.invoke.mockImplementation((channel: string) => {
-            if (channel === LibraryIpcChannel.getScanStatus) {
-                return new Promise<LibraryScanSnapshot>(resolve => {
-                    resolveSnapshot = resolve
-                })
-            }
-            if (channel === LibraryIpcChannel.validateFolders) return Promise.resolve([])
-            if (channel === 'patch-settings') {
-                return Promise.resolve({ library: { folders: [], onboardingSkipped: true } })
-            }
-            return Promise.resolve(undefined)
-        })
+        api.validateFolders.mockResolvedValue([])
+        api.patchSettings.mockResolvedValue({ library: { folders: [], onboardingSkipped: true } })
         const service = setup()
         resolveSnapshot({ status: null, albums: [], lastScan: null })
         await service.synced
 
         await service.saveFolders([])
 
-        expect(ipcRenderer.invoke).toHaveBeenCalledWith('patch-settings', {
+        expect(api.patchSettings).toHaveBeenCalledWith({
             library: { folders: [], onboardingSkipped: true },
         })
     })
