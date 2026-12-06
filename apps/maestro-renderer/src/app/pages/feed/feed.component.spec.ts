@@ -275,13 +275,16 @@ describe(FeedComponent.name, () => {
             const retry = retryButton()
             expect(retry).toBeDefined()
 
+            retry?.focus()
             retry?.click()
             await settle()
 
-            // While the retry is in flight the page says so, and Retry cannot be pressed again.
+            // While the retry is in flight the page says so, and Retry cannot be pressed again. It
+            // stays focusable, so keyboard focus survives a failed retry.
             expect(feedService.loadFeed).toHaveBeenCalledTimes(2)
             expect(host.querySelector('[aria-busy="true"]')).not.toBeNull()
-            expect(retryButton()?.disabled ?? true).toBe(true)
+            expect(host.querySelector('.page-retry')?.getAttribute('aria-disabled')).toBe('true')
+            expect(document.activeElement).toBe(retry)
             retry?.click()
             window.dispatchEvent(new Event('online'))
             window.dispatchEvent(new Event('online'))
@@ -293,6 +296,7 @@ describe(FeedComponent.name, () => {
             // The retry failed again; the reconnects raised during it were not replayed behind it.
             expect(feedService.loadFeed).toHaveBeenCalledTimes(2)
             expect(text()).toContain(rateLimited.userFacingMessage)
+            expect(document.activeElement).toBe(retry)
 
             retryButton()?.click()
             await settle()

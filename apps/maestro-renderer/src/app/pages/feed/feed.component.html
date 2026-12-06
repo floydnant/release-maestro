@@ -11,14 +11,15 @@
         }
         @if (feedState(); as feedState) {
             <ng-template #pageRetryButton>
+                <!-- Stays focusable while busy, so a failed retry keeps keyboard focus. -->
                 <button
                     hlmBtn
                     variant="ghost"
-                    class="page-retry | mt-3 gap-2"
+                    class="page-retry | mt-3 gap-2 aria-disabled:text-content-muted"
                     type="button"
-                    [disabled]="feedState.isRetryingPage"
+                    [attr.aria-disabled]="feedState.isRetryingPage"
                     [attr.aria-busy]="feedState.isRetryingPage"
-                    (click)="pageRetry$.next()"
+                    (click)="!feedState.isRetryingPage && pageRetry$.next()"
                 >
                     @if (feedState.isRetryingPage) {
                         <app-progress-ring
