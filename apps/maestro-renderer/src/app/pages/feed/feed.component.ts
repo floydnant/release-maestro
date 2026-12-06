@@ -70,6 +70,7 @@ import {
     releasesToReload,
     startReloading,
 } from './feed-state'
+import { ReleaseLinksComponent } from './release-links.component'
 import { ReleaseLoadStatusComponent } from './release-load-status.component'
 
 const SEEK_BY_SECONDS = 30
@@ -98,6 +99,7 @@ const getUserFacingErrorMessage = (error: unknown) => {
         HlmButtonImports,
         FanAvatarStackComponent,
         ReleaseLoadStatusComponent,
+        ReleaseLinksComponent,
         HlmTooltipImports,
         HlmProgressImports,
     ],
