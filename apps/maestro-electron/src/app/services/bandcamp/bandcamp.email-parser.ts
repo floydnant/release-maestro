@@ -46,10 +46,12 @@ export const parseBandcampEmail = (email: Email): BandcampEmailFeedSourceItem | 
             .match(/<a[^>]+>check it out here<\/a>/)?.[0]
             ?.match(/href="([^"]+)"/)?.[1]
         if (checkItOutLink) musicLinks.unshift(checkItOutLink)
+        // Only release pages count, so a click-tracking "check it out here" link cannot become the
+        // release: with its query stripped, unrelated announcements would share it.
         musicLinks = [
             ...new Set(
                 musicLinks
-                    .map(link => normalizeBandcampReleaseUrl(link))
+                    .map(link => canonicalBandcampReleaseUrl(link))
                     .filter((link): link is string => link !== null),
             ),
         ]
