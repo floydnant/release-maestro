@@ -110,12 +110,18 @@ export class FeedBackendRepository {
             .where(
                 and(
                     eq(feedItemsTable.type, incoming.type),
-                    inArray(
-                        feedItemsTable.id,
-                        tx
-                            .select({ id: feedReleaseUrlsTable.feedItemId })
-                            .from(feedReleaseUrlsTable)
-                            .where(inArray(feedReleaseUrlsTable.url, urls)),
+                    or(
+                        inArray(
+                            feedItemsTable.id,
+                            tx
+                                .select({ id: feedReleaseUrlsTable.feedItemId })
+                                .from(feedReleaseUrlsTable)
+                                .where(inArray(feedReleaseUrlsTable.url, urls)),
+                        ),
+                        // A legacy item can own no URL rows when an older item claimed its URL in a
+                        // different form. Absorb it here, before its dedupe identifier collides with
+                        // the one the merge writes.
+                        inArray(feedItemsTable.dedupeIdentifier, [...urls, incoming.dedupeIdentifier]),
                     ),
                 ),
             )
