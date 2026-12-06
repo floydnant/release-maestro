@@ -229,6 +229,26 @@ describe('mapBandcampReleaseFeedItemToHydratedFeedItem', () => {
         expect(result.data.fans).toEqual([])
     })
 
+    it.each([
+        ['an announced single', 'http://test.bandcamp.com/track/second-track/', 1],
+        ['an announced album', 'https://test.bandcamp.com/album/first', null],
+    ])('names the track of %s', (_name, releaseUrl, announcedTrackIndex) => {
+        const announcement: FeedItemWithPurchases = {
+            ...fansBoughtMusicFeedItem,
+            source: {
+                ...newReleaseEmail,
+                type: 'EMAIL.BANDCAMP_NEW_RELEASE',
+                releaseUrl,
+                releaseType: 'track',
+                links: [],
+            },
+        }
+
+        const result = mapBandcampReleaseFeedItemToHydratedFeedItem(announcement, scrapedGroupedAlbum, null)
+
+        expect(result.data.announcedTrackIndex).toBe(announcedTrackIndex)
+    })
+
     it('retains new-release email fallbacks, links, artwork, and unsubscribe actions', () => {
         const unsubscribeUrl = 'https://test.bandcamp.com/fan_unsubscribe?id=1'
         const website = 'https://artist.example.com/'

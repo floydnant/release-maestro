@@ -354,6 +354,7 @@ export const createHydratedRelease = (overrides: Partial<HydratedFeedItem> = {})
         links: [],
         unsubscribeUrl: null,
         unsubscribeText: '',
+        announcedTrackIndex: null,
         imageUrl: coverArtDataUrl('gecko'),
         iframeUrl: null,
         tracks: [

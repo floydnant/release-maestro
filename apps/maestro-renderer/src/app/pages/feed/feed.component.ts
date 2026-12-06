@@ -367,7 +367,11 @@ export class FeedComponent {
             this.viewedFeedItems.add(feedItem.id)
 
             if (feedItem.type == 'BANDCAMP.TRALBUM') {
-                const streamUrl = feedItem.data.tracks?.find(track => track.streamUrl)?.streamUrl
+                // An announced single plays first, rather than the album's first track.
+                const { tracks, announcedTrackIndex } = feedItem.data
+                const streamUrl =
+                    (announcedTrackIndex !== null && tracks[announcedTrackIndex]?.streamUrl) ||
+                    tracks.find(track => track.streamUrl)?.streamUrl
                 if (!streamUrl) {
                     console.warn('No stream URL found for release:', feedItem)
                 } else {

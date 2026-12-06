@@ -29,6 +29,7 @@ const createRelease = (id: string, linkUrls: string[]): HydratedFeedItem => ({
         links: linkUrls,
         unsubscribeUrl: null,
         unsubscribeText: '',
+        announcedTrackIndex: null,
         imageUrl: undefined,
         iframeUrl: null,
         tracks: [],
@@ -626,6 +627,26 @@ describe(FeedComponent.name, () => {
                 },
             ])
         })
+    })
+
+    it('plays an announced single first rather than the first track of its album', async () => {
+        stubIntersectionObserver()
+        const single = withPlayableTrack(createRelease('single', []), 'Second Single')
+        const firstSingle = withPlayableTrack(createRelease('first-single', []), 'First Single')
+        const album: HydratedFeedItem = {
+            ...single,
+            data: {
+                ...single.data,
+                tracks: [...firstSingle.data.tracks, ...single.data.tracks],
+                announcedTrackIndex: 1,
+            },
+        }
+        feedService.loadFeed.mockResolvedValueOnce([album])
+        const { feed } = await renderFeed()
+
+        feed.onIntersectionChange(true, album, 0)
+
+        expect(audioPlayer.playSource).toHaveBeenCalledWith('https://example.com/single.mp3')
     })
 
     it('starts a new track at the point selected on its seeker', () => {

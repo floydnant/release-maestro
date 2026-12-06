@@ -146,6 +146,11 @@ export function mapBandcampReleaseFeedItemToHydratedFeedItem(
             ...purchases.filter(purchase => purchase.tralbumUrl === url).map(purchase => purchase.fans),
         )
     const albumBuyers = fansWhoBought(data.tralbumUrl)
+    const trackUrls = (tralbum?.tracks ?? []).map(track =>
+        track.titleLink ? normalizeBandcampReleaseUrl(track.titleLink, data.tralbumUrl) : null,
+    )
+    const announcedUrl = newRelease && normalizeBandcampReleaseUrl(newRelease.releaseUrl)
+    const announcedTrackIndex = announcedUrl ? trackUrls.indexOf(announcedUrl) : -1
 
     const unsubscribeUrl = sourceLinks.find(isUnsubscribeLink) ?? null
 
@@ -182,12 +187,11 @@ export function mapBandcampReleaseFeedItemToHydratedFeedItem(
             iframeUrl: tralbum?.id
                 ? `https://bandcamp.com/EmbeddedPlayer/${releaseType}=${tralbum.id}/size=large/bgcol=999999/linkcol=0687f5`
                 : null,
-            tracks: (tralbum?.tracks ?? []).map(track => {
-                const trackUrl = track.titleLink
-                    ? normalizeBandcampReleaseUrl(track.titleLink, data.tralbumUrl)
-                    : null
-                return { ...track, fans: mergeBandcampFans(albumBuyers, fansWhoBought(trackUrl)) }
-            }),
+            tracks: (tralbum?.tracks ?? []).map((track, index) => ({
+                ...track,
+                fans: mergeBandcampFans(albumBuyers, fansWhoBought(trackUrls[index] ?? null)),
+            })),
+            announcedTrackIndex: announcedTrackIndex === -1 ? null : announcedTrackIndex,
         },
     }
 }
