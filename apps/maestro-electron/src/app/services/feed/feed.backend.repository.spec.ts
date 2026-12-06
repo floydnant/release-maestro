@@ -7,7 +7,11 @@ import {
     fansBoughtMusicFeedItem,
     newReleaseEmail,
 } from '../../../../../../fixtures/feed.fixture'
-import { feedItemHistoryEntriesTable, feedItemsTable } from '../../database/drizzle.schema'
+import {
+    feedItemHistoryEntriesTable,
+    feedItemsTable,
+    feedReleaseUrlsTable,
+} from '../../database/drizzle.schema'
 import { createMigratedTestDatabase } from '../../../test/fixtures/database.fixture'
 import { bandcampFeedItem } from '../../../test/fixtures/feed.fixture'
 import { FeedBackendRepository } from './feed.backend.repository'
@@ -220,6 +224,37 @@ describe('FeedBackendRepository album purchases', () => {
                     data: { tralbumUrl: albumUrl, tralbumType: 'album' },
                     source: { subject: 'Announced album' },
                 },
+            ])
+        } finally {
+            database.sqlite.close()
+        }
+    })
+
+    it('absorbs a legacy item that owns no release URLs instead of colliding with its identifier', async () => {
+        const database = createMigratedTestDatabase()
+        try {
+            const repository = new FeedBackendRepository(database.client)
+            const url = 'https://test.bandcamp.com/album/legacy'
+            const legacy = (id: string, dedupeIdentifier: string, eventDate: Date) => {
+                const { purchases: _purchases, ...item } = bandcampFeedItem(id, eventDate)
+                return { ...item, dedupeIdentifier }
+            }
+            // The migration gave the normalized URL to the older item, stored in another form.
+            database.db
+                .insert(feedItemsTable)
+                .values([
+                    legacy('older', 'http://test.bandcamp.com/album/legacy/', new Date('2026-09-01')),
+                    legacy('newer', url, new Date('2026-09-02')),
+                ])
+                .run()
+            database.db.insert(feedReleaseUrlsTable).values({ url, feedItemId: 'older' }).run()
+
+            await repository.ingestFeedItems([
+                { ...bandcampFeedItem('reimport', new Date('2026-09-03')), dedupeIdentifier: url },
+            ])
+
+            expect(database.db.select().from(feedItemsTable).all()).toMatchObject([
+                { id: 'older', dedupeIdentifier: url },
             ])
         } finally {
             database.sqlite.close()
