@@ -1,1 +1,11 @@
-[]
+[
+    {
+        "ecosystem": "npm",
+        "version": "7.2.3",
+        "id": "GHSA-c6wh-w8c3-cv3g",
+        "reviewed": "2026-12-06",
+        "expires": "2026-12-13",
+        "reason": "Temporary maintainer acceptance pending compatibility review. The fixed Glob 14 removes the callback API used by @electron/asar 3.4.1 through util.promisify, so a direct override can stall archive creation. Applicability to Glob 7 remains unverified. This allowance does not establish safety.",
+        "name": "glob"
+    }
+]
