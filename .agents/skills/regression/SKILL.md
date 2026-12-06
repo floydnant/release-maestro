@@ -67,8 +67,8 @@ For changed files, check:
   app-wide), and `switchMap` where `concatMap` belonged silently drops work that used to complete.
   Also: a `Subject` that no longer completes, a subscription that lost its `takeUntilDestroyed`, a
   batching change that breaks ordering, a stream that crosses IPC now ending in a raw error rather
-  than a terminal progress update, `materialize`/`dematerialize` removed from around ordered saves so
-  an error overtakes earlier saves, and an `AbortSignal` no longer wired to tear down the resource a
+  than a terminal progress update, an error or completion that now overtakes queued work (such as
+  saves still in flight), and an `AbortSignal` no longer wired to tear down the resource a
   stream owns. See `.agents/skills/rxjs-streams/SKILL.md`.
 - **Paradigm drift.** A `.subscribe()` added to `set()` a signal where `toSignal` was the pattern, or
   a `computed` replaced by an `effect` that writes. These may preserve behavior while violating
