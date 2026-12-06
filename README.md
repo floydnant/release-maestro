@@ -159,6 +159,12 @@ Note that the project layout is not the product layout: both product contexts (m
 feed) cut across `maestro-electron`, `maestro-renderer`, and `maestro-core`. See
 [CONTEXT-MAP.md](CONTEXT-MAP.md).
 
+Project `runtime:*` tags enforce process separation through ESLint. The renderer and main process
+share contracts through `maestro-core`; neither imports the other's implementation. Shared contracts
+cannot import Node or Electron runtime operations, though explicit `import type` declarations are
+allowed. Renderer-local Spartan aliases remain supported. Boundary violations fail lint.
+Project declarations are lint cache inputs, so changing a runtime tag invalidates cached checks.
+
 ## Building for Distribution
 
 ```bash

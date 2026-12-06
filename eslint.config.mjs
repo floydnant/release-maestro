@@ -35,14 +35,34 @@ export default defineConfig([
         files: ['**/*.ts', '**/*.tsx', '**/*.cts', '**/*.mts', '**/*.js', '**/*.jsx', '**/*.cjs', '**/*.mjs'],
         rules: {
             '@nx/enforce-module-boundaries': [
-                'warn',
+                'error',
                 {
                     enforceBuildableLibDependency: true,
                     allow: ['^.*/eslint(\\.base)?\\.config\\.[cm]?[jt]s$'],
                     depConstraints: [
                         {
-                            sourceTag: '*',
-                            onlyDependOnLibsWithTags: ['*'],
+                            sourceTag: 'runtime:renderer',
+                            onlyDependOnLibsWithTags: ['runtime:shared'],
+                        },
+                        {
+                            sourceTag: 'runtime:main',
+                            onlyDependOnLibsWithTags: ['runtime:shared'],
+                        },
+                        {
+                            sourceTag: 'runtime:shared',
+                            onlyDependOnLibsWithTags: ['runtime:shared'],
+                        },
+                        {
+                            sourceTag: 'runtime:tooling',
+                            onlyDependOnLibsWithTags: ['runtime:tooling'],
+                        },
+                        {
+                            sourceTag: 'runtime:test',
+                            onlyDependOnLibsWithTags: ['runtime:shared'],
+                        },
+                        {
+                            sourceTag: 'runtime:sidecar',
+                            onlyDependOnLibsWithTags: ['runtime:sidecar'],
                         },
                     ],
                 },

@@ -60,7 +60,7 @@ export class DiContainer {
         this.config.providers.reverse()
     }
 
-    private instances = new Map<InjectionToken<object>, object>()
+    private instances = new Map<InjectionToken<object>, Promise<object>>()
     private instanceOnDestroyFns = new Map<InjectionToken<object>, OnDestroyFn>()
     private globalOnDestroyFns: OnDestroyFn[] = []
 
@@ -80,18 +80,23 @@ export class DiContainer {
                 console.groupEnd()
             }
 
-            return cachedValue as TValue
+            return cachedValue
         }
 
         // check current scope's providers
         const provider = this.getProvider(injectionToken)
         if (provider) {
-            const value = await this.initProvider(provider)
-            this.instances.set(injectionToken, value)
+            const initialization = Promise.resolve().then(() => this.initProvider(provider))
+            this.instances.set(injectionToken, initialization)
 
-            if (this.config.debugLogs) console.groupEnd()
-
-            return value as TValue
+            try {
+                return (await initialization) as TValue
+            } catch (error) {
+                this.instances.delete(injectionToken)
+                throw error
+            } finally {
+                if (this.config.debugLogs) console.groupEnd()
+            }
         }
 
         if (this.config.debugLogs) console.groupEnd()
@@ -131,8 +136,10 @@ export class DiContainer {
         return value
     }
 
-    private getValue<TValue extends object>(injectionToken: InjectionToken<TValue>): TValue | undefined {
-        const value = this.instances.get(injectionToken) as TValue | undefined
+    private getValue<TValue extends object>(
+        injectionToken: InjectionToken<TValue>,
+    ): Promise<TValue> | undefined {
+        const value = this.instances.get(injectionToken) as Promise<TValue> | undefined
         return value
     }
 
@@ -178,7 +185,7 @@ export class DiContainer {
             console.debug(`Destroying '${injectionToken.name}'`)
         }
 
-        const instance = this.instances.get(injectionToken)
+        const instance = await this.instances.get(injectionToken)
         if (
             typeof instance == 'object' &&
             PROVIDER_DESTROY in instance &&
@@ -198,6 +205,7 @@ export class DiContainer {
     async destroyAll(): Promise<void> {
         if (this.config.debugLogs) console.group('Destroying all instances')
 
+        await Promise.allSettled(this.instances.values())
         await Promise.all(Array.from(this.instances.keys()).map(token => this.destroy(token)))
         await Promise.all(this.globalOnDestroyFns.map(fn => fn()))
 

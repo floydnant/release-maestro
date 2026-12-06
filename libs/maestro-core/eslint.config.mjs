@@ -1,7 +1,37 @@
+import { builtinModules } from 'node:module'
 import baseConfig from '../../eslint.config.mjs'
+
+const privilegedModuleNames = [...new Set(['electron', ...builtinModules.map(name => name.split('/')[0])])]
+const privilegedModulePattern = `^(node:|(${privilegedModuleNames.join('|')})($|\\u002F))`
+const runtimeImportMessage =
+    'Shared contracts must run in both processes. Keep privileged operations in the main process; import their types with import type.'
 
 export default [
     ...baseConfig,
+    {
+        files: ['**/*.ts'],
+        rules: {
+            '@typescript-eslint/no-restricted-imports': [
+                'error',
+                {
+                    patterns: [
+                        {
+                            group: ['electron', 'electron/*', 'node:*', ...builtinModules],
+                            allowTypeImports: true,
+                            message: runtimeImportMessage,
+                        },
+                    ],
+                },
+            ],
+            'no-restricted-syntax': [
+                'error',
+                {
+                    selector: `ImportExpression[source.value=/${privilegedModulePattern}/], CallExpression[callee.name="require"][arguments.0.value=/${privilegedModulePattern}/]`,
+                    message: runtimeImportMessage,
+                },
+            ],
+        },
+    },
     {
         files: ['**/package.json'],
         rules: {

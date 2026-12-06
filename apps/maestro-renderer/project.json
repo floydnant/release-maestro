@@ -9,7 +9,7 @@
             "enabled": false
         }
     },
-    "tags": [],
+    "tags": ["runtime:renderer"],
     "//": "The lint config loads eslint-plugin-design-system by relative path, which Nx's graph builder does not read. Without this edge, a plugin-only change marks nothing affected here.",
     "implicitDependencies": ["eslint-plugin-design-system"],
     "targets": {

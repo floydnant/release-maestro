@@ -110,6 +110,8 @@ CI runs `make dev-instance-self-test` as a separate job. Run it locally after co
 `tools/dev-instance`; it starts two complete development stacks in temporary worktrees from `HEAD`,
 so uncommitted changes are not included.
 `make test-tools` runs the focused repository tools suite. `make test` and `make sure` include it.
+It also exercises the real ESLint configuration with allowed and forbidden process imports,
+including type-only imports and shared-contract restrictions.
 It includes the security gate, exception expiry, checksum verification, SBOM dependency scope, and
 GitHub dependency-snapshot graph tests.
 The tools suite also covers remediation freshness, rollback, complete advisory removal, and PR
