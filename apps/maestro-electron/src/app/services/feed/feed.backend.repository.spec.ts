@@ -164,7 +164,62 @@ describe('FeedBackendRepository album purchases', () => {
 
             await repository.ingestFeedItems([announcement('next', releaseUrl, new Date('2026-10-15'))])
             expect(database.db.select().from(feedItemsTable).all()).toMatchObject([
-                { id: 'single', lastViewedAt: null, isSnoozed: false, eventDate: new Date('2026-10-15') },
+                {
+                    id: 'single',
+                    lastViewedAt: null,
+                    isSnoozed: false,
+                    eventDate: new Date('2026-10-15'),
+                    // It shows the announcement that brought it back.
+                    source: { releaseUrl, dateReceived: expect.any(String) },
+                },
+            ])
+        } finally {
+            database.sqlite.close()
+        }
+    })
+
+    it('keeps an unseen album announcement unviewed when it merges into its viewed single', async () => {
+        const database = createMigratedTestDatabase()
+        try {
+            const repository = new FeedBackendRepository(database.client)
+            const albumUrl = fansBoughtMusicFeedItem.data.tralbumUrl
+            const singleUrl = 'https://test.bandcamp.com/track/refused-at-import'
+            const announcement = (id: string, url: string, type: 'album' | 'track', eventDate: Date) => {
+                const item = bandcampFeedItem(id, eventDate)
+                if (item.source.type !== 'EMAIL.BANDCAMP_NEW_RELEASE')
+                    throw new Error('Expected an announcement')
+                return {
+                    ...item,
+                    dedupeIdentifier: url,
+                    data: { tralbumUrl: url, tralbumType: type },
+                    source: { ...item.source, releaseUrl: url, subject: `Announced ${id}` },
+                }
+            }
+            // The single's page was refused at import, so it kept its own URL and never met its album.
+            await repository.ingestFeedItems([
+                announcement('single', singleUrl, 'track', new Date('2026-10-01')),
+                announcement('album', albumUrl, 'album', new Date('2026-10-15')),
+            ])
+            await repository.markFeedItemViewed('single', 'BANDCAMP.TRALBUM', false)
+
+            // A later purchase of the single links the two.
+            await repository.ingestFeedItems([
+                {
+                    ...fansBoughtMusicFeedItem,
+                    eventDate: new Date('2026-10-20'),
+                    purchases: [{ tralbumUrl: singleUrl, title: null, fans: [mayaFan] }],
+                },
+            ])
+
+            const stored = database.db.select().from(feedItemsTable).all()
+            expect(stored).toMatchObject([
+                {
+                    id: 'single',
+                    lastViewedAt: null,
+                    eventDate: new Date('2026-10-15'),
+                    data: { tralbumUrl: albumUrl, tralbumType: 'album' },
+                    source: { subject: 'Announced album' },
+                },
             ])
         } finally {
             database.sqlite.close()

@@ -71,8 +71,8 @@ export class FeedBackendRepository {
      * Saves imported items. An item that shares a release URL with stored items merges into the
      * oldest of them, which keeps its ID, source, viewed and snoozed state. The others are deleted
      * after their URLs and view history move to it, and their IDs stay addressable as aliases.
-     * An announcement received after the item's event date makes it unviewed again and becomes its
-     * event date.
+     * A viewed item becomes unviewed again when an announcement newer than its event date arrives, or
+     * when it absorbs an item the user has not seen. It then takes that email's date and source.
      */
     async ingestFeedItems(feedItemsToIngest: FeedItemWithPurchases[]) {
         if (feedItemsToIngest.length == 0) return
@@ -131,6 +131,13 @@ export class FeedBackendRepository {
         const isNewerAnnouncement =
             incoming.source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' &&
             storedSeconds(incoming.eventDate) > storedSeconds(retained.eventDate)
+        // An absorbed item the user has not seen, such as an album announced after its viewed single.
+        const unseenAbsorbed =
+            retained.lastViewedAt === null ? [] : absorbed.filter(item => !item.lastViewedAt)
+        // The newest email that brings the item back, which it then shows.
+        const resurfacedBy = [...(isNewerAnnouncement ? [incoming] : []), ...unseenAbsorbed].reduce<
+            FeedItemMaster | undefined
+        >((newest, item) => (!newest || item.eventDate > newest.eventDate ? item : newest), undefined)
 
         const absorbedIds = absorbed.map(item => item.id)
         if (absorbedIds.length > 0) {
@@ -150,10 +157,11 @@ export class FeedBackendRepository {
             .set({
                 dedupeIdentifier: release.dedupeIdentifier,
                 data: release.data,
-                ...(isNewerAnnouncement && {
+                ...(resurfacedBy && {
                     lastViewedAt: null,
                     isSnoozed: false,
-                    eventDate: incoming.eventDate,
+                    eventDate: resurfacedBy.eventDate,
+                    source: resurfacedBy.source,
                 }),
             })
             .where(eq(feedItemsTable.id, retained.id))
