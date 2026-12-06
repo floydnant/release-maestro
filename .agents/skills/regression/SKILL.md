@@ -53,8 +53,10 @@ For changed files, check:
   change.
 - **IPC contract drift.** Trace the renderer call through
   [`main.preload.ts`](../../../apps/maestro-electron/src/app/api/main.preload.ts), the schema in
-  [`app-ipc.contract.ts`](../../../libs/maestro-core/src/ipc/app-ipc.contract.ts), and the main
-  registration in [`desktop-ipc.ts`](../../../apps/maestro-electron/src/app/events/desktop-ipc.ts).
+  [`app-ipc.contract.ts`](../../../libs/maestro-core/src/ipc/app-ipc.contract.ts), and the handler in
+  [`app.events.ts`](../../../apps/maestro-electron/src/app/events/app.events.ts) or
+  [`electron.events.ts`](../../../apps/maestro-electron/src/app/events/electron.events.ts).
+  [`desktop-ipc.ts`](../../../apps/maestro-electron/src/app/events/desktop-ipc.ts) checks the sender and parses the payload.
   Check that parsing preserves the payload fields the handler needs and that the caller uses the
   declared result. Check that subscription teardown calls the preload cleanup function.
 - **Process ownership.** The main process owns the scan lifecycle (`docs/adr/0001`), and scan UI is
