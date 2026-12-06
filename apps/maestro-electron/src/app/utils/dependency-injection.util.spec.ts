@@ -125,4 +125,33 @@ describe('DiContainer singleton initialization', () => {
         expect(resource[PROVIDER_DESTROY]).toHaveBeenCalledTimes(1)
         expect(dependency[PROVIDER_DESTROY]).toHaveBeenCalledTimes(1)
     })
+
+    it('runs global cleanup when a provider requested during shutdown fails to initialize', async () => {
+        const ready = deferred()
+        const error = new Error('Late initialization failed')
+        const container = new DiContainer({
+            providers: [
+                {
+                    provide: Resource,
+                    useFactory: async () => {
+                        await ready.promise
+                        throw error
+                    },
+                },
+            ],
+        })
+        const cleanup = jest.fn()
+        container.registerOnDestroy(cleanup)
+
+        const shutdown = container.destroyAll()
+        const requested = container.get(Resource)
+        const outcomes = Promise.allSettled([requested, shutdown])
+        ready.resolve()
+
+        expect(await outcomes).toEqual([
+            { status: 'rejected', reason: error },
+            { status: 'fulfilled', value: undefined },
+        ])
+        expect(cleanup).toHaveBeenCalledTimes(1)
+    })
 })

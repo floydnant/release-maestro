@@ -86,6 +86,7 @@ export class DiContainer {
         // check current scope's providers
         const provider = this.getProvider(injectionToken)
         if (provider) {
+            // Defer the factory so the shared promise is cached before it requests dependencies.
             const initialization = Promise.resolve().then(() => this.initProvider(provider))
             this.instances.set(injectionToken, initialization)
 
@@ -185,7 +186,12 @@ export class DiContainer {
             console.debug(`Destroying '${injectionToken.name}'`)
         }
 
-        const instance = await this.instances.get(injectionToken)
+        let instance: object | undefined
+        try {
+            instance = await this.instances.get(injectionToken)
+        } catch {
+            return
+        }
         if (
             typeof instance == 'object' &&
             PROVIDER_DESTROY in instance &&
