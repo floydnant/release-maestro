@@ -11,6 +11,7 @@ const recommended = tailwind.configs.recommended
 const tailwindRules = {}
 for (const config of [recommended].flat()) Object.assign(tailwindRules, config.rules)
 
+export const moduleBoundarySeverity = 'error'
 export const moduleBoundaryOptions = {
     enforceBuildableLibDependency: true,
     allow: ['^.*/eslint(\\.base)?\\.config\\.[cm]?[jt]s$'],
@@ -70,7 +71,7 @@ const config = [
     {
         files: ['**/*.ts', '**/*.tsx', '**/*.cts', '**/*.mts', '**/*.js', '**/*.jsx', '**/*.cjs', '**/*.mjs'],
         rules: {
-            '@nx/enforce-module-boundaries': ['error', moduleBoundaryOptions],
+            '@nx/enforce-module-boundaries': [moduleBoundarySeverity, moduleBoundaryOptions],
             '@typescript-eslint/no-empty-function': 'warn',
             '@typescript-eslint/no-explicit-any': 'error',
             '@typescript-eslint/no-unsafe-assignment': 'off',

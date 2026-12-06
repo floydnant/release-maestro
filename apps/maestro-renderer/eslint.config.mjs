@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import baseConfig, { moduleBoundaryOptions } from '../../eslint.config.mjs'
+import baseConfig, { moduleBoundaryOptions, moduleBoundarySeverity } from '../../eslint.config.mjs'
 import designSystem from '../../libs/eslint-plugin-design-system/src/index.cjs'
 
 const projectRoot = dirname(fileURLToPath(import.meta.url))
@@ -80,7 +80,7 @@ const config = [
             // These canonical imports resolve to owned local families, including calls between
             // copied Helm components. All other workspace boundary options still apply.
             '@nx/enforce-module-boundaries': [
-                'error',
+                moduleBoundarySeverity,
                 {
                     ...moduleBoundaryOptions,
                     allow: [...moduleBoundaryOptions.allow, '@spartan-ng/helm/*'],
