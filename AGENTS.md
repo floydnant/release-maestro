@@ -57,6 +57,10 @@ intentional convenience summaries.
 - `make security` scans npm and Rust lockfiles against current advisories. `make sbom` generates
   dependency inventories; `make sbom-release` also scans an existing package. See
   [docs/security.md](docs/security.md) for tooling, exception policy, and output limitations.
+- `make security-runtimes` inventories locked Electron, Playwright, and Puppeteer browser declarations
+  against upstream releases. Stale or unknown versions require review, not an automatic CVE verdict.
+  Supported runtime updates have a seven-day grace period; unsupported Electron lines have none.
+  PRs use `INVENTORY_ONLY=1` to report freshness reviews while still failing on unknown inventory.
 - `make e2e-production` packages the app for the host OS and runs the production-compatible Electron
   suite. Use it for file-URL, lazy-loading, packaging, and cross-platform behavior.
 - `make affected` runs build, lint, unit tests, development Electron E2E, and renderer E2E for
@@ -84,7 +88,8 @@ Details in [.agents/skills/verification-loop/SKILL.md](.agents/skills/verificati
 
 ## Rules
 
-- Migrations always take a name: `make db-generate NAME=cool-migration`
+- Migrations always take a name: `make db-generate NAME=cool-migration`. `make db-check` confirms
+  the schema needs no further migration
 - Commit messages use Conventional Commits with a mandatory `type:` prefix on the subject line
 - Tests: prefer shared fixture files for reusable fixtures; keep fixtures inline only when clearly
   one-off to that spec
@@ -94,6 +99,14 @@ Details in [.agents/skills/verification-loop/SKILL.md](.agents/skills/verificati
   hand to a reviewer, open the pull request as ready for review
 
 ## Keeping the docs true
+
+Repository documentation describes current behavior, supported workflows, domain terms, and lasting
+design decisions. Keep dated research reports, status updates, verification logs, and investigation
+trails in the conversation or related Linear issue or PR discussion. Use ignored `tmp/` for local
+working notes.
+Extract lasting conclusions into the existing documentation or code comments that own the behavior,
+with source links where useful. A research request alone does not call for a repository document;
+honor an explicitly requested file destination. Dates in ADRs or maintained reference docs are fine.
 
 These documents are only worth loading if they still describe the repository. Update them as part of
 the change that invalidates them, not afterwards.

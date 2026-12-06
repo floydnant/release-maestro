@@ -22,6 +22,11 @@ Chromium with its system dependencies before running the checks below.
   designed for 50k–500k songs ([ADR 0004](adr/0004-browse-queries-are-windowed-and-selections-carry-a-query.md));
   adding a sortable column means adding its index and a case to `library-browse.scale.spec.ts`.
 
+Development Electron E2E runs `prepare-electron.ts` once through Playwright global setup before
+starting its workers. The installer checks the pinned version and refreshes a missing or stale binary.
+This prevents parallel workers from initiating the same download. Production E2E uses the packaged
+executable, prepared by its packaging dependency. Renderer E2E needs no Electron binary.
+
 Both application E2E layers live in `apps/maestro-e2e/`. Do not use renderer E2E for routing smoke tests or happy
 paths that need real IPC, files, database state, or the sidecar.
 
@@ -114,6 +119,12 @@ Use `make security-remediation-plan` for a live advisory preview without changin
 
 Run `make security` separately for current npm and Rust vulnerability advisories, and `make sbom`
 for dependency inventories. See [security checks](security.md) for setup, CI, and exception policy.
+`make security-runtimes` separately inventories locked Electron, Playwright, and Puppeteer browser
+declarations against current upstream releases. A review-required result is not a confirmed CVE.
+PRs use `make security-runtimes INVENTORY_ONLY=1` to report freshness reviews and fail on unknown
+inventory. Main and scheduled scans enforce a seven-day upstream update grace period.
+Unsupported Electron lines get no grace. See `docs/security.md` for release timing and quarantine.
+The tools suite covers runtime freshness, missing inventories, stale feeds, and network failures.
 
 Production packaging is cached. The launcher resolves electron-builder's unpacked layout on macOS,
 Windows, and Linux, and CI runs the production suite on all three. E2E windows remain visible but

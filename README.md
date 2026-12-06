@@ -24,7 +24,7 @@ Download the latest installer from [GitHub releases](https://github.com/floydnan
 | Audio tags | Rust (metadata-engine sidecar)       |
 | Database   | SQLite (better-sqlite3), Drizzle ORM |
 | Validation | Zod                                  |
-| Scraping   | Cheerio, bandcamp-fetch              |
+| Scraping   | Native fetch, Cheerio                |
 | Build      | Nx (monorepo), electron-builder      |
 | Testing    | Jest (unit), Playwright (E2E)        |
 
@@ -44,11 +44,13 @@ make install # or make i
 make dev
 ```
 
-Node.js, pnpm, and Rust are required. `.node-version` selects the development and CI Node.js
+Node.js, pnpm, and Rust are required. Electron downloads its binary on first use, so the first app
+launch or Electron test run needs network access or a populated Electron download cache.
+`.node-version` selects the development and CI Node.js
 version on the supported Node.js 24 LTS line. `package.json` declares the supported range and project
 pnpm release. Use `pnpm` normally; pnpm downloads and runs the project's declared release when necessary.
 If an older pnpm fails to switch versions with `ENOEXEC` on macOS, install the declared release
-with `npm install --global --allow-scripts=pnpm pnpm@12.16.1`, then retry. `make install`
+with `npm install --global --allow-scripts=pnpm pnpm@12.23.0`, then retry. `make install`
 installs the root package from the lockfile, fetches the locked Rust crates, and installs Playwright
 Chromium with its system dependencies. Linux system dependencies may require sudo. Chromium
 requires an OS supported by the installed Playwright version.
@@ -87,6 +89,8 @@ make e2e           # full Electron E2E against the development build
 make e2e-production # package and test the production desktop app for this OS
 make e2e-renderer  # renderer-only E2E (type-checks itself first)
 make security     # scan npm and Rust dependencies for known vulnerabilities
+make security-runtimes # inventory bundled Chromium/Node; fail on overdue updates or unknown inventory
+make security-runtimes INVENTORY_ONLY=1 # report freshness reviews; fail on unknown inventory
 make security-remediation-plan # preview eligible npm and Node security fixes
 make security-remediate # apply verified fixes in a disposable checkout
 make sbom         # generate repository and runtime CycloneDX inventories
@@ -132,9 +136,8 @@ or [route history](docs/adr/0006-only-route-changes-are-history-steps.md). The d
 shows the shared components and their interaction states.
 
 For new controls and component updates, follow
-[frontend-design](.agents/skills/frontend-design/SKILL.md). The
-[library evaluation](docs/research/angular-ui-libraries.md) records the selection and compatibility
-checks.
+[frontend-design](.agents/skills/frontend-design/SKILL.md) and the
+[shared UI maintenance guide](apps/maestro-renderer/src/app/shared/ui/README.md).
 
 ## Projects
 
@@ -189,6 +192,9 @@ To generate a new migration after changing the schema — the name is required:
 ```bash
 make db-generate NAME=add_users_table
 ```
+
+`make db-check`, which CI runs, fails when the schema has changes without a migration or when
+drizzle-kit cannot load the schema.
 
 Not all state lives in SQLite. User settings are a `conf` file in the app's **config** dir; library
 scan state (`library-state.json`) is a separate `conf` file in the **data** dir, because it is derived
