@@ -6,7 +6,15 @@ import { createProjectGraphAsync } from '@nx/devkit'
 import { ESLint } from 'eslint'
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const eslint = new ESLint({ cwd: workspaceRoot })
+const eslint = new ESLint({
+    cwd: workspaceRoot,
+    overrideConfig: {
+        languageOptions: {
+            // lintText replaces the source at existing paths. CI's immutable programs read disk instead.
+            parserOptions: { disallowAutomaticSingleRunInference: true },
+        },
+    },
+})
 const rendererFile = 'apps/maestro-renderer/src/app/app.component.ts'
 const mainFile = 'apps/maestro-electron/src/app/di.ts'
 const sharedFile = 'libs/maestro-core/src/ipc/typed-ipc.ts'
