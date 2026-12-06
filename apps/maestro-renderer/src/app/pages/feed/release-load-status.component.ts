@@ -1,5 +1,13 @@
 import { DatePipe, NgTemplateOutlet } from '@angular/common'
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
+import {
+    afterRenderEffect,
+    ChangeDetectionStrategy,
+    Component,
+    ElementRef,
+    input,
+    output,
+    viewChild,
+} from '@angular/core'
 import { HydratedFeedItem } from '@release-maestro/core'
 import { HlmButtonImports } from '@spartan-ng/helm/button'
 import { IconComponent } from '../../shared/components/icon/icon.component'
@@ -25,7 +33,10 @@ import { ReleaseRecovery } from './feed-state'
                 bgColor="transparent"
             ></app-progress-ring>
         </ng-template>
+        <!-- Takes focus when a retry comes back rate-limited and Retry leaves. -->
         <div
+            #status
+            tabindex="-1"
             [class]="
                 error().retryAt != null
                     ? 'rate-limit | mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 type-body-sm text-content-muted'
@@ -79,7 +90,7 @@ import { ReleaseRecovery } from './feed-state'
                     class="release-retry | aria-disabled:text-content-muted"
                     [attr.aria-label]="'Retry loading ' + releaseName()"
                     [attr.aria-disabled]="recovery() === 'reloading'"
-                    (click)="recovery() !== 'reloading' && retry.emit()"
+                    (click)="recovery() !== 'reloading' && startRetry()"
                 >
                     Retry
                 </button>
@@ -93,4 +104,26 @@ export class ReleaseLoadStatusComponent {
     /** Names the release in the Retry button's accessible name. */
     readonly releaseName = input.required<string>()
     readonly retry = output()
+
+    private readonly status = viewChild.required<ElementRef<HTMLElement>>('status')
+    /** Retry was used and focus has not moved on since. */
+    private retryWasUsed = false
+
+    constructor() {
+        // A retry that comes back rate-limited swaps Retry for the scheduled note. Hand focus to the
+        // note rather than lose it to the page.
+        afterRenderEffect(() => {
+            const recovery = this.recovery()
+            if (recovery === 'reloading' || !this.retryWasUsed) return
+            this.retryWasUsed = false
+            const focused = document.activeElement
+            if (recovery !== 'manual' && (focused === null || focused === document.body))
+                this.status().nativeElement.focus()
+        })
+    }
+
+    protected startRetry(): void {
+        this.retryWasUsed = true
+        this.retry.emit()
+    }
 }
