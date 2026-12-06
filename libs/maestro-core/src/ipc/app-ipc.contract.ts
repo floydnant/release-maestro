@@ -1,12 +1,16 @@
 import type { WebContents } from 'electron'
 import { z } from 'zod'
-import { appSettingsSchema, type AppSettings } from '../schemas/app-settings.schema'
+import { appSettingsPatchSchema, appSettingsSchema, type AppSettings } from '../schemas/app-settings.schema'
 import { emailImportTriggerSchema, type EmailImportProgressUpdate } from '../schemas/email.schema'
 import { bandcampTralbumFeedItem, type HydratedFeedItem } from '../schemas/feed.schema'
 import {
-    AlbumSortField,
-    SongPresence,
-    SongSortField,
+    albumFilterSchema,
+    albumQuerySchema,
+    browseWindowSchema,
+    genreRelatedQuerySchema,
+    nameSortedQuerySchema,
+    songFilterSchema,
+    songQuerySchema,
     type AlbumDetailResult,
     type AlbumFilterDescription,
     type AlbumWindowResult,
@@ -29,7 +33,7 @@ import {
     type LibraryScanStatus,
     type LibraryScanStatusEvent,
 } from '../schemas/library.schema'
-import type { PingResult, SongMetadata, SongMetadataUpdate } from '../schemas/metadata.schema'
+import { songMetadataUpdateSchema, type PingResult, type SongMetadata } from '../schemas/metadata.schema'
 import {
     defineIpcEvent,
     defineIpcRequest,
@@ -49,26 +53,9 @@ export interface FeedLoadError {
 const text = z.string()
 const paths = z.array(text) // Main applies platform path rules where the operation uses the paths.
 const offset = z.number().int().nonnegative()
-// The repository clamps browse windows, including negative values from overscroll.
-const browseWindow = z.object({ offset: z.number(), limit: z.number() })
-const direction = z.enum(['asc', 'desc'])
-const nameQuery = z.object({ search: text, sort: z.object({ field: z.literal('name'), direction }) })
-const nameWindow = z.object({ query: nameQuery, window: browseWindow })
+const nameWindow = z.object({ query: nameSortedQuerySchema, window: browseWindowSchema })
 const artistId = z.object({ artistId: text })
 const recordLabelId = z.object({ recordLabelId: text })
-const albumFilter = z.object({
-    albumArtistIds: z.array(text).optional(),
-    recordLabelIds: z.array(text).optional(),
-    genreIds: z.array(text).optional(),
-})
-const songFilter = albumFilter.omit({ albumArtistIds: true }).extend({
-    artistIds: z.array(text).optional(),
-    albumIds: z.array(text).optional(),
-    presence: z.enum(SongPresence).optional(),
-})
-
-const settingsPatch = appSettingsSchema.partial()
-const metadataUpdate = z.object({}).passthrough()
 
 /** Named operations the main process accepts from preload. */
 export const mainOperations = {
@@ -93,10 +80,9 @@ export const mainOperations = {
         channel: 'set-settings',
         input: appSettingsSchema,
     }),
-    // Keep omitted fields omitted so settings defaults cannot overwrite stored values.
     patchSettings: defineIpcRequest<AppSettings>()({
         channel: 'patch-settings',
-        input: z.custom<Partial<AppSettings>>(value => settingsPatch.safeParse(value).success),
+        input: appSettingsPatchSchema,
     }),
 
     // Feed and email import
@@ -148,7 +134,7 @@ export const mainOperations = {
     }),
     queryArtistRecordLabels: defineIpcRequest<ArtistRecordLabelWindowResult>()({
         channel: 'library:query-artist-record-labels',
-        input: artistId.extend({ window: browseWindow }),
+        input: artistId.extend({ window: browseWindowSchema }),
     }),
     queryGenres: defineIpcRequest<GenreWindowResult>()({
         channel: 'library:query-genres',
@@ -161,8 +147,8 @@ export const mainOperations = {
     queryGenreRelated: defineIpcRequest<GenreRelatedWindowResult>()({
         channel: 'library:query-genre-related',
         input: z.object({
-            query: z.object({ genreId: text, kind: z.enum(['artists', 'recordLabels']) }),
-            window: browseWindow,
+            query: genreRelatedQuerySchema,
+            window: browseWindowSchema,
         }),
     }),
     queryRecordLabels: defineIpcRequest<RecordLabelWindowResult>()({
@@ -175,39 +161,30 @@ export const mainOperations = {
     }),
     queryRecordLabelArtists: defineIpcRequest<RecordLabelArtistsWindowResult>()({
         channel: 'library:query-record-label-artists',
-        input: recordLabelId.extend({ window: browseWindow }),
+        input: recordLabelId.extend({ window: browseWindowSchema }),
     }),
     querySongs: defineIpcRequest<SongWindowResult>()({
         channel: 'library:query-songs',
         input: z.object({
-            query: z.object({
-                search: text,
-                sort: z.object({ field: z.enum(SongSortField), direction }),
-                filter: songFilter,
-            }),
-            window: browseWindow,
+            query: songQuerySchema,
+            window: browseWindowSchema,
         }),
     }),
     // Filter labels change less often than the viewport and travel separately from rows.
     describeSongFilter: defineIpcRequest<SongFilterDescription>()({
         channel: 'library:describe-song-filter',
-        input: z.object({ filter: songFilter }),
+        input: z.object({ filter: songFilterSchema }),
     }),
     queryAlbums: defineIpcRequest<AlbumWindowResult>()({
         channel: 'library:query-albums',
         input: z.object({
-            query: z.object({
-                search: text,
-                appearanceArtistId: text.optional(),
-                sort: z.object({ field: z.enum(AlbumSortField), direction }),
-                filter: albumFilter,
-            }),
-            window: browseWindow,
+            query: albumQuerySchema,
+            window: browseWindowSchema,
         }),
     }),
     describeAlbumFilter: defineIpcRequest<AlbumFilterDescription>()({
         channel: 'library:describe-album-filter',
-        input: z.object({ filter: albumFilter }),
+        input: z.object({ filter: albumFilterSchema }),
     }),
     getAlbumDetail: defineIpcRequest<AlbumDetailResult>()({
         channel: 'library:get-album-detail',
@@ -224,12 +201,11 @@ export const mainOperations = {
         input: z.object({ path: text }),
         developmentOnly: true,
     }),
-    // The Rust worker validates fields and distinguishes omitted fields from explicit nulls.
     writeMetadata: defineIpcRequest<SongMetadata>()({
         channel: 'metadata:write',
         input: z.object({
             path: text,
-            update: z.custom<SongMetadataUpdate>(value => metadataUpdate.safeParse(value).success),
+            update: songMetadataUpdateSchema,
         }),
         developmentOnly: true,
     }),

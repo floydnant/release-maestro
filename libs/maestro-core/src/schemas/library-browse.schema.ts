@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import type { ExternalRefs } from './external-refs.schema'
 
 /**
@@ -22,12 +23,13 @@ import type { ExternalRefs } from './external-refs.schema'
 export const BROWSE_WINDOW_MAX_LIMIT = 500
 
 /** The slice of an ordering a surface currently needs — a `LIMIT`/`OFFSET` pair. */
-export interface BrowseWindow {
+export const browseWindowSchema = z.object({
     /** Index of the first row, within the full ordering. */
-    offset: number
+    offset: z.number(),
     /** How many rows to return. Clamped to {@link BROWSE_WINDOW_MAX_LIMIT}. */
-    limit: number
-}
+    limit: z.number(),
+})
+export type BrowseWindow = z.infer<typeof browseWindowSchema>
 
 /**
  * One window of an ordering. `total` is the row count of the *whole* query, not of
@@ -41,7 +43,8 @@ export interface BrowseWindowResult<TRow> {
     total: number
 }
 
-export type SortDirection = 'asc' | 'desc'
+const sortDirectionSchema = z.enum(['asc', 'desc'])
+export type SortDirection = z.infer<typeof sortDirectionSchema>
 
 /** An entity reduced to what a chip, link or facet needs. */
 export interface CatalogEntityRef {
@@ -85,10 +88,8 @@ export const SongSortField = {
 
 export type SongSortField = (typeof SongSortField)[keyof typeof SongSortField]
 
-export interface SongSort {
-    field: SongSortField
-    direction: SortDirection
-}
+const songSortSchema = z.object({ field: z.enum(SongSortField), direction: sortDirectionSchema })
+export type SongSort = z.infer<typeof songSortSchema>
 
 /**
  * Whether missing songs (`present = false`) are in scope. Missing songs are
@@ -112,33 +113,32 @@ export type SongPresence = (typeof SongPresence)[keyof typeof SongPresence]
  * Within one field, ids are OR-ed; across fields they are AND-ed. Omitted and
  * empty arrays both mean "unfiltered", so a filter is comparable by value.
  */
-export interface SongFilter {
-    artistIds?: string[]
-    genreIds?: string[]
-    /**
-     * Record labels reach songs through their album — `songs` carries no record
-     * label of its own beyond the denormalized tag text.
-     */
-    recordLabelIds?: string[]
-    albumIds?: string[]
-    presence?: SongPresence
-}
+export const songFilterSchema = z.object({
+    artistIds: z.array(z.string()).optional(),
+    genreIds: z.array(z.string()).optional(),
+    /** Record labels reach songs through their album. */
+    recordLabelIds: z.array(z.string()).optional(),
+    albumIds: z.array(z.string()).optional(),
+    presence: z.enum(SongPresence).optional(),
+})
+export type SongFilter = z.infer<typeof songFilterSchema>
 
 /**
  * A filter + sort + search, and the unit every browse surface passes around. It is
  * also what a selection is relative to (see {@link SongSelection}) and what
  * playback will resolve in the main process (MAE-117).
  */
-export interface SongQuery {
-    filter: SongFilter
-    sort: SongSort
+export const songQuerySchema = z.object({
+    filter: songFilterSchema,
+    sort: songSortSchema,
     /**
      * Free-text search across title, artist, album and record label. Empty means
      * no search. `LIKE '%…%'` today, behind one seam in the query layer — it will
      * not hold at the top of the size range, and swapping in FTS5 is that one file.
      */
-    search: string
-}
+    search: z.string(),
+})
+export type SongQuery = z.infer<typeof songQuerySchema>
 
 export const DEFAULT_SONG_SORT: SongSort = { field: SongSortField.dateAdded, direction: 'desc' }
 
@@ -261,10 +261,8 @@ export const AlbumSortField = {
 
 export type AlbumSortField = (typeof AlbumSortField)[keyof typeof AlbumSortField]
 
-export interface AlbumSort {
-    field: AlbumSortField
-    direction: SortDirection
-}
+const albumSortSchema = z.object({ field: z.enum(AlbumSortField), direction: sortDirectionSchema })
+export type AlbumSort = z.infer<typeof albumSortSchema>
 
 /**
  * Filters address **entities**, never text — the same rule as {@link SongFilter}.
@@ -278,18 +276,17 @@ export interface AlbumSort {
  * missing tracks still shows in the grid; the missing tracks are marked on its detail
  * page, which is where the user can act on them.
  */
-export interface AlbumFilter {
-    albumArtistIds?: string[]
-    recordLabelIds?: string[]
-    genreIds?: string[]
-}
+export const albumFilterSchema = songFilterSchema.pick({ genreIds: true, recordLabelIds: true }).extend({
+    albumArtistIds: z.array(z.string()).optional(),
+})
+export type AlbumFilter = z.infer<typeof albumFilterSchema>
 
 /** A filter + sort + search, and the unit the albums grid passes around. */
-export interface AlbumQuery {
+export const albumQuerySchema = z.object({
     /** Detail-page scope: a song credit without an album-artist credit. */
-    appearanceArtistId?: string
-    filter: AlbumFilter
-    sort: AlbumSort
+    appearanceArtistId: z.string().optional(),
+    filter: albumFilterSchema,
+    sort: albumSortSchema,
     /**
      * Free-text search across the album's own title, album artist, record label and
      * catalogue number, plus the artists and genres of its songs — both attributes of the
@@ -297,8 +294,9 @@ export interface AlbumQuery {
      * on the track list. Goes through the same single seam as {@link SongQuery.search} —
      * `LIKE '%…%'` today, one file to swap for FTS5.
      */
-    search: string
-}
+    search: z.string(),
+})
+export type AlbumQuery = z.infer<typeof albumQuerySchema>
 
 /**
  * Newest first, matching the track list's own default: opening either surface should
@@ -432,10 +430,11 @@ export const emptySongSelection = (query: SongQuery): SongSelection => ({
  * Genres, artists and record labels are listed by their unique, indexed name. Counts are derived
  * after windowing.
  */
-export interface NameSortedQuery {
-    search: string
-    sort: { field: 'name'; direction: SortDirection }
-}
+export const nameSortedQuerySchema = z.object({
+    search: z.string(),
+    sort: z.object({ field: z.literal('name'), direction: sortDirectionSchema }),
+})
+export type NameSortedQuery = z.infer<typeof nameSortedQuerySchema>
 
 export type GenreQuery = NameSortedQuery
 
@@ -452,11 +451,12 @@ export interface GenreDetail extends GenreRow {
 export type GenreDetailResult = GenreDetail | null
 
 /** Membership is derived through resolved song genres, never through genreText. */
-export type GenreRelatedKind = 'artists' | 'recordLabels'
-export interface GenreRelatedQuery {
-    genreId: string
-    kind: GenreRelatedKind
-}
+export const genreRelatedQuerySchema = z.object({
+    genreId: z.string(),
+    kind: z.enum(['artists', 'recordLabels']),
+})
+export type GenreRelatedQuery = z.infer<typeof genreRelatedQuerySchema>
+export type GenreRelatedKind = GenreRelatedQuery['kind']
 export type GenreRelatedWindowResult = BrowseWindowResult<CatalogEntityRef>
 
 export type ArtistQuery = NameSortedQuery

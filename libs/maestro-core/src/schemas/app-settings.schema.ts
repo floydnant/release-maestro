@@ -37,13 +37,8 @@ const librarySettingsSchema = z.object({
 })
 export type LibrarySettings = z.infer<typeof librarySettingsSchema>
 
-/**
- * Canonical settings shape. Writes (`set-settings` / `patch-settings`) are parsed
- * with this schema and *rejected* when invalid, so bad payloads can never corrupt
- * the store.
- */
-export const appSettingsSchema = z.object({
-    library: librarySettingsSchema.prefault({}),
+const settingsWriteSchema = z.object({
+    library: librarySettingsSchema,
     /** Missing feed preferences use their defaults, including in older stores. */
     feed: z
         .object({
@@ -51,8 +46,17 @@ export const appSettingsSchema = z.object({
             snoozeHours: feedSnoozeHoursSchema.optional(),
         })
         .optional(),
+    emailPluginConfig: emailPluginConfigSchema,
+})
+
+/** Full settings writes fill omitted sections with their defaults. */
+export const appSettingsSchema = settingsWriteSchema.extend({
+    library: librarySettingsSchema.prefault({}),
     emailPluginConfig: emailPluginConfigSchema.default({}),
 })
+
+/** A patch keeps omitted sections absent so it only changes what the caller supplied. */
+export const appSettingsPatchSchema = settingsWriteSchema.partial()
 export type AppSettings = z.infer<typeof appSettingsSchema>
 
 export const resolveFeedSettings = (feed?: AppSettings['feed']) => ({

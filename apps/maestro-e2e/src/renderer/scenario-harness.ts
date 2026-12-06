@@ -5,6 +5,7 @@ import {
     AlbumRow,
     AlbumWindowResult,
     AppSettings,
+    type DesktopApi,
     desktopRequests,
     desktopDebugRequests,
     desktopCommands,
@@ -24,7 +25,7 @@ import {
     coverArtDataUrl,
     coverArtSvg,
     FIXTURE_COVER_ROOT,
-    fixtureCoverPath,
+    fixtureCoverUrl,
     installFixtureCoverArt,
 } from '../fixtures/cover-art.fixture'
 import { createScenarioRuntime } from './scenario-runtime'
@@ -95,11 +96,7 @@ type ScenarioState = {
 
 declare global {
     interface Window {
-        process?: {
-            type?: string
-            platform?: string
-        }
-        require?: (moduleName: string) => unknown
+        maestro: DesktopApi
         /**
          * Bridge to a responder running in Node. Installed by `respond()` via
          * `page.exposeFunction`, which is what lets a scenario answer with real code
@@ -375,8 +372,7 @@ export const createSongRow = (overrides: Partial<SongRow> = {}): SongRow => {
         path: '/scenario/music/dawn.mp3',
         present: true,
         title: 'Dawn',
-        // No cover URL by default. Supply stand-in artwork
-        // and the fallback placeholder is what most rows render anyway.
+        // Rows without artwork use the renderer placeholder.
         coverUrl: null,
         artistText,
         artistCredit: artistText ? [{ artistId: 'artist-1', creditedAs: artistText, joinPhrase: '' }] : [],
@@ -398,10 +394,10 @@ export const createSongRow = (overrides: Partial<SongRow> = {}): SongRow => {
 
 /** A handful of rows that disagree on every sortable column. */
 export const createSongRows = (): SongRow[] => [
-    createSongRow({ coverUrl: fixtureCoverPath('daybreak') }),
+    createSongRow({ coverUrl: fixtureCoverUrl('daybreak') }),
     createSongRow({
         id: 'song-2',
-        coverUrl: fixtureCoverPath('afterglow'),
+        coverUrl: fixtureCoverUrl('afterglow'),
         path: '/scenario/music/dusk.mp3',
         title: 'Dusk',
         artistText: 'Night Cartel',
@@ -448,7 +444,7 @@ export const createSongRows = (): SongRow[] => [
 export const createAlbumRow = (overrides: Partial<AlbumRow> = {}): AlbumRow => ({
     id: 'album-1',
     title: 'Daybreak',
-    coverUrl: fixtureCoverPath('daybreak'),
+    coverUrl: fixtureCoverUrl('daybreak'),
     albumArtistText: 'Aurora Fields',
     albumArtists: [{ id: 'artist-1', name: 'Aurora Fields' }],
     year: 2019,
@@ -470,7 +466,7 @@ export const createAlbumRows = (): AlbumRow[] => [
         recordLabelId: 'label-2',
         recordLabelText: 'Hardwire',
         songCount: 12,
-        coverUrl: fixtureCoverPath('afterglow'),
+        coverUrl: fixtureCoverUrl('afterglow'),
     }),
     createAlbumRow({
         id: 'album-3',
@@ -489,7 +485,7 @@ export const createAlbumRows = (): AlbumRow[] => [
 export const createAlbumDetail = (overrides: Partial<AlbumDetail> = {}): AlbumDetail => ({
     id: 'album-1',
     title: 'Daybreak',
-    coverUrl: fixtureCoverPath('daybreak'),
+    coverUrl: fixtureCoverUrl('daybreak'),
     albumArtistText: 'Aurora Fields',
     albumArtists: [{ id: 'artist-1', name: 'Aurora Fields' }],
     year: 2019,
@@ -775,7 +771,7 @@ export const createRendererScenario = async (
             subscriptions: typeof desktopSubscriptions
         },
     ) => {
-        type Listener = (event: unknown, payload?: unknown) => void
+        type Listener = (payload: unknown) => void
         const {
             serializeScenarioValue,
             parseScenarioValue,
@@ -808,60 +804,56 @@ export const createRendererScenario = async (
             settle(pending)
         }
 
-        const ipcRenderer = {
-            invoke(channel: string, payload?: unknown) {
-                const call = { id: state.nextCallId++, channel, payload }
-                state.calls.push(call)
+        const invoke = (channel: string, payload?: unknown): Promise<unknown> => {
+            const call = { id: state.nextCallId++, channel, payload }
+            state.calls.push(call)
 
-                const behavior = nextBehavior(state.handlers, channel)
-                if (behavior.kind === 'resolve') {
-                    return Promise.resolve(behavior.value)
+            const behavior = nextBehavior(state.handlers, channel)
+            if (behavior.kind === 'resolve') {
+                return Promise.resolve(behavior.value)
+            }
+            if (behavior.kind === 'set-settings') {
+                state.settings = payload as AppSettings
+                return Promise.resolve(state.settings)
+            }
+            if (behavior.kind === 'patch-settings') {
+                const patch = payload as Partial<AppSettings>
+                const current = state.settings
+                state.settings = {
+                    ...current,
+                    ...patch,
+                    library: { ...current.library, ...patch.library },
+                    ...(patch.feed && { feed: { ...current.feed, ...patch.feed } }),
                 }
-                if (behavior.kind === 'set-settings') {
-                    state.settings = payload as AppSettings
-                    return Promise.resolve(state.settings)
+                return Promise.resolve(state.settings)
+            }
+            if (behavior.kind === 'reject') {
+                const error = new Error(behavior.message)
+                if (behavior.userFacingMessage) {
+                    Object.assign(error, { userFacingMessage: behavior.userFacingMessage })
                 }
-                if (behavior.kind === 'patch-settings') {
-                    state.settings = { ...state.settings, ...(payload as Partial<AppSettings>) }
-                    return Promise.resolve(state.settings)
-                }
-                if (behavior.kind === 'reject') {
-                    const error = new Error(behavior.message)
-                    if (behavior.userFacingMessage) {
-                        Object.assign(error, { userFacingMessage: behavior.userFacingMessage })
-                    }
-                    return Promise.reject(error)
-                }
-                if (behavior.kind === 'respond') {
-                    return window
-                        .__maestroRespond(behavior.responder, serializeScenarioValue(payload))
-                        .then(parseScenarioValue)
-                }
+                return Promise.reject(error)
+            }
+            if (behavior.kind === 'respond') {
+                return window
+                    .__maestroRespond(behavior.responder, serializeScenarioValue(payload))
+                    .then(parseScenarioValue)
+            }
 
-                return new Promise(resolve => {
-                    const pendingCall = { callId: call.id, channel, resolve }
-                    state.pending[channel] = [...(state.pending[channel] ?? []), pendingCall]
-                })
-            },
-            send(channel: string, payload?: unknown) {
-                state.calls.push({ id: state.nextCallId++, channel, payload })
-            },
-            on(channel: string, listener: Listener) {
-                listeners.set(channel, listeners.get(channel) ?? new Set())
-                listeners.get(channel)?.add(listener)
-                return ipcRenderer
-            },
-            off(channel: string, listener: Listener) {
-                listeners.get(channel)?.delete(listener)
-                return ipcRenderer
-            },
-            once(channel: string, listener: Listener) {
-                const onceListener: Listener = (event, payload) => {
-                    ipcRenderer.off(channel, onceListener)
-                    listener(event, payload)
-                }
-                return ipcRenderer.on(channel, onceListener)
-            },
+            return new Promise(resolve => {
+                const pendingCall = { callId: call.id, channel, resolve }
+                state.pending[channel] = [...(state.pending[channel] ?? []), pendingCall]
+            })
+        }
+
+        const subscribe = (channel: string, listener: Listener) => {
+            const subscribers = listeners.get(channel) ?? new Set<Listener>()
+            const handler: Listener = payload => listener(payload)
+            listeners.set(channel, subscribers)
+            subscribers.add(handler)
+            return () => {
+                subscribers.delete(handler)
+            }
         }
 
         Object.assign(window, {
@@ -869,23 +861,21 @@ export const createRendererScenario = async (
                 ...Object.fromEntries(
                     Object.entries(channels.requests).map(([name, channel]) => [
                         name,
-                        (payload?: unknown) => ipcRenderer.invoke(channel, payload),
+                        (payload?: unknown) => invoke(channel, payload),
                     ]),
                 ),
                 ...Object.fromEntries(
                     Object.entries(channels.commands).map(([name, channel]) => [
                         name,
-                        (payload?: unknown) => ipcRenderer.send(channel, payload),
+                        () => {
+                            state.calls.push({ id: state.nextCallId++, channel, payload: undefined })
+                        },
                     ]),
                 ),
                 ...Object.fromEntries(
                     Object.entries(channels.subscriptions).map(([name, channel]) => [
                         name,
-                        (listener: (payload: unknown) => void) => {
-                            const handler: Listener = (_event, payload) => listener(payload)
-                            ipcRenderer.on(channel, handler)
-                            return () => ipcRenderer.off(channel, handler)
-                        },
+                        (listener: Listener) => subscribe(channel, listener),
                     ]),
                 ),
                 platform: 'darwin',
@@ -893,18 +883,11 @@ export const createRendererScenario = async (
                 debug: Object.fromEntries(
                     Object.entries(channels.debugRequests).map(([name, channel]) => [
                         name,
-                        (payload?: unknown) => ipcRenderer.invoke(channel, payload),
+                        (payload?: unknown) => invoke(channel, payload),
                     ]),
                 ),
             },
         })
-        const originalRequire = window.require
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ;(window as any).require = (moduleName: string) => {
-            if (moduleName === 'electron') return { ipcRenderer }
-            if (originalRequire) return originalRequire(moduleName)
-            throw new Error(`Renderer scenario did not mock window.require("${moduleName}")`)
-        }
         window.__maestroScenario = {
             calls: channel => state.calls.filter(call => !channel || call.channel === channel),
             lastCall: channel => state.calls.filter(call => call.channel === channel).at(-1),
@@ -922,7 +905,7 @@ export const createRendererScenario = async (
             },
             emit: (channel, payload) => {
                 for (const listener of listeners.get(channel) ?? []) {
-                    listener({}, payload)
+                    listener(payload)
                 }
             },
             deserialize: parseScenarioValue,

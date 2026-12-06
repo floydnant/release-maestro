@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { fixtureCoverPath } from '../../fixtures/cover-art.fixture'
+import { fixtureCoverUrl } from '../../fixtures/cover-art.fixture'
 import type { LibraryScanStatus, QuerySongsRequest } from '@release-maestro/core'
 import {
     createRendererScenario,
@@ -103,7 +103,7 @@ test.describe('rendering a window', () => {
     })
 
     test('shows cover art at the start of a row that has any', async ({ page }) => {
-        const withCover = createSongRow({ coverUrl: fixtureCoverPath('daybreak') })
+        const withCover = createSongRow({ coverUrl: fixtureCoverUrl('daybreak') })
         await openTracks(page, scenarioBuilder().songs([withCover]).build())
 
         const cover = rowByTitle(page, 'Dawn').locator('img')

@@ -1,6 +1,23 @@
 import { mainOperations, rendererOperations } from './app-ipc.contract'
 import { desktopCommands, desktopDebugRequests, desktopRequests, desktopSubscriptions } from './desktop-api'
 
+it('parses settings patches without filling omitted groups', () => {
+    const schema = mainOperations.patchSettings.input
+    expect(schema.parse({ library: { onboardingSkipped: true }, ignored: true })).toEqual({
+        library: { onboardingSkipped: true },
+    })
+    expect(schema.safeParse({ emailPluginConfig: { APPLE_MAIL: { mailboxName: 42 } } }).success).toBe(false)
+})
+
+it('validates metadata field types and preserves omitted and cleared fields', () => {
+    const schema = mainOperations.writeMetadata.input
+    expect(schema.parse({ path: '/music/song.mp3', update: { artist: null, track: 7 } })).toStrictEqual({
+        path: '/music/song.mp3',
+        update: { artist: null, track: 7 },
+    })
+    expect(schema.safeParse({ path: '/music/song.mp3', update: { track: '7' } }).success).toBe(false)
+})
+
 it('assigns a unique channel to every desktop operation', () => {
     const channels = [...Object.values(mainOperations), ...Object.values(rendererOperations)].map(
         operation => operation.channel,

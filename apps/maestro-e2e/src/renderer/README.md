@@ -17,7 +17,7 @@ sequenceDiagram
     Test->>CodecN: Serialize scenario
     CodecN->>Page: addInitScript(runtime source, scenario)
     Page->>CodecB: Create runtime and decode scenario
-    App->>Page: named desktop API method
+    App->>Page: preload API method
     Page->>CodecB: Serialize responder request
     CodecB->>Test: __maestroRespond(encoded request)
     Test->>CodecN: Decode request and run responder
@@ -31,14 +31,9 @@ sequenceDiagram
 `createRendererScenario(page, scenario)` installs an init script before navigation. The script makes
 the browser look enough like Electron for the renderer:
 
-- `window.maestro` supplies the named desktop API, reports `darwin`, and maps each call to a scenario channel.
-- No Node modules are mocked. Renderer features that need backend behavior should use typed IPC.
-
-The scenario transport supports:
-
-- `invoke(channel, payload?)` for request/response channels.
-- `send(channel, payload?)` for fire-and-forget channels.
-- `on`, `off`, and `once` for renderer event streams.
+- `window.maestro` implements the preload API, reports `darwin`, and maps each method to a scenario channel.
+- Request methods return promises. Command methods record a call and return immediately.
+- Subscription methods receive event payloads and return cleanup functions.
 
 The scenario backend lives in the browser page. Tests control it through the returned
 `RendererScenarioController`, which uses `page.evaluate` behind the scenes.
@@ -54,7 +49,8 @@ init script receives that factory's source because it cannot capture module impo
 imports and module-level dependencies out of the factory.
 
 Jest tests in `*.test.ts` cover the pure helpers with `pnpm exec nx test maestro-e2e`, also included in
-`make test` and `make sure`. Playwright runs `*.spec.ts` and checks the browser integration.
+`make test` and `make sure`. Playwright checks the harness through `window.maestro` in
+[`harness/scenario-ipc.spec.ts`](harness/scenario-ipc.spec.ts).
 
 ## Basic Usage
 
@@ -124,8 +120,8 @@ const scenario = scenarioBuilder()
 
 Supported behaviors:
 
-- `{ kind: 'resolve', value }` resolves `ipcRenderer.invoke`.
-- `{ kind: 'reject', message }` rejects `ipcRenderer.invoke`.
+- `{ kind: 'resolve', value }` fulfills the preload method's promise.
+- `{ kind: 'reject', message }` rejects the preload method's promise.
 - `{ kind: 'pending' }` leaves the call unresolved until the test resolves it.
 - `{ kind: 'sequence', steps, fallback }` consumes one behavior per call.
 - `{ kind: 'respond', responder }` calls back into the test — see below.

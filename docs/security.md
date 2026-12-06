@@ -265,7 +265,7 @@ Future release publishing should attach the same files.
 ## Electron renderer
 
 The desktop window enables Chromium web security, context isolation, and the renderer sandbox.
-The [preload](../apps/maestro-electron/src/app/api/main.preload.ts) exposes named desktop operations.
+The [preload API](../apps/maestro-electron/src/app/api/main.preload.ts) exposes specific operations through `window.maestro`.
 The [IPC handlers](../apps/maestro-electron/src/app/events/desktop-ipc.ts) check the app's top frame and
 request payload. Metadata editing from the debug console is available in development builds.
 
