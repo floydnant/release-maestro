@@ -129,6 +129,17 @@ describe('parseBandcampEmail', () => {
         })
     })
 
+    it('skips a "check it out here" link that is not a release page', () => {
+        const releaseUrl = 'https://test.bandcamp.com/album/first'
+        const parsed = parseBandcampEmail({
+            ...newReleaseEmail,
+            htmlBody: `<a href="https://click.bandcamp.com/ls/click?upn=abc">check it out here</a>
+                <img src="https://f4.bcbits.com/img/a1_9.jpg"><a href="${releaseUrl}">First release</a>`,
+        })
+
+        expect(parsed).toMatchObject({ releaseUrl })
+    })
+
     it('ignores unrelated email', () => {
         expect(parseBandcampEmail({ ...fansBoughtMusicEmail, subject: 'Your receipt' })).toBeNull()
     })
