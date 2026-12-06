@@ -387,8 +387,9 @@ export class FeedComponent {
         }
 
         if (!this.viewedFeedItems.has(feedItem.id)) return
-        // A release that failed to load was never really seen. Leave it in the feed so it can load again.
-        if (feedItem.error) return
+        // A release that failed to load was never really seen. Leave it in the feed so it can load
+        // again, unless Bandcamp refused it: a deleted or private release would otherwise never leave.
+        if (feedItem.error && !feedItem.error.isPermanent) return
 
         // @TODO: Wait a bit before marking the feed item as viewed:
         // item must have been in the viewport for X ms

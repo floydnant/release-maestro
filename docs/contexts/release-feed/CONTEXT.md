@@ -231,10 +231,9 @@ _Avoid_: date, timestamp, created at
 
 **Viewed**:
 A successfully hydrated feed item the user has seen (`lastViewedAt`). Passing an error card does not
-mark it viewed. Viewing is throttled — re-viewing within a few
-minutes does not re-stamp it. An unviewed item is eligible for the feed, subject to the playable-track
-filter; a viewed one has left it unless
-it is snoozed.
+mark it viewed, unless Bandcamp refused the release (gone, private or unavailable here). Viewing is
+throttled — re-viewing within a few minutes does not re-stamp it. An unviewed item is eligible for
+the feed, subject to the playable-track filter; a viewed one has left it unless it is snoozed.
 
 **Snoozed**:
 A viewed item marked to come back rather than stay gone. A snoozed item re-enters the feed once its

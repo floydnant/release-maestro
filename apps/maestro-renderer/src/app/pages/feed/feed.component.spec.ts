@@ -64,7 +64,7 @@ const withPlayableTrack = (release: HydratedFeedItem, title: string): HydratedFe
     },
 })
 
-const failedToLoad = (release: HydratedFeedItem, error: { message: string; retryAt?: number }) => ({
+const failedToLoad = (release: HydratedFeedItem, error: NonNullable<HydratedFeedItem['error']>) => ({
     ...release,
     error,
 })
@@ -339,6 +339,20 @@ describe(FeedComponent.name, () => {
                 'BANDCAMP.TRALBUM',
                 false,
             )
+        })
+
+        it('marks a release Bandcamp refused viewed, so a deleted release can leave the feed', async () => {
+            const gone = failedToLoad(createRelease('gone', []), {
+                message: 'The Bandcamp track or album could not be found',
+                isPermanent: true,
+            })
+            feedService.loadFeed.mockResolvedValueOnce([gone])
+            const { feed } = await renderFeed()
+
+            feed.onIntersectionChange(true, gone, 0)
+            feed.onIntersectionChange(false, gone, 0)
+
+            expect(feedService.markFeedItemViewed.mock.calls).toEqual([['gone', 'BANDCAMP.TRALBUM', false]])
         })
 
         it('reloads one release in place from its Retry button, showing progress meanwhile', async () => {
