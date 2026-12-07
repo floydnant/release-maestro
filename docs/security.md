@@ -81,11 +81,13 @@ uses v12. Recent Dependabot PRs have updated the lockfile successfully, but that
 complete remediation coverage. Dependency submission fills graph coverage; it cannot guarantee that
 Dependabot can resolve a compatible fix.
 
-`tools/security/exceptions.json` proposes a temporary allowance for Glob 7.2.3 and
-GHSA-c6wh-w8c3-cv3g through December 12, 2026 UTC. It expires on December 13.
-Applicability to Glob 7 remains unverified. The fixed Glob 14 removes the callback API used by
-`@electron/asar` 3.4.1 through `util.promisify`; a direct override can stall archive creation.
-This class C allowance requires maintainer approval and does not establish safety.
+Glob 7.2.3 is overridden to fixed Glob 14.0.6 for GHSA-c6wh-w8c3-cv3g.
+A local `@electron/asar` 3.4.1 patch awaits Glob's promise directly. The old callback wrapper
+never resolves with Glob 14 and stalls macOS universal archive creation.
+`tools/packaging/asar.test.mjs` exercises archive creation and merging through the universal packager's
+installed dependencies, then checks the merged file contents and dotfiles. Keep the patch while
+`@electron/universal` uses ASAR 3.4.1 with the Glob override. This verifies packaging compatibility,
+not the applicability of the advisory to the removed Glob 7 dependency.
 Exceptions require ecosystem, package, exact version, advisory ID, reason, review date (`reviewed`) and
 UTC expiry date. The expiry may be at most 30 days after the review date, and the review date cannot be
 in the future. `make security-policy-check` enforces both. Exceptions expire at the start of the
