@@ -64,7 +64,7 @@
         "@nx/workspace": "22.7.12",
         "@playwright/mcp": "0.0.86",
         "@playwright/test": "1.65.2",
-        "@schematics/angular": "22.2.7",
+        "@schematics/angular": "22.3.0",
         "@swc-node/register": "1.12.1",
         "@swc/core": "1.16.22",
         "@swc/helpers": "0.5.24",
