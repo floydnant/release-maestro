@@ -42,7 +42,6 @@ savePrefix: ''
 # These exact versions were accepted before their three-day quarantine expired. No later version is
 # exempt.
 minimumReleaseAgeExclude:
-    - electron@45.5.0
     - '@jest/console@30.5.2'
     - '@jest/core@30.5.2'
     - '@jest/environment-jsdom-abstract@30.5.2'
@@ -79,8 +78,8 @@ minimumReleaseAgeExcludePrune: true
 overrides:
     # MCP 0.0.86 pins an older alpha. Keep its client and core on the tested stable release.
     # Remove these overrides when an eligible MCP release selects current browser packages.
-    '@playwright/mcp@0.0.86>playwright': 1.65.1
-    '@playwright/mcp@0.0.86>playwright-core': 1.65.1
+    '@playwright/mcp@0.0.86>playwright': 1.65.2
+    '@playwright/mcp@0.0.86>playwright-core': 1.65.2
     axios@1.18.1: 1.20.0
     brace-expansion@5.0.8: 5.0.12
     smol-toml@1.6.1: 1.9.1
@@ -99,7 +98,7 @@ overrides:
     ws@8.22.1: 8.23.0
     glob@7.2.3: 14.0.6
 patchedDependencies:
-    '@spartan-ng/brain@1.10.1': patches/@spartan-ng__brain@1.10.1.patch
+    '@spartan-ng/brain@1.11.2': patches/@spartan-ng__brain@1.11.2.patch
     node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
     # Review the restart fix before changing nx-electron. Port this patch or remove it if upstream
     # fixes the behavior; tools/dev-instance/nx-electron-restart.test.mjs must still pass.
