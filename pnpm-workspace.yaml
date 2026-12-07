@@ -97,6 +97,7 @@ overrides:
     tar@7.5.22: 8.0.2
     terser@5.51.2: 5.51.3
     ws@8.22.1: 8.23.0
+    glob@7.2.3: 14.0.6
 patchedDependencies:
     '@spartan-ng/brain@1.10.1': patches/@spartan-ng__brain@1.10.1.patch
     node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
