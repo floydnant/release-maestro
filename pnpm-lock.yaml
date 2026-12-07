@@ -203,6 +203,7 @@ overrides:
   glob@7.2.3: 14.0.6
 
 patchedDependencies:
+  '@electron/asar@3.4.1': d1a3c9f63fb3640a4766258eeaf34ca8784a1e38754f1773a642dbcd4a321429
   '@spartan-ng/brain@1.11.2': 8c70e8704c6b76203f2bb985bb1fd987f46181e0a4a425a6b1c4ef999456c645
   node-gyp@12.4.0: f60730dec7a1fb8e604940589890ff70b225f9ca149958a450f3e491f55d190e
   nx-electron@22.0.0: 3a5522f1878cfd1545c9b95c9f350d2ad656009bf2601fe99198afacebe1edb1
@@ -9180,7 +9181,7 @@ snapshots:
 
   '@electron-internal/extract-zip@1.0.8': {}
 
-  '@electron/asar@3.4.1':
+  '@electron/asar@3.4.1(patch_hash=d1a3c9f63fb3640a4766258eeaf34ca8784a1e38754f1773a642dbcd4a321429)':
     dependencies:
       commander: 5.1.0
       glob: 14.0.6
@@ -9251,7 +9252,7 @@ snapshots:
 
   '@electron/universal@2.0.3(supports-color@8.1.1)':
     dependencies:
-      '@electron/asar': 3.4.1
+      '@electron/asar': 3.4.1(patch_hash=d1a3c9f63fb3640a4766258eeaf34ca8784a1e38754f1773a642dbcd4a321429)
       '@malept/cross-spawn-promise': 2.0.0
       debug: 4.4.3(supports-color@8.1.1)
       dir-compare: 4.2.0
@@ -11501,7 +11502,7 @@ snapshots:
 
   app-builder-lib@26.18.1(dmg-builder@26.18.1(supports-color@8.1.1))(supports-color@8.1.1):
     dependencies:
-      '@electron/asar': 3.4.1
+      '@electron/asar': 3.4.1(patch_hash=d1a3c9f63fb3640a4766258eeaf34ca8784a1e38754f1773a642dbcd4a321429)
       '@electron/fuses': 1.8.0
       '@electron/get': 3.1.0(supports-color@8.1.1)
       '@electron/notarize': 2.5.0(supports-color@8.1.1)
