@@ -365,6 +365,10 @@ Project-level T3 tasks invoke the skill:
 - Wednesdays at 11:00 Europe/Berlin: `coverage` mode against primary upstream Electron, Chromium,
   Node, Playwright, Puppeteer, RustSec, OSV, GitHub and CISA KEV sources.
 
+All three modes check for open PRs addressing each finding, including PRs linked from Linear
+tickets. Reports link relevant PRs and say what they cover. A report ends with **Needs your
+attention** only when the maintainer has an action or decision to take.
+
 Schedules are configured in T3, not GitHub Actions. Both the webhook investigator and scheduled
 health check depend on this T3 host being available. They do not constitute an independent uptime
 monitor. A separate GitHub-hosted Security automation health workflow checks every six hours for
