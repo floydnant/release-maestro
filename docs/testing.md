@@ -131,6 +131,23 @@ Windows, and Linux, and CI runs the production suite on all three. E2E windows r
 unfocused by default, so a screenshot of a test run never steals focus; set
 `RELEASE_MAESTRO_E2E_BACKGROUND=0` to activate the window while debugging.
 
+### Which CI jobs run
+
+Quality checks formatting and the agent harness on every PR and main push. Its
+[job selector](../tools/ci/select-checks.mjs) compares the checked-out commit with the PR base or the
+previous main commit. Docs and skill edits can finish there. Changes to a single E2E suite run that
+suite along with lint and unit tests. Shared build inputs, such as lockfiles, select all job types.
+Security workflow edits run the repository tools tests. Changes to the SBOM generator also build
+installers so CI exercises artifact scanning.
+Release PRs, manual Quality runs, and unavailable diffs run all Quality tests. To produce installers
+manually, run the Build workflow.
+
+For renderer UI changes, PRs run the Chromium suite on Linux alongside packaged Electron tests on
+all three platforms. A Windows job lists the renderer tests through the development-instance manager
+to check process startup. Changes to that manager or the renderer test launcher configuration run
+the full browser suite on all three platforms, as do main pushes that select renderer E2E.
+New commits to a PR cancel its superseded Quality run, including any installer builds it started.
+
 To inspect the development app rather than a test run, attach to the worktree-specific debug ports
 that `make dev` opens. `make dev-status` prints them.
 The [`inspect-running-app`](../.agents/skills/inspect-running-app/SKILL.md) skill owns that
