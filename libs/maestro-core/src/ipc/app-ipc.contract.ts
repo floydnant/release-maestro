@@ -2,7 +2,7 @@ import type { WebContents } from 'electron'
 import { z } from 'zod'
 import { appSettingsPatchSchema, appSettingsSchema, type AppSettings } from '../schemas/app-settings.schema'
 import { emailImportTriggerSchema, type EmailImportProgressUpdate } from '../schemas/email.schema'
-import { bandcampTralbumFeedItem, type HydratedFeedItem } from '../schemas/feed.schema'
+import { bandcampTralbumFeedItem, MAX_FEED_PAGE_SIZE, type HydratedFeedItem } from '../schemas/feed.schema'
 import {
     albumFilterSchema,
     albumQuerySchema,
@@ -94,7 +94,11 @@ export const mainOperations = {
     cancelEmailImport: defineIpcEvent()({ channel: 'email-import-abort' }),
     loadFeed: defineIpcRequest<HydratedFeedItem[] | FeedLoadError>()({
         channel: 'load-feed',
-        input: z.object({ index: offset, count: offset, excludedIds: z.array(text).optional() }),
+        input: z.object({
+            index: offset,
+            count: offset.max(MAX_FEED_PAGE_SIZE),
+            excludedIds: z.array(text).optional(),
+        }),
     }),
     hasFeed: defineIpcRequest<boolean>()({ channel: 'has-feed' }),
     markFeedItemViewed: defineIpcRequest()({

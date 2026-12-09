@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed, waitForAsync } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
 import { provideTranslateService } from '@ngx-translate/core'
+import { MAX_FEED_PAGE_SIZE } from '@release-maestro/core'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { EMPTY } from 'rxjs'
 import { FeedService } from '../../core/services/feed.service'
@@ -56,6 +57,14 @@ describe(FeedComponent.name, () => {
         fixture.detectChanges()
         await fixture.whenStable()
         expect(feed.loadFeed).toHaveBeenLastCalledWith(0, 6, ['already-loaded'])
+    })
+
+    it('requests at most one page when scrolling far ahead', async () => {
+        await fixture.whenStable()
+        component.furthestScrolledIndex.set(100)
+        fixture.detectChanges()
+        await fixture.whenStable()
+        expect(TestBed.inject(FeedService).loadFeed).toHaveBeenLastCalledWith(0, MAX_FEED_PAGE_SIZE, [])
     })
 
     it('starts a new track at the point selected on its seeker', () => {

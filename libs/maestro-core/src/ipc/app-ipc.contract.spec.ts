@@ -1,5 +1,13 @@
+import { MAX_FEED_PAGE_SIZE } from '../schemas/feed.schema'
 import { mainOperations, rendererOperations } from './app-ipc.contract'
 import { desktopCommands, desktopDebugRequests, desktopRequests, desktopSubscriptions } from './desktop-api'
+
+it('allows a full feed page and rejects larger requests at any offset', () => {
+    const schema = mainOperations.loadFeed.input
+    const index = 100
+    expect(schema.safeParse({ index, count: MAX_FEED_PAGE_SIZE }).success).toBe(true)
+    expect(schema.safeParse({ index, count: MAX_FEED_PAGE_SIZE + 1 }).success).toBe(false)
+})
 
 it('parses settings patches without filling omitted groups', () => {
     const schema = mainOperations.patchSettings.input
