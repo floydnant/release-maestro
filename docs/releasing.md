@@ -17,8 +17,11 @@ Merge the release-please PR to publish a version. The bot maintains root
    Builds also save per-platform SBOMs as Actions artifacts.
 5. After all builds pass, the workflow attaches installers and updater metadata.
 
-The Quality workflow runs production Electron and renderer E2E tests on PRs and main.
-Release builds do not rerun those suites after the tag is created.
+Quality selects [E2E jobs](testing.md#which-ci-jobs-run) and calls Build when a change needs installers.
+For routine renderer and Electron application edits, PRs test the unpacked app and main builds
+the installers. Packaging inputs and dependency changes build installers on the PR too.
+Run Build manually to produce installers for a branch. The Release workflow calls Build directly
+for every published tag and retry.
 
 Unaccepted security advisories block release creation on main. The tagged-commit scan blocks
 installer publication, including manually created releases and retries. Exact, unexpired exceptions

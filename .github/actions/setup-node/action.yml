@@ -29,5 +29,6 @@ runs:
           run: make dependency-policy-check
 
         - name: Install dependencies
+          if: inputs.install-command != 'pnpm install --frozen-lockfile --ignore-scripts'
           shell: bash
           run: ${{ inputs.install-command }}
