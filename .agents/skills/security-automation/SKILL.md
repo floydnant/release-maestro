@@ -58,8 +58,8 @@ anything, search:
 - Linear issues for the key, through the Linear MCP.
 
 An open agent PR for the topic is the work. Read its merge class, checks and review state. A
-class C PR ready for review is the maintainer handoff: report it in one line and settle. Otherwise
-continue it through step 7. Push with
+class C PR is handed over only after completing the class C verification in step 7. Report such
+a PR in one line and settle; continue unfinished PRs through step 7. Push with
 `--force-with-lease=<branch>:<sha you started from>`; a rejected push means another thread is
 working on it, so report it in one line and settle.
 
@@ -73,9 +73,11 @@ the body.
 ## 3. Fix
 
 For a confirmed advisory, take the first rung that works. A missing upstream release moves you
-down the ladder. For runtime freshness alone, verify stable package availability first. If the
-newest stable package still bundles an older browser, leave the gate intact and let scheduled
-runs revisit it. Report the upstream wait briefly and settle. Do not invent a policy decision,
+down the ladder. For runtime freshness alone, check stable updates against the reported finding.
+Apply eligible updates that clear it, including newer patches on a supported Electron line even
+when their Chromium version trails Chrome Stable. Wait only when no eligible stable update
+clears the finding, including when a candidate is still quarantined. Leave the gate intact and
+let scheduled runs revisit it. Report the upstream wait briefly and settle. Do not invent a policy decision,
 patch browser metadata, or adopt a prerelease just to clear freshness. Confirmed vulnerabilities
 and unsupported runtime lines still need investigation and an actionable outcome.
 
@@ -182,12 +184,15 @@ Merge class A and B yourself once every item holds:
 Merge with `gh pr merge <number> --squash --match-head-commit <sha>`. Then rerun the originally failing
 workflow on `main`, or wait for the push run. The problem is resolved when that run succeeds.
 
-For class C, finish CI and review and hand the open PR to the maintainer once. The open PR
-itself carries the merge decision; no handoff label is needed.
+For class C, complete focused verification and code review, require successful checks on the
+current head (skips only for event-gated jobs), resolve all review findings and threads, and ensure
+no review requests changes. Continue pending or failing verification through completion before
+handing the open PR to the maintainer once. The open PR itself carries the merge decision; no
+handoff label is needed.
 
 Stop and hand over once when:
 
-- the fix needs a class C change;
+- a class C PR has completed the verification above;
 - applicability is unknown and the answer decides a release;
 - two attempts produce no new evidence;
 - a human-owned PR conflicts with the fix.
@@ -215,8 +220,10 @@ configuration and its deliveries. A problem is:
 - a latest run that failed, was cancelled or timed out;
 - a failed or unconfigured webhook delivery;
 - an allowance due under step 5;
-- an open class A or B agent PR from this skill with passing checks: finish it through step 7.
-  Report open class C PRs awaiting maintainer merge in the receipt.
+- an open agent PR from this skill with unfinished verification or review: continue through step 7;
+- an open class A or B agent PR with passing checks: finish it through step 7.
+
+Report class C PRs awaiting only maintainer merge in the receipt.
 
 Distinguish broken scanners from existing findings. A successful remediation run does not mean
 findings are resolved. Report missing runtime inventories for `main` and the latest published
