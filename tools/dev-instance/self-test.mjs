@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url))
@@ -97,6 +97,10 @@ const stop = async (processHandle, cwd) => {
 }
 
 try {
+    // Both worktrees share node_modules. Finish the binary install before either launches Electron.
+    execFileSync(process.execPath, [fileURLToPath(import.meta.resolve('electron/install.js'))], {
+        stdio: 'inherit',
+    })
     for (const worktree of worktrees) {
         git(['worktree', 'add', '--detach', worktree, 'HEAD'])
         await symlink(join(repositoryRoot, 'node_modules'), join(worktree, 'node_modules'), 'dir')
