@@ -97,6 +97,8 @@ overrides:
     terser@5.51.2: 5.51.3
     ws@8.22.1: 8.23.0
     glob@7.2.3: 14.0.6
+    css-what@6.2.2: 8.1.0
+    css-what@8.0.0: 8.1.0
 patchedDependencies:
     '@electron/asar@3.4.1': patches/@electron__asar@3.4.1.patch
     '@spartan-ng/brain@1.11.2': patches/@spartan-ng__brain@1.11.2.patch
