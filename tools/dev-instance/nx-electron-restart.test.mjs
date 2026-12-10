@@ -10,25 +10,28 @@ const executorPath = require.resolve('nx-electron/src/executors/execute/executor
 
 test('Electron exits before a watched build starts its replacement', async () => {
     const live = new Set()
+    /** @type {boolean[]} */
     const spawnedWithOldProcessAlive = []
     let nextPid = 100
 
     const spawn = () => {
         spawnedWithOldProcessAlive.push(live.size > 0)
-        const child = new EventEmitter()
-        child.pid = ++nextPid
-        child.exitCode = null
-        child.signalCode = null
-        child.stdout = new EventEmitter()
-        child.stderr = new EventEmitter()
-        child.kill = signal => {
-            setTimeout(() => {
-                child.signalCode = signal
-                live.delete(child.pid)
-                child.emit('exit', null, signal)
-            }, 20)
-            return true
-        }
+        const child = Object.assign(new EventEmitter(), {
+            pid: ++nextPid,
+            exitCode: null,
+            signalCode: /** @type {NodeJS.Signals | null} */ (null),
+            stdout: new EventEmitter(),
+            stderr: new EventEmitter(),
+            /** @param {NodeJS.Signals} signal */
+            kill(signal) {
+                setTimeout(() => {
+                    child.signalCode = signal
+                    live.delete(child.pid)
+                    child.emit('exit', null, signal)
+                }, 20)
+                return true
+            },
+        })
         live.add(child.pid)
         return child
     }
@@ -40,10 +43,17 @@ test('Electron exits before a watched build starts its replacement', async () =>
 
     // Model the macOS failure: tree-kill reports success after signaling the
     // children, but the Electron parent is still alive and owns the ports.
+    /**
+     * @param {number} _pid
+     * @param {NodeJS.Signals} _signal
+     * @param {() => void} callback
+     */
     const treeKill = (_pid, _signal, callback) => callback()
+    /** @param {string} id */
     const fakeRequire = id => {
         if (id === '@nx/devkit') {
             return {
+                /** @param {string} value */
                 parseTargetString: value => value,
                 readTargetOptions: () => ({}),
                 runExecutor: builds,
@@ -63,6 +73,7 @@ test('Electron exits before a watched build starts its replacement', async () =>
         { filename: executorPath },
     )
 
+    assert.ok('executor' in module.exports && typeof module.exports.executor === 'function')
     for await (const _event of module.exports.executor({ buildTarget: 'build', watch: true, args: [] }, {})) {
         // Consume both build events so the executor reaches its restart path.
     }

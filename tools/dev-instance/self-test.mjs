@@ -11,6 +11,7 @@ const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url))
 const temporaryRoot = await mkdtemp(join(tmpdir(), 'release-maestro-instance-self-test-'))
 const stateDir = join(temporaryRoot, 'state')
 const worktrees = [join(temporaryRoot, 'one'), join(temporaryRoot, 'two')]
+/** @type {import('node:child_process').ChildProcess[]} */
 const processes = []
 const environment = {
     ...process.env,
@@ -21,11 +22,17 @@ if (spawnSync('pnpm', ['--version'], { stdio: 'ignore' }).status !== 0) {
     throw new Error('pnpm is required for the two-worktree self-test')
 }
 
+/** @param {string[]} args */
 const git = args => {
     const result = spawnSync('git', ['-C', repositoryRoot, ...args], { encoding: 'utf8' })
     if (result.status !== 0) throw new Error(result.stderr || `git ${args.join(' ')} failed`)
 }
 
+/**
+ * @param {string} cwd
+ * @param {string[]} args
+ * @returns {import('./core.mjs').DevelopmentAllocation}
+ */
 const runJson = (cwd, args) => {
     const result = spawnSync(process.execPath, [join(cwd, 'tools/dev-instance/cli.mjs'), ...args], {
         cwd,
@@ -36,6 +43,10 @@ const runJson = (cwd, args) => {
     return JSON.parse(result.stdout)
 }
 
+/**
+ * @param {string} description
+ * @param {() => Promise<boolean>} read
+ */
 const waitFor = async (description, read, timeoutMs = 180_000) => {
     const deadline = Date.now() + timeoutMs
     let lastError
@@ -44,21 +55,29 @@ const waitFor = async (description, read, timeoutMs = 180_000) => {
             const value = await read()
             if (value) return value
         } catch (error) {
-            if (error?.selfTestFatal) throw error
-            lastError = error
+            if (error instanceof StackExitedError) throw error
+            lastError = error instanceof Error ? error.message : String(error)
         }
         await new Promise(resolve => setTimeout(resolve, 500))
     }
-    throw new Error(`Timed out waiting for ${description}${lastError ? `: ${lastError.message}` : ''}`)
+    throw new Error(`Timed out waiting for ${description}${lastError ? `: ${lastError}` : ''}`)
 }
 
+class StackExitedError extends Error {}
+
+/**
+ * @param {number} index
+ * @param {string} worktree
+ */
 const ensureStackRunning = (index, worktree) => {
     if (processes[index].exitCode === null && processes[index].signalCode === null) return
-    const error = new Error(`Development stack exited before it became ready: ${worktree}`)
-    error.selfTestFatal = true
-    throw error
+    throw new StackExitedError(`Development stack exited before it became ready: ${worktree}`)
 }
 
+/**
+ * @param {import('node:child_process').ChildProcess} processHandle
+ * @param {string} cwd
+ */
 const stop = async (processHandle, cwd) => {
     if (processHandle.exitCode === null && processHandle.signalCode === null) {
         processHandle.kill('SIGTERM')
@@ -99,6 +118,7 @@ try {
         canonicalWorktrees.map((worktree, index) =>
             waitFor(`${worktree} dev stack`, async () => {
                 ensureStackRunning(index, worktree)
+                /** @type {import('./core.mjs').Registry} */
                 const registry = JSON.parse(await readFile(join(stateDir, 'registry.json'), 'utf8'))
                 const allocation = Object.values(registry.allocations).find(item => item.path === worktree)
                 const roles = allocation?.holders.map(holder => holder.role) ?? []

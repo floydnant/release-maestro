@@ -14,10 +14,13 @@ const status = spawnSync(
     [join(process.cwd(), 'tools/dev-instance/cli.mjs'), 'dev-status', '--json'],
     { encoding: 'utf8' },
 )
+if (status.error) throw status.error
 if (status.status !== 0) {
-    throw new Error(status.stderr.trim() || 'Could not resolve the development instance')
+    throw new Error(status.stderr?.trim() || 'Could not resolve the development instance')
 }
-const inspectorPort = JSON.parse(status.stdout).bundle?.inspector
+/** @type {Awaited<ReturnType<typeof import('../../../tools/dev-instance/core.mjs').statusDevelopment>>} */
+const developmentStatus = JSON.parse(status.stdout)
+const inspectorPort = 'bundle' in developmentStatus ? developmentStatus.bundle.inspector : undefined
 if (!Number.isSafeInteger(inspectorPort)) throw new Error('No development instance is allocated')
 const inspectorUrl = `http://127.0.0.1:${inspectorPort}/json/list`
 const requestTimeoutMs = 5_000
@@ -26,7 +29,9 @@ async function main() {
     const response = await fetch(inspectorUrl, { signal: AbortSignal.timeout(requestTimeoutMs) })
     if (!response.ok) throw new Error(`Node inspector returned ${response.status}`)
 
-    const [target] = await response.json()
+    /** @type {{ webSocketDebuggerUrl?: string }[]} */
+    const targets = await response.json()
+    const [target] = targets
     if (!target?.webSocketDebuggerUrl) throw new Error(`No Node inspector target at ${inspectorUrl}`)
 
     const socket = new WebSocket(target.webSocketDebuggerUrl)
@@ -40,7 +45,7 @@ async function main() {
             }
             const onOpen = () => {
                 cleanup()
-                resolve()
+                resolve(undefined)
             }
             const onDisconnect = () => {
                 cleanup()
@@ -58,8 +63,10 @@ async function main() {
 
         let nextId = 0
 
-        const send = (method, params = {}) =>
-            new Promise((resolve, reject) => {
+        /** @typedef {Partial<import('node:inspector').Profiler.StopReturnType>} ProfilerResult */
+        /** @param {'Profiler.enable'|'Profiler.start'|'Profiler.stop'} method @returns {Promise<ProfilerResult>} */
+        function send(method) {
+            return new Promise((resolve, reject) => {
                 const id = ++nextId
                 const cleanup = () => {
                     clearTimeout(timeout)
@@ -67,7 +74,9 @@ async function main() {
                     socket.removeEventListener('error', onDisconnect)
                     socket.removeEventListener('close', onDisconnect)
                 }
+                /** @param {MessageEvent} event */
                 const onMessage = event => {
+                    /** @type {{id?: number, result?: ProfilerResult, error?: {message: string}}} */
                     let message
                     try {
                         message = JSON.parse(event.data)
@@ -80,7 +89,7 @@ async function main() {
 
                     cleanup()
                     if (message.error) reject(new Error(message.error.message ?? `${method} failed`))
-                    else resolve(message.result)
+                    else resolve(message.result ?? {})
                 }
                 const onDisconnect = () => {
                     cleanup()
@@ -95,12 +104,13 @@ async function main() {
                 socket.addEventListener('error', onDisconnect, { once: true })
                 socket.addEventListener('close', onDisconnect, { once: true })
                 try {
-                    socket.send(JSON.stringify({ id, method, params }))
+                    socket.send(JSON.stringify({ id, method, params: {} }))
                 } catch (error) {
                     cleanup()
                     reject(error)
                 }
             })
+        }
 
         await send('Profiler.enable')
         await send('Profiler.start')
@@ -108,8 +118,10 @@ async function main() {
         await new Promise(resolve => setTimeout(resolve, durationSeconds * 1000))
 
         const { profile } = await send('Profiler.stop')
+        if (!profile) throw new Error('Node inspector returned no CPU profile')
 
         // Electron omits node.hitCount, so count sampled leaf-node IDs instead.
+        /** @type {Map<number, number>} */
         const hitsByNode = new Map()
         for (const nodeId of profile.samples ?? []) {
             hitsByNode.set(nodeId, (hitsByNode.get(nodeId) ?? 0) + 1)

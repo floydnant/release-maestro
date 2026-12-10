@@ -1,24 +1,33 @@
+/** @import { Exception, Finding, Scan } from './scan-types.mjs' */
+
 const day = 24 * 60 * 60 * 1000
 // Every acceptance is re-reviewed at least this often. Renewals set a new review date.
 export const maxAcceptanceDays = 30
 
 // Parses a strict UTC calendar date, or returns null.
+/** @param {unknown} value */
 const utcDate = value => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value ?? '')) return null
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
     const date = new Date(`${value}T00:00:00Z`)
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null
 }
 
+/** @param {unknown} value
+ * @returns {value is Record<string, unknown>} */
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/** @type {(exceptions: unknown, now?: Date) => asserts exceptions is Exception[]} */
 export const validateExceptions = (exceptions, now = new Date()) => {
     if (!Array.isArray(exceptions)) throw new Error('Security exceptions must be an array')
     const keys = new Set()
     for (const exception of exceptions) {
+        if (!isRecord(exception)) throw new Error('Security exception must be an object')
         for (const field of ['ecosystem', 'name', 'version', 'id', 'reason']) {
             if (typeof exception[field] !== 'string' || !exception[field].trim()) {
                 throw new Error(`Security exception requires ${field}`)
             }
         }
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(exception.expires ?? '')) {
+        if (typeof exception.expires !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(exception.expires)) {
             throw new Error(`Security exception requires an expiry date: ${exception.id}`)
         }
         const expires = utcDate(exception.expires)
@@ -27,19 +36,20 @@ export const validateExceptions = (exceptions, now = new Date()) => {
         const reviewed = utcDate(exception.reviewed)
         if (!reviewed || reviewed > now)
             throw new Error(`Security exception requires a past review date: ${exception.id}`)
-        if (expires - reviewed > maxAcceptanceDays * day)
+        if (expires.getTime() - reviewed.getTime() > maxAcceptanceDays * day)
             throw new Error(
                 `Security exception expires more than ${maxAcceptanceDays} days after review: ${exception.id}`,
             )
         if ('patch' in exception) {
             const patch = exception.patch
-            const since = utcDate(patch?.since)
+            if (!isRecord(patch)) throw new Error(`Invalid security patch binding: ${exception.id}`)
+            const since = utcDate(patch.since)
             if (
-                !patch ||
-                typeof patch !== 'object' ||
                 exception.ecosystem !== 'npm' ||
-                !/^patches\/[a-zA-Z0-9_@.+-]+\.patch$/.test(patch.path ?? '') ||
-                !/^[a-f0-9]{64}$/.test(patch.sha256 ?? '') ||
+                typeof patch.path !== 'string' ||
+                !/^patches\/[a-zA-Z0-9_@.+-]+\.patch$/.test(patch.path) ||
+                typeof patch.sha256 !== 'string' ||
+                !/^[a-f0-9]{64}$/.test(patch.sha256) ||
                 !since ||
                 since > reviewed ||
                 typeof patch.advisoryModified !== 'string' ||
@@ -48,7 +58,9 @@ export const validateExceptions = (exceptions, now = new Date()) => {
                 !patch.tests.length ||
                 new Set(patch.tests).size !== patch.tests.length ||
                 patch.tests.some(
-                    test => !/^tools\/security-patches\/[a-zA-Z0-9_@.+-]+\.test\.mjs$/.test(test),
+                    /** @param {unknown} test */ test =>
+                        typeof test !== 'string' ||
+                        !/^tools\/security-patches\/[a-zA-Z0-9_@.+-]+\.test\.mjs$/.test(test),
                 )
             )
                 throw new Error(`Invalid security patch binding: ${exception.id}`)
@@ -59,6 +71,11 @@ export const validateExceptions = (exceptions, now = new Date()) => {
     }
 }
 
+/**
+ * @param {Scan} report
+ * @param {Exception[]} exceptions
+ * @returns {Finding[]}
+ */
 export const evaluateScan = (report, exceptions, now = new Date()) => {
     validateExceptions(exceptions, now)
     if (!Array.isArray(report.results)) throw new Error('Invalid OSV report: missing results')
@@ -69,6 +86,7 @@ export const evaluateScan = (report, exceptions, now = new Date()) => {
         )
         if (!source?.packages?.length) throw new Error(`OSV did not report packages from ${lockfile}`)
     }
+    /** @type {Finding[]} */
     const findings = []
     for (const result of report.results) {
         for (const entry of result.packages) {
@@ -84,13 +102,13 @@ export const evaluateScan = (report, exceptions, now = new Date()) => {
                 )
                 // A patch was reviewed against one advisory revision. An amended advisory can describe a
                 // vector the patch does not block, so it needs a new review before it is accepted again.
-                const advisoryChanged =
-                    match?.patch && match.patch.advisoryModified !== vulnerability.modified
+                const patch = match?.patch
+                const advisoryChanged = patch && patch.advisoryModified !== vulnerability.modified
                 const exception = advisoryChanged ? undefined : match
                 // RustSec maintenance notices are useful but are not security vulnerabilities.
                 const informational =
                     vulnerability.affected?.some(affected =>
-                        ['unmaintained', 'notice'].includes(affected.database_specific?.informational),
+                        ['unmaintained', 'notice'].includes(affected.database_specific?.informational ?? ''),
                     ) &&
                     !vulnerability.severity?.length &&
                     !vulnerability.aliases?.some(alias => alias.startsWith('CVE-'))
@@ -102,7 +120,7 @@ export const evaluateScan = (report, exceptions, now = new Date()) => {
                     ...(exception ? { expires: exception.expires, reason: exception.reason } : {}),
                     ...(advisoryChanged
                         ? {
-                              reason: `Advisory modified ${vulnerability.modified ?? 'unknown'} after the patch review (${match.patch.advisoryModified})`,
+                              reason: `Advisory modified ${vulnerability.modified ?? 'unknown'} after the patch review (${patch.advisoryModified})`,
                           }
                         : {}),
                 })

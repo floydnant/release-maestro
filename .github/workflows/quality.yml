@@ -52,6 +52,9 @@ jobs:
               with:
                   install-command: pnpm install --frozen-lockfile --ignore-scripts
 
+            - name: Type-check repository JavaScript
+              run: make typecheck-js
+
             - name: Check formatting
               run: make format-check
 

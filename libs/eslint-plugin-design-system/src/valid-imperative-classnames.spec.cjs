@@ -6,6 +6,7 @@ const rule = require('./rules/valid-imperative-classnames.cjs')
 const FIXTURES = path.join(__dirname, 'fixtures')
 const FIXTURE_COMPONENT = path.join(FIXTURES, 'specimen.component.ts')
 
+/** @satisfies {ClassCheckerOptions[]} */
 const options = [
     {
         tailwindStylesheet: path.join(FIXTURES, 'tailwind.css'),

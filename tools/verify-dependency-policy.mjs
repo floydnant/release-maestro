@@ -17,19 +17,19 @@ const ignoredDirectories = new Set([
     'target',
     'test-results',
 ])
-const requiredPnpmSettings = new Map([
-    ['minimumReleaseAge', 4320],
-    ['minimumReleaseAgeIgnoreMissingTime', false],
-    ['minimumReleaseAgeStrict', true],
-    ['minimumReleaseAgeExcludePrune', true],
-    ['trustPolicy', 'no-downgrade'],
-    ['trustPolicyIgnoreAfter', 525600],
-    ['trustLockfile', false],
-    ['blockExoticSubdeps', true],
-    ['strictDepBuilds', true],
-    ['autoInstallPeers', false],
-    ['savePrefix', ''],
-])
+const requiredPnpmSettings = {
+    minimumReleaseAge: 4320,
+    minimumReleaseAgeIgnoreMissingTime: false,
+    minimumReleaseAgeStrict: true,
+    minimumReleaseAgeExcludePrune: true,
+    trustPolicy: 'no-downgrade',
+    trustPolicyIgnoreAfter: 525600,
+    trustLockfile: false,
+    blockExoticSubdeps: true,
+    strictDepBuilds: true,
+    autoInstallPeers: false,
+    savePrefix: '',
+}
 const requiredBuildPolicy = new Map([
     ['@parcel/watcher', true],
     ['@pnpm/exe', true],
@@ -44,12 +44,16 @@ const requiredBuildPolicy = new Map([
     ['unrs-resolver', false],
 ])
 
+/** @param {unknown} specifier */
 export const isExactDependencySpecifier = specifier =>
+    typeof specifier === 'string' &&
     /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(specifier)
 
+/** @param {string} selector */
 export const isExactReleaseAgeExclusion = selector =>
     /^(?:@[^/@]+\/)?[^/@]+@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(selector)
 
+/** @param {string} reference */
 export const isPinnedActionReference = reference => {
     if (reference.startsWith('./')) return true
     if (/^docker:\/\/.+@sha256:[0-9a-f]{64}$/.test(reference)) return true
@@ -57,6 +61,11 @@ export const isPinnedActionReference = reference => {
     return separator > 0 && /^[0-9a-f]{40}$/.test(reference.slice(separator + 1))
 }
 
+/**
+ * @param {string} directory
+ * @param {(path: string) => boolean} predicate
+ * @returns {string[]}
+ */
 const findFiles = (directory, predicate) => {
     const files = []
     for (const entry of readdirSync(directory)) {
@@ -73,6 +82,10 @@ const findFiles = (directory, predicate) => {
     return files
 }
 
+/**
+ * @param {unknown} steps
+ * @returns {unknown[]}
+ */
 const collectStepReferences = steps => {
     if (!Array.isArray(steps)) return []
     return steps.flatMap(step =>
@@ -80,16 +93,34 @@ const collectStepReferences = steps => {
     )
 }
 
+/**
+ * @param {unknown} document
+ * @returns {unknown[]}
+ */
 const collectActionReferences = document => {
-    if (document === null || typeof document !== 'object') return []
+    if (!isRecord(document)) return []
 
-    const jobReferences = Object.values(document.jobs ?? {}).flatMap(job => {
-        if (job === null || typeof job !== 'object') return []
+    const jobReferences = Object.values(isRecord(document.jobs) ? document.jobs : {}).flatMap(job => {
+        if (!isRecord(job)) return []
         return [...(Object.hasOwn(job, 'uses') ? [job.uses] : []), ...collectStepReferences(job.steps)]
     })
-    return [...jobReferences, ...collectStepReferences(document.runs?.steps)]
+    return [
+        ...jobReferences,
+        ...collectStepReferences(isRecord(document.runs) ? document.runs.steps : undefined),
+    ]
 }
 
+/** @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/**
+ * @param {string} path
+ * @param {string} workspaceRoot
+ * @param {string[]} errors
+ * @returns {unknown}
+ */
 const readYaml = (path, workspaceRoot, errors) => {
     try {
         return parse(readFileSync(path, 'utf8'))
@@ -101,7 +132,9 @@ const readYaml = (path, workspaceRoot, errors) => {
     }
 }
 
+/** @param {string} workspaceRoot */
 export const verifyDependencyPolicy = workspaceRoot => {
+    /** @type {string[]} */
     const errors = []
     // Nx installs this integrated monorepo from the root manifest only. Library manifests describe
     // package compatibility, so their wildcard dependencies and peer ranges are intentionally not
@@ -126,13 +159,14 @@ export const verifyDependencyPolicy = workspaceRoot => {
     }
 
     const pnpmSettingsPath = join(workspaceRoot, 'pnpm-workspace.yaml')
-    const pnpmSettings = readYaml(pnpmSettingsPath, workspaceRoot, errors)
-    for (const [setting, requiredValue] of requiredPnpmSettings) {
-        if (pnpmSettings?.[setting] !== requiredValue) {
+    const parsedSettings = readYaml(pnpmSettingsPath, workspaceRoot, errors)
+    const pnpmSettings = isRecord(parsedSettings) ? parsedSettings : {}
+    for (const [setting, requiredValue] of Object.entries(requiredPnpmSettings)) {
+        if (pnpmSettings[setting] !== requiredValue) {
             errors.push(`pnpm-workspace.yaml: ${setting} must be ${JSON.stringify(requiredValue)}`)
         }
     }
-    const releaseAgeExclusions = pnpmSettings?.minimumReleaseAgeExclude ?? []
+    const releaseAgeExclusions = pnpmSettings.minimumReleaseAgeExclude ?? []
     if (
         !Array.isArray(releaseAgeExclusions) ||
         releaseAgeExclusions.some(selector =>
@@ -141,10 +175,12 @@ export const verifyDependencyPolicy = workspaceRoot => {
     ) {
         errors.push('pnpm-workspace.yaml: minimumReleaseAgeExclude may contain exact versions only')
     }
-    if ((pnpmSettings?.trustPolicyExclude ?? []).length !== 0) {
+    const trustExclusions = pnpmSettings.trustPolicyExclude ?? []
+    if (!Array.isArray(trustExclusions) || trustExclusions.length !== 0) {
         errors.push('pnpm-workspace.yaml: trustPolicyExclude must be empty')
     }
-    const ignoredMissingPeers = pnpmSettings?.peerDependencyRules?.ignoreMissing
+    const peerRules = pnpmSettings.peerDependencyRules
+    const ignoredMissingPeers = isRecord(peerRules) ? peerRules.ignoreMissing : undefined
     if (
         !Array.isArray(ignoredMissingPeers) ||
         ignoredMissingPeers.length !== 1 ||
@@ -154,12 +190,9 @@ export const verifyDependencyPolicy = workspaceRoot => {
             'pnpm-workspace.yaml: peerDependencyRules.ignoreMissing must contain only electron-builder-squirrel-windows',
         )
     }
-    const buildPolicy = pnpmSettings?.allowBuilds
+    const buildPolicy = pnpmSettings.allowBuilds
     if (
-        buildPolicy === null ||
-        typeof buildPolicy !== 'object' ||
-        Array.isArray(buildPolicy) ||
-        buildPolicy === undefined ||
+        !isRecord(buildPolicy) ||
         Object.keys(buildPolicy).length !== requiredBuildPolicy.size ||
         [...requiredBuildPolicy].some(([name, allowed]) => buildPolicy[name] !== allowed)
     ) {

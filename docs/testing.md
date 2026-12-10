@@ -167,6 +167,8 @@ Main pushes that select renderer E2E also run the full suite on all three platfo
 
 ### Type checking
 
+Run `make typecheck-js` to check repository JavaScript with TypeScript and JSDoc. The root `jsconfig.json` supplies the compiler options to editors and CI. It checks tracked files and new, unignored files with a `.js`, `.cjs`, `.mjs`, or `.jsx` extension. This includes scripts, configs, fixtures, and tests. Node runs the original files directly.
+
 For buildable projects—renderer, Electron, and core—the build is the type gate. A green Jest run is
 not a type check. Projects with nothing to build expose a `typecheck` target; all E2E targets depend on
 `maestro-e2e:typecheck`, and `make typecheck-e2e` runs it alone.

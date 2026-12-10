@@ -6,6 +6,7 @@ const automationCommit =
     'tip\trelease-maestro-ci[bot]\trelease-maestro-ci[bot]\tdeps: remediate verified npm vulnerabilities'
 
 // `commits` is the `git log` output for the branch, one `sha\tauthor\tcommitter\tsubject` line per commit.
+/** @param {{main?: string; remote?: string; commits?: string; changed?: boolean; pr?: import('./publish-remediation.mjs').PullRequest | null; branch?: string; tree?: string}} [options] */
 const harness = ({
     main = 'base',
     remote,
@@ -15,7 +16,12 @@ const harness = ({
     branch = 'security/automated-remediation',
     tree = '',
 } = {}) => {
+    /** @type {string[][]} */
     const calls = []
+    /**
+     * @param {string} command
+     * @param {string[]} args
+     */
     const run = (command, args) => {
         calls.push([command, ...args])
         if (command === 'gh' && args[0] === 'api') {
@@ -33,6 +39,7 @@ const harness = ({
         return ''
     }
     // Whether any call starts with `prefix`, such as `ran('gh', 'pr', 'close')`.
+    /** @param {...string} prefix */
     const ran = (...prefix) => calls.some(call => prefix.every((part, index) => call[index] === part))
     return { calls, ran, run }
 }
@@ -131,7 +138,7 @@ test('combined fixes publish through the existing bot branch and include the run
     const { calls, run } = harness()
     publishRemediation('owner/repo', fixed, run)
     assert(calls.some(c => c.includes('--force-with-lease=refs/heads/security/automated-remediation:')))
-    assert(calls.find(c => c[0] === 'git' && c[1] === 'add').includes('.node-version'))
+    assert(calls.find(c => c[0] === 'git' && c[1] === 'add')?.includes('.node-version'))
     assert(calls.some(c => c.includes('deps: remediate verified security vulnerabilities')))
 })
 
@@ -156,6 +163,7 @@ test('a fix publishes the removed allowance, patch file and tests of a replaced 
     const removedFiles = ['patches/parser@1.0.0.patch', 'tools/security-patches/parser.test.mjs']
     publishRemediation('owner/repo', { ...fixed, removedFiles }, run)
     const add = calls.find(c => c[0] === 'git' && c[1] === 'add')
+    assert(add)
     for (const path of ['tools/security/exceptions.json', ...removedFiles]) assert(add.includes(path), path)
 })
 

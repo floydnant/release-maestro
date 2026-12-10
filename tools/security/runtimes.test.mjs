@@ -69,7 +69,11 @@ describe('assessRuntime', () => {
                 false,
             )
             feeds.now = new Date(pending.updateDueAt)
-            feeds.electron.push({ version: '44.9.5', fullDate: feeds.now.toISOString() })
+            feeds.electron.push({
+                ...upstream.electron[0],
+                version: '44.9.5',
+                fullDate: feeds.now.toISOString(),
+            })
             feeds.releases.push({ version: upstream.chrome, serving: { startTime: feeds.now.toISOString() } })
             assert.equal(assessRuntime(runtime, feeds).status, 'review-required')
         },
@@ -94,7 +98,7 @@ describe('assessRuntime', () => {
             { ...upstream, releases: [] },
         )
         assert.equal(missing.status, 'review-required')
-        assert.match(missing.timingUnavailable, /No matching/)
+        assert.match(missing.timingUnavailable ?? '', /No matching/)
     })
 
     test('a Chrome for Testing build absent from platform history stays a freshness review', () => {
@@ -114,7 +118,7 @@ describe('assessRuntime', () => {
         assert.equal(assessed.browserVersion, runtime.browserVersion)
         assert.equal(assessed.status, 'review-required')
         assert.equal(assessed.updateDueAt, undefined)
-        assert.match(assessed.timingUnavailable, /No matching/)
+        assert.match(assessed.timingUnavailable ?? '', /No matching/)
         const dated = assessRuntime(runtime, {
             ...upstream,
             chrome: '147.0.7727.57',
@@ -173,13 +177,20 @@ describe('checkRuntimes', () => {
     const historyUrl = `${sources.chromeHistory}&filter=${encodeURIComponent('version>155.0.1.1,version<=156.0.8078.80')}`
     const now = new Date('2026-11-03T22:00:00Z')
     const puppeteerDirectory = 'node_modules/.pnpm/puppeteer-core@2.0.0_peer@1/node_modules/puppeteer-core'
+    /** @type {string} */
     let directory
+    /** @type {Record<string, unknown>} */
     let feeds
 
+    /**
+     * @param {string} path
+     * @param {string} contents
+     */
     const write = (path, contents) => {
         mkdirSync(dirname(join(directory, path)), { recursive: true })
         writeFileSync(join(directory, path), contents)
     }
+    /** @param {import('./runtimes.mjs').CheckOptions} [options] */
     const check = (options = {}) =>
         checkRuntimes({ directory, now, fetchJson: async url => feeds[url], ...options })
 
@@ -187,6 +198,7 @@ describe('checkRuntimes', () => {
     // prerelease; Puppeteer is installed under a peer-suffixed store entry.
     beforeEach(() => {
         directory = mkdtempSync(join(tmpdir(), 'maestro-runtime-test-'))
+        /** @param {string[]} args */
         const git = args => execFileSync('git', args, { cwd: directory })
         git(['init', '--quiet'])
         git([
@@ -280,6 +292,7 @@ describe('checkRuntimes', () => {
         assert.equal(report.runtimes.length, 4)
         assert.deepEqual(report.errors, [])
         const stale = report.runtimes.find(runtime => runtime.packageVersion === '1.1.0-alpha')
+        assert(stale)
         assert.equal(stale.status, 'review-required')
         assert.equal(stale.timingUnavailable, 'history offline')
         assert.equal(runtimeGateFailed(report, { inventoryOnly: true }), false)
@@ -288,6 +301,7 @@ describe('checkRuntimes', () => {
 
     test('current browsers and Electron updates do not request Chrome history', async () => {
         write('pnpm-lock.yaml', 'packages:\n  electron@44.9.0: {}\n  playwright-core@1.0.0: {}\n')
+        /** @type {string[]} */
         const calls = []
         const report = await check({
             fetchJson: async url => {
@@ -309,7 +323,7 @@ describe('checkRuntimes', () => {
         const report = await check()
         assert.equal(report.runtimes.length, 4)
         assert.deepEqual(report.errors, [])
-        assert.match(report.runtimes[2].timingUnavailable, /Missing Chrome release history/)
+        assert.match(report.runtimes[2].timingUnavailable ?? '', /Missing Chrome release history/)
     })
 
     test.each([{}, { serving: {} }, { serving: { startTime: null } }])(
@@ -321,13 +335,14 @@ describe('checkRuntimes', () => {
             assert.deepEqual(report.errors, [])
             assert.equal(report.runtimes[2].status, 'review-required')
             assert.equal(report.runtimes[2].updateDueAt, undefined)
-            assert.match(report.runtimes[2].timingUnavailable, /Missing.*timestamp/)
+            assert.match(report.runtimes[2].timingUnavailable ?? '', /Missing.*timestamp/)
             assert.equal(runtimeGateFailed(report, { inventoryOnly: true }), false)
             assert.equal(runtimeGateFailed(report, { inventoryOnly: false }), true)
         },
     )
 
     test('history requests restrict versions and preserve the filter across pages', async () => {
+        /** @type {string[]} */
         const calls = []
         feeds[historyUrl] = { releases: upstream.releases, nextPageToken: 'next' }
         feeds[`${historyUrl}&pageToken=next`] = { releases: upstream.releases }
@@ -379,7 +394,10 @@ describe('checkRuntimes', () => {
     })
 
     test('records unknown coverage when the Chrome feed is stale', async () => {
-        feeds[sources.chrome].timestamp = '2026-10-01T00:00:00Z'
+        feeds[sources.chrome] = {
+            timestamp: '2026-10-01T00:00:00Z',
+            channels: { Stable: { version: upstream.chrome } },
+        }
         const report = await check()
         assert.deepEqual(report.runtimes, [])
         assert.match(report.errors[0], /older than 48 hours/)

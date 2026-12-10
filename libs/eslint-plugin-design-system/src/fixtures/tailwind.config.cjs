@@ -7,8 +7,8 @@
  * carries a `DEFAULT` key. That is why a bare `rounded` and an off-scale `max-h-72` emit nothing
  * while still looking like perfectly ordinary Tailwind, and it is the case that decided MAE-100.
  */
-/** @type {import('tailwindcss').Config} */
-module.exports = {
+/** @satisfies {import('tailwindcss').Config} */
+const config = {
     content: [],
     theme: {
         spacing: {
@@ -62,3 +62,5 @@ module.exports = {
         },
     },
 }
+
+module.exports = config

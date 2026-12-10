@@ -1,0 +1,29 @@
+{
+    "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "noEmit": true,
+        "strict": true,
+        "target": "ES2023",
+        "module": "NodeNext",
+        "jsx": "preserve",
+        "resolveJsonModule": true,
+        "skipLibCheck": true,
+        "maxNodeModuleJsDepth": 0,
+        "types": ["node", "jest"]
+    },
+    "files": ["libs/eslint-plugin-design-system/src/types.d.ts"],
+    "include": ["**/*.js", "**/*.cjs", "**/*.mjs", "**/*.jsx"],
+    "exclude": [
+        "**/node_modules",
+        "dist",
+        "tmp",
+        "out-tsc",
+        "coverage",
+        "release",
+        "app-builds",
+        "playwright-report",
+        "apps/metadata-engine/target",
+        "apps/metadata-engine/target-dev"
+    ]
+}

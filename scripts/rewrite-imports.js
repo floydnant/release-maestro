@@ -4,6 +4,10 @@ const fs = require('fs')
 const path = require('path')
 
 // Function to recursively find all JS files in a directory
+/**
+ * @param {string} dir
+ * @returns {string[]}
+ */
 function findJsFiles(dir) {
     const files = []
     const items = fs.readdirSync(dir)
@@ -23,6 +27,7 @@ function findJsFiles(dir) {
 }
 
 // Function to rewrite imports in a JavaScript file
+/** @param {string} filePath */
 function rewriteImports(filePath) {
     const content = fs.readFileSync(filePath, 'utf8')
 

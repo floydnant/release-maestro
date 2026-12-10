@@ -1,3 +1,4 @@
+/** @returns {{group: import('../security/remediation-types.mjs').Group; findings: import('../security/scan-types.mjs').Finding[]; advisories: import('../security/remediation.mjs').Advisory[]; registry: import('../security/remediation.mjs').Registry; now: Date}} */
 export const remediationInputs = () => ({
     group: { name: 'parser', versions: ['1.0.0'], ids: ['GHSA-parser'] },
     findings: [{ ecosystem: 'npm', name: 'parser', version: '1.0.0', id: 'GHSA-parser', status: 'blocked' }],

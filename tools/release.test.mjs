@@ -12,6 +12,7 @@ import {
 } from './release.mjs'
 import { createReleaseAssets, publishedRelease, releaseInstallers } from './fixtures/release.mjs'
 
+/** @type {string[]} */
 const directories = []
 const assets = () => {
     const directory = createReleaseAssets()
@@ -57,8 +58,10 @@ test('rejects missing, draft, prerelease, and mismatched GitHub releases', () =>
 })
 
 test('resolves the tag commit, checks main ancestry, and reads the version from that commit rather than current main', () => {
+    /** @type {Array<[string, string[]]>} */
     const calls = []
     const sha = 'a'.repeat(40)
+    /** @type {import('./release.mjs').ReleaseCommand} */
     const command = (name, args) => {
         calls.push([name, args])
         if (name === 'gh') return JSON.stringify(publishedRelease)
@@ -86,6 +89,7 @@ test('resolves the tag commit, checks main ancestry, and reads the version from 
 
 test('a tag outside main or with a mismatched version cannot reach a release build', () => {
     for (const failure of ['ancestry', 'version']) {
+        /** @type {import('./release.mjs').ReleaseCommand} */
         const command = (name, args) => {
             if (name === 'gh') return JSON.stringify(publishedRelease)
             if (args[0] === 'rev-parse') return 'a'.repeat(40)
@@ -121,6 +125,7 @@ test('collects both macOS installers and update files without including unpacked
 test('refuses to upload until every platform has nonempty installers', () => {
     const directory = assets()
     rmSync(join(directory, releaseInstallers[0]))
+    /** @type {import('./release.mjs').ReleaseCommand} */
     const command = (name, args) => {
         assert.equal(name, 'gh')
         assert.equal(args[1], 'view', 'must not upload partial releases')
@@ -136,7 +141,9 @@ test('refuses to upload until every platform has nonempty installers', () => {
 
 test('upload retries replace existing assets on the same release without creating tags or changing notes', () => {
     const directory = assets()
+    /** @type {Array<[string, string[]]>} */
     const calls = []
+    /** @type {import('./release.mjs').ReleaseCommand} */
     const command = (name, args) => {
         calls.push([name, args])
         return args[1] === 'view' ? JSON.stringify(publishedRelease) : ''

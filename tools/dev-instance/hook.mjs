@@ -14,6 +14,10 @@ const readStdin = async () => {
     return input ? JSON.parse(input) : {}
 }
 
+/**
+ * @param {string} path
+ * @param {string} worktreeId
+ */
 const verifyRemoved = async (path, worktreeId) => {
     const deadline = Date.now() + 30_000
     while (existsSync(path) && Date.now() < deadline) {
@@ -22,6 +26,10 @@ const verifyRemoved = async (path, worktreeId) => {
     if (!existsSync(path)) await releaseRemovedWorktree(path, worktreeId || null)
 }
 
+/**
+ * @param {import('node:child_process').ChildProcess} child
+ * @returns {Promise<void>}
+ */
 const waitForVerifierReady = child =>
     new Promise(resolveReady => {
         let settled = false
@@ -87,7 +95,8 @@ const handleHook = async () => {
 
 try {
     if (process.argv[2] === 'verify-remove') {
-        if (process.send) await new Promise(done => process.send('ready', done))
+        const send = process.send?.bind(process)
+        if (send) await new Promise(done => send('ready', done))
         await verifyRemoved(resolve(process.argv[3]), process.argv[4] || '')
     } else {
         await handleHook()

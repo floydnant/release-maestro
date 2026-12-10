@@ -35,7 +35,7 @@ function memberName(node) {
 }
 
 /** @type {import('eslint').Rule.RuleModule} */
-module.exports = {
+const rule = {
     meta: {
         type: 'problem',
         docs: {
@@ -51,6 +51,7 @@ module.exports = {
         },
     },
     create(context) {
+        /** @type {ClassCheckerOptions} */
         const options = context.options[0] ?? {}
         const sourceCode = context.sourceCode
         const services = sourceCode.parserServices
@@ -436,3 +437,5 @@ module.exports = {
         }
     },
 }
+
+module.exports = rule

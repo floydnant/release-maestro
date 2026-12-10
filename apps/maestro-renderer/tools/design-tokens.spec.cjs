@@ -7,6 +7,7 @@ const foundations = {
 }
 
 it('resolves aliases and emits deterministic output', () => {
+    /** @satisfies {import('./design-tokens.cjs').TokenSources} */
     const input = {
         foundations,
         semantic: {
@@ -75,6 +76,10 @@ it('rejects duplicate flattened paths', () => {
     )
 })
 
+it('rejects a non-string foundation value before it reaches generated CSS', () => {
+    expect(() => flatten({ spacing: { sm: null } })).toThrow('Token values must be strings: spacing.sm')
+})
+
 it('normalizes Windows line endings for generated file checks', () => {
     expect(normalizeLineEndings('alpha\r\nbeta\r\n')).toBe('alpha\nbeta\n')
 })
@@ -93,7 +98,9 @@ const tokenSources = {
 const output = generate(tokenSources)
 const policy = tokenPolicy(output.css)
 const componentFile = 'src/app/example.component.css'
+/** @param {string} source @param {string} [file] */
 const scan = (source, file = componentFile) => scanStyleSource({ file, source, policy })
+/** @param {string} styles */
 const component = styles =>
     `import { Component } from '@angular/core';\n@Component({ styles: ${styles} })\nclass Example {}`
 
@@ -136,6 +143,12 @@ it('uses the same camelCase normalization in declarations, aliases, Tailwind and
     expect(generated.css).toContain('--type-body-compact-size: 12px')
     expect(generated.css).toContain('font-size: var(--type-body-compact-size)')
     expect(generated.css).toContain('--text-bodyCompact: var(--type-body-compact-size)')
+    if (
+        !('foundationToken' in exports) || typeof exports.foundationToken !== 'function' ||
+        !('semanticColor' in exports) || typeof exports.semanticColor !== 'function'
+    ) {
+        throw new Error('Generated token helpers are missing')
+    }
     expect(exports.foundationToken('typography.fontStretch.semiExpanded')).toBe(
         'var(--foundation-typography-font-stretch-semi-expanded)',
     )
@@ -267,7 +280,7 @@ it('finds scalar, array, aliased, namespace-imported and quoted inline styles', 
         const before = source.slice(0, source.indexOf('var(')).split('\n')
         expect(diagnostic).toMatchObject({
             line: before.length,
-            column: before.at(-1).length + 1,
+            column: before[before.length - 1].length + 1,
             rule: 'bare-design-token',
         })
     }
@@ -391,6 +404,7 @@ it('compiles token scales and typography utilities without a compatibility confi
         'duration-fast', 'ease-standard', 'text-body-md', 'type-body-md', 'hover:type-body-md',
         'rounded', 'shadow', 'p-7', 'max-h-72', 'rounded-2xl', 'shadow-xl',
     ]
+    /** @type {{rules: (string|null)[], typography: string, compiled: string}} */
     const result = JSON.parse(execFileSync(process.execPath, ['-e', `
         const fs = require('node:fs')
         const path = require('node:path')
@@ -406,6 +420,7 @@ it('compiles token scales and typography utilities without a compatibility confi
             console.log(JSON.stringify({ rules: designSystem.candidatesToCss(names), typography, compiled: compiler.build(names) }))
         })().catch(error => { console.error(error); process.exitCode = 1 })
     `, stylesheetPath, JSON.stringify(candidates)], { encoding: 'utf8' }))
+    /** @param {string} name */
     const rule = name => result.rules[candidates.indexOf(name)]
     expect(rule('p-1.5')).toContain('padding: var(--foundation-spacing-1-5)')
     expect(rule('bg-background-surface')).toContain('background-color: var(--color-background-surface)')
@@ -430,14 +445,17 @@ it('compiles token scales and typography utilities without a compatibility confi
 
 it('publishes every source scale and resets only the replaced scales', () => {
     const root = postcss.parse(output.css)
+    /** @type {Map<string, string>} */
     const theme = new Map()
-    root.walkAtRules('theme', rule => rule.walkDecls(declaration => theme.set(declaration.prop, declaration.value)))
-    for (const [group, namespace] of [
-        ['spacing', 'spacing'], ['radius', 'radius'], ['shadow', 'shadow'], ['opacity', 'opacity'],
-    ]) {
-        expect(theme.get(`--${namespace}-*`)).toBe('initial')
+    root.walkAtRules('theme', rule => {
+        rule.walkDecls(declaration => {
+            theme.set(declaration.prop, declaration.value)
+        })
+    })
+    for (const group of /** @type {const} */ (['spacing', 'radius', 'shadow', 'opacity'])) {
+        expect(theme.get(`--${group}-*`)).toBe('initial')
         for (const name of Object.keys(tokenSources.foundations[group])) {
-            expect(theme.get(`--${namespace}-${name.replace(/\./g, '_')}`)).toMatch(/^var\(--foundation-/)
+            expect(theme.get(`--${group}-${name.replace(/\./g, '_')}`)).toMatch(/^var\(--foundation-/)
         }
     }
     expect(theme.get('--spacing')).toBe('initial')
@@ -448,6 +466,19 @@ it('publishes every source scale and resets only the replaced scales', () => {
         expect(theme.get(`--text-${name}--line-height`)).toContain('-line-height)')
         expect(theme.get(`--text-${name}--letter-spacing`)).toContain('-letter-spacing)')
         expect(output.css).toContain(`@utility type-${name}`)
+    }
+})
+
+it('rejects a third token in a contrast pair', () => {
+    const pairsPath = path.resolve(__dirname, '../design-tokens/contrast-pairs.json')
+    const read = fs.readFileSync
+    const spy = jest.spyOn(fs, 'readFileSync').mockImplementation((file, ...args) =>
+        file === pairsPath ? '[["content.primary", "background.canvas", "ignored"]]' : read(file, ...args),
+    )
+    try {
+        expect(() => checkGenerated()).toThrow('Expected foreground and background token names in each contrast pair')
+    } finally {
+        spy.mockRestore()
     }
 })
 

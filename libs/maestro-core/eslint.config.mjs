@@ -1,6 +1,7 @@
 import baseConfig from '../../eslint.config.mjs'
 
-export default [
+/** @satisfies {import('../../eslint.config.mjs').FlatConfig[]} */
+const config = [
     ...baseConfig,
     {
         files: ['**/package.json'],
@@ -17,3 +18,5 @@ export default [
         },
     },
 ]
+
+export default config

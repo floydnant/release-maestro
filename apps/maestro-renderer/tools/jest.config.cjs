@@ -6,7 +6,8 @@
  * in Node and must not pay for an Angular transform. Both are Jest, so there is one test runner in
  * the repository — MAE-100 leaves no `node:test` in design-system tooling.
  */
-module.exports = {
+/** @satisfies {import('jest').Config} */
+const config = {
     displayName: 'maestro-renderer-tooling',
     rootDir: __dirname,
     testEnvironment: 'node',
@@ -16,3 +17,5 @@ module.exports = {
     transform: {},
     coverageDirectory: '../../../coverage/apps/maestro-renderer/tools',
 }
+
+module.exports = config

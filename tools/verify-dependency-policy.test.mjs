@@ -10,6 +10,7 @@ import {
     verifyDependencyPolicy,
 } from './verify-dependency-policy.mjs'
 
+/** @type {string[]} */
 const temporaryDirectories = []
 const testOnNonWindows = process.platform === 'win32' ? test.skip : test
 
@@ -76,6 +77,7 @@ test('accepts exact dependency versions only', () => {
     assert.equal(isExactDependencySpecifier('^1.2.3'), false)
     assert.equal(isExactDependencySpecifier('*'), false)
     assert.equal(isExactDependencySpecifier('latest'), false)
+    assert.equal(isExactDependencySpecifier(['1.2.3']), false)
 })
 
 test('accepts immutable action references and local actions', () => {

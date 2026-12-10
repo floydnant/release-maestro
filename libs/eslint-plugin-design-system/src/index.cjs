@@ -10,7 +10,7 @@ const validHostClassnames = require('./rules/valid-host-classnames.cjs')
 const validImperativeClassnames = require('./rules/valid-imperative-classnames.cjs')
 
 /** @type {import('eslint').ESLint.Plugin} */
-module.exports = {
+const plugin = {
     meta: { name: 'eslint-plugin-design-system' },
     rules: {
         'valid-template-classnames': validTemplateClassnames,
@@ -18,3 +18,5 @@ module.exports = {
         'valid-imperative-classnames': validImperativeClassnames,
     },
 }
+
+module.exports = plugin

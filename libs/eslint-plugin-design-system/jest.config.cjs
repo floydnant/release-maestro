@@ -3,7 +3,8 @@
  * belong in Node rather than jsdom. There is no transform for the same reason: nothing here needs
  * compiling before it runs.
  */
-module.exports = {
+/** @satisfies {import('jest').Config} */
+const config = {
     displayName: 'eslint-plugin-design-system',
     rootDir: __dirname,
     testEnvironment: 'node',
@@ -12,3 +13,5 @@ module.exports = {
     transform: {},
     coverageDirectory: '../../coverage/libs/eslint-plugin-design-system',
 }
+
+module.exports = config

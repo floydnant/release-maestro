@@ -34,6 +34,7 @@ const TAILWIND_STYLESHEET = path.join(FIXTURES, 'tailwind.css')
 /**
  * The authorities are addressed absolutely so the corpus does not depend on the directory Jest
  * happens to be launched from.
+ * @satisfies {ClassCheckerOptions}
  */
 const authorities = {
     tailwindStylesheet: TAILWIND_STYLESHEET,
@@ -42,15 +43,19 @@ const authorities = {
 
 const settings = [authorities]
 /** The unsupported cases are noisy by default; silencing them isolates the case under test. */
+/** @satisfies {ClassCheckerOptions[]} */
 const quiet = [{ ...authorities, reportDynamic: false }]
 /**
  * The typed tier of member resolution. Kept to the cases that need it so the rest of the corpus
  * keeps proving the syntactic tier answers on its own — and so one `ts.Program` is built for this
  * file rather than one per case.
  */
+/** @satisfies {ClassCheckerOptions[]} */
 const typed = [{ ...authorities, resolveTypes: true }]
 const innerClassAttributes = ['innerClass', 'iconClass']
+/** @satisfies {ClassCheckerOptions[]} */
 const innerClasses = [{ ...authorities, additionalClassAttributes: innerClassAttributes }]
+/** @satisfies {ClassCheckerOptions[]} */
 const typedInnerClasses = [{ ...authorities, resolveTypes: true, additionalClassAttributes: innerClassAttributes }]
 
 /** @param {string} className */

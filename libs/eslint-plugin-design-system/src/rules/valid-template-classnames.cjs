@@ -67,8 +67,8 @@ const malformedMessageIds = {
     multiplePipes: 'multiplePipes',
 }
 
-/** @type {import('eslint').Rule.RuleModule} */
-module.exports = {
+/** @satisfies {NonNullable<import('eslint').ESLint.Plugin['rules']>[string]} */
+const rule = {
     meta: {
         type: 'problem',
         docs: {
@@ -78,7 +78,9 @@ module.exports = {
         messages: { ...CLASS_MESSAGES, ...TEMPLATE_MESSAGES },
     },
 
+    /** @param {import('eslint').Rule.RuleContext} context */
     create(context) {
+        /** @type {ClassCheckerOptions} */
         const options = context.options[0] ?? {}
         const reportDynamic = options.reportDynamic ?? true
         /** @type {string[]} */
@@ -253,3 +255,5 @@ module.exports = {
         }
     },
 }
+
+module.exports = rule

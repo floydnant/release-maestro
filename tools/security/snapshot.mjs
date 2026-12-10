@@ -1,26 +1,39 @@
+/** @import { Lockfile, CargoMetadata, Component } from './package-graphs.mjs' */
+/** @typedef {{package_url: string; relationship: string; scope: string; dependencies: string[]}} Resolved */
+
 // Syft supplies package identities and runtime scope; package-manager graphs supply directed edges.
+/**
+ * @param {{components: Component[]}} bom
+ * @param {Lockfile[]} documents
+ * @param {CargoMetadata<{pkg: string}>} metadata
+ */
 export const dependencySnapshot = (bom, documents, metadata) => {
-    const manifest = prefix => ({
-        name: prefix === 'pkg:npm/' ? 'pnpm-lock.yaml' : 'apps/metadata-engine/Cargo.lock',
-        resolved: Object.fromEntries(
-            bom.components
-                .filter(component => component.purl?.startsWith(prefix))
-                .map(component => [
-                    component.purl,
-                    {
-                        package_url: component.purl,
-                        relationship: 'indirect',
-                        scope:
-                            component.properties.find(
-                                property => property.name === 'release-maestro:dependency-scope',
-                            ).value === 'runtime'
-                                ? 'runtime'
-                                : 'development',
-                        dependencies: [],
-                    },
-                ]),
-        ),
-    })
+    /** @param {string} prefix */
+    const manifest = prefix => {
+        const name = prefix === 'pkg:npm/' ? 'pnpm-lock.yaml' : 'apps/metadata-engine/Cargo.lock'
+        /** @type {Record<string, Resolved>} */
+        const resolved = Object.fromEntries(
+            bom.components.flatMap(component => {
+                if (!component.purl?.startsWith(prefix)) return []
+                const scope = component.properties?.find(
+                    property => property.name === 'release-maestro:dependency-scope',
+                )?.value
+                if (!scope) throw new Error(`Dependency snapshot missing scope for ${component.purl}`)
+                return [
+                    [
+                        component.purl,
+                        {
+                            package_url: component.purl,
+                            relationship: 'indirect',
+                            scope: scope === 'runtime' ? 'runtime' : 'development',
+                            dependencies: [],
+                        },
+                    ],
+                ]
+            }),
+        )
+        return { name, resolved, file: { source_location: name } }
+    }
     const npm = manifest('pkg:npm/')
     const cargo = manifest('pkg:cargo/')
     const keys = new Map(
@@ -29,6 +42,11 @@ export const dependencySnapshot = (bom, documents, metadata) => {
             component.purl,
         ]),
     )
+    /**
+     * @param {string} ecosystem
+     * @param {string} name
+     * @param {string} version
+     */
     const purl = (ecosystem, name, version) => {
         let resolved = version.split('(')[0].replace(/^npm:/, '')
         const separator = resolved.indexOf('@', 1)
@@ -37,9 +55,15 @@ export const dependencySnapshot = (bom, documents, metadata) => {
             resolved = resolved.slice(separator + 1)
         }
         const key = `${ecosystem}:${name}@${resolved}`
-        if (!keys.has(key)) throw new Error(`Dependency snapshot omitted ${key}`)
-        return keys.get(key)
+        const value = keys.get(key)
+        if (!value) throw new Error(`Dependency snapshot omitted ${key}`)
+        return value
     }
+    /**
+     * @param {Record<string, Resolved>} resolved
+     * @param {string} parent
+     * @param {string[]} children
+     */
     const addEdges = (resolved, parent, children) => {
         resolved[parent].dependencies = [...new Set([...resolved[parent].dependencies, ...children])]
     }
@@ -64,8 +88,10 @@ export const dependencySnapshot = (bom, documents, metadata) => {
         }
     }
     const packages = new Map(metadata.packages.map(pkg => [pkg.id, pkg]))
+    /** @param {string} id */
     const cargoPurl = id => {
         const pkg = packages.get(id)
+        if (!pkg) throw new Error(`Dependency snapshot omitted Cargo package ${id}`)
         return purl('cargo', pkg.name, pkg.version)
     }
     for (const node of metadata.resolve.nodes) {
@@ -78,7 +104,6 @@ export const dependencySnapshot = (bom, documents, metadata) => {
     }
     for (const entry of [npm, cargo]) {
         if (!Object.keys(entry.resolved).length) throw new Error(`Empty dependency snapshot: ${entry.name}`)
-        entry.file = { source_location: entry.name }
     }
     return Object.fromEntries([npm, cargo].map(entry => [entry.name, entry]))
 }

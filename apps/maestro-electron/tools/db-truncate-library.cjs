@@ -28,17 +28,16 @@ if (!existsSync(dbPath)) {
     console.log(`No database at ${dbPath} — nothing to truncate.`)
 } else {
     const db = new Database(dbPath)
-    const tables = db
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-        .all()
-        .map(row => row.name)
+    /** @type {Database.Statement<[], { name: string }>} */
+    const tableNames = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+    const tables = tableNames.all().map(row => row.name)
     const truncate = tables.filter(name => !KEEP_PATTERNS.some(pattern => pattern.test(name)))
     const keep = tables.filter(name => KEEP_PATTERNS.some(pattern => pattern.test(name)))
 
     db.pragma('foreign_keys = OFF')
     const run = db.transaction(() => {
         for (const table of truncate) {
-            const { changes } = db.prepare(`DELETE FROM "${table}"`).run()
+            const { changes } = db.prepare(`DELETE FROM "${table.replaceAll('"', '""')}"`).run()
             console.log(`truncated ${table} (${changes} rows)`)
         }
     })
@@ -57,6 +56,7 @@ for (const statePath of libraryStatePaths) {
 }
 
 if (existsSync(settingsPath)) {
+    /** @type {Record<string, unknown>} */
     const settings = JSON.parse(readFileSync(settingsPath, 'utf8'))
     const removed = LIBRARY_SETTINGS_KEYS.filter(key => key in settings)
     for (const key of removed) delete settings[key]

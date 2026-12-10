@@ -101,6 +101,8 @@ make sbom-release # add an artifact inventory after make package
 its own build output, so it can also run alongside `make dev` in the same worktree.
 
 After installation, run `make agents-check` to validate the agent skills and harness adapters.
+`make typecheck-js` checks repository JavaScript. CI, `make lint`, `make test-tools`, and `make affected` run it.
+
 `make test-tools` runs the repository tools tests and is part of `make test` and `make sure`.
 
 For focused work, use Nx; see the [fast-iteration examples](docs/testing.md#fast-iteration) for file
