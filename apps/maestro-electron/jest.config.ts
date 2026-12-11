@@ -6,6 +6,7 @@ module.exports = {
     transform: {
         '^.+\\.[tj]s$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }],
     },
+    transformIgnorePatterns: ['node_modules/(?!(?:[.]pnpm/|css-what/))'],
     moduleFileExtensions: ['ts', 'js', 'html'],
     coverageDirectory: '../../coverage/apps/maestro-electron',
 }

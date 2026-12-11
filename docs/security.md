@@ -109,6 +109,11 @@ header iterable to tar 8 while preserving the checksum pipeline and extraction f
 The repository tools suite verifies header extraction and rejection of incorrect checksums.
 Remove an override when upstream uses a fixed version.
 
+Exact-version overrides replace css-what 6.2.2 and 8.0.0 with 8.1.0 for
+GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff.
+The 6.2.2 override crosses major versions for css-select 5 and Cheerio's selector engine.
+Beasties and css-select 7 also use the fixed version.
+
 GitHub [withdrew GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
 because it does not describe a security vulnerability. The picomatch 2.3.2, 4.0.4 and 4.0.7
 patches, their regression tests and their allowances are removed together. The packages remain
