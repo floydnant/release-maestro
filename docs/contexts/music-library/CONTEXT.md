@@ -78,9 +78,9 @@ cancelled, since a cancelled discovery has not seen every file — see ADR 0003.
 _Avoid_: pruning, cleanup, deletion
 
 **Missing**:
-A song in the database whose file was not seen by the last complete discovery. `present` means "the
-app can reach this file now", not "this file exists somewhere" — so tracks on an unplugged drive are
-missing. Missing songs are retained, not deleted, and come back on the next scan that reaches them.
+A song marked absent during reconciliation because the scan did not see its file. Cancelling
+after discovery still skips absence marking. Tracks on an unplugged drive become missing after
+a completed scan and return when a later scan reaches them. The app keeps their catalog rows.
 
 **Unavailable folder**:
 A configured folder the scan could not reach. Dropped from the walk; its tracks go missing. Reported
