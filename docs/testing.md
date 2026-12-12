@@ -143,6 +143,32 @@ that relaunches the app has one trace attachment per launch. Use `make e2e-show-
 them. Standalone screenshots are for on-demand visual review of the running app, not routine E2E
 diagnostics; keep one-off captures out of committed behavioral specs.
 
+### Which CI jobs run
+
+Quality checks formatting and the agent harness on every PR and main push. Its
+[job selector](../tools/ci/select-checks.mjs) compares the checkout with the PR base or the previous
+main commit. A new commit cancels the previous Quality run for that PR, including its installer builds.
+
+- Docs and skill edits can finish after the two initial checks.
+- Edits to application and core unit specs, Rust integration tests, and metadata fixtures run
+  lint and tests without packaging the app. Tailwind excludes renderer unit specs from generated
+  styles. Repository tool fixtures run the tools suite.
+- Edits to Jest tests in the E2E project's renderer and support directories run lint, unit tests,
+  and `make typecheck-e2e`. When a Playwright suite runs, its Nx target handles the type check.
+- Changes specific to the packaged Electron or renderer suite run that suite with lint and unit tests.
+  Edits specific to development Electron E2E run lint, unit tests, and the E2E type check.
+- Security workflow, runtime scanner, and exception edits run the repository tools tests. Changes
+  to the SBOM generator also build installers so CI exercises artifact scanning.
+- Shared build inputs such as lockfiles select all job types. Release PRs, manual Quality runs,
+  and unavailable diffs run all Quality tests. To produce installers manually, run Build.
+
+For renderer UI changes, PRs run the Chromium suite on Linux and packaged Electron tests on all
+three platforms. Windows lists the renderer tests through the development-instance manager to check
+process startup. Changes to the manager, renderer Playwright configuration, port helper or its shared
+parser, proxy, E2E project settings, or renderer `serve` target run the full browser suite on all
+three platforms.
+Main pushes that select renderer E2E also run the full suite on all three platforms.
+
 ### Type checking
 
 For buildable projects—renderer, Electron, and core—the build is the type gate. A green Jest run is

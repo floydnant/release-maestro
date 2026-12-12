@@ -327,13 +327,10 @@ const runWorkflow = async args => {
         startupShutdownTimer = null
         try {
             if (child.releaseMaestroIdentityError) throw child.releaseMaestroIdentityError
-            const registered = await setTransientChildHolder(
-                transient.id,
-                child.pid,
-                child.releaseMaestroStartIdentity,
-            )
-            if (!registered && child.exitCode === null && child.signalCode === null) {
-                throw new InstanceError('Could not verify the workflow command process identity')
+            // A short command can finish during synchronous inspection, before Node delivers its exit.
+            // Leave its PID unclaimed and let waitForExit report the actual result.
+            if (child.releaseMaestroStartIdentity) {
+                await setTransientChildHolder(transient.id, child.pid, child.releaseMaestroStartIdentity)
             }
         } catch (error) {
             await stopChild(child)
@@ -348,7 +345,7 @@ const runWorkflow = async args => {
                 process.platform === 'win32' ||
                 (listenerHolder && holderIsLive(listenerHolder)) ||
                 listenerCapture ||
-                !child?.pid
+                !child?.releaseMaestroStartIdentity
             ) {
                 return
             }

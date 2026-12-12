@@ -183,9 +183,9 @@ Produces platform-specific distributables in `dist/executables/`:
 | Windows  | NSIS installer (x64) |
 | Linux    | AppImage             |
 
-Merge the release-please PR to publish a version. The release workflow tests and
-builds this commit on all three platforms, then attaches the installers to its
-GitHub release. Dependency changes produce patch bumps.
+Merge the release-please PR to publish a version. Quality runs the packaged Electron and renderer
+E2E suites on the release PR. The release workflow builds the tagged commit on all three platforms
+and attaches the installers to its GitHub release. Dependency changes produce patch bumps.
 See [the release guide](docs/releasing.md) for App setup, commit types,
 and retrying a failed publication.
 

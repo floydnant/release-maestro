@@ -42,7 +42,7 @@ jobs:
                   persist-credentials: false
             - uses: ./.github/actions/setup-node
               with:
-                  install-command: pnpm install --frozen-lockfile --ignore-scripts
+                  ignore-scripts: 'true'
             - name: Check vulnerabilities before creating a release
               run: make security
             - name: Upload vulnerability report
