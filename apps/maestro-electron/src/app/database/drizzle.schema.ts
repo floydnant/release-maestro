@@ -174,8 +174,12 @@ export const songsTable = sqliteTable(
         modifiedAt: integer('modified_at', { mode: 'timestamp_ms' }).notNull(),
         createdAt: integer('created_at', { mode: 'timestamp_ms' }),
         addedAt: integer('added_at', { mode: 'timestamp_ms' }),
-        /** First observation of this content at this path, independent of Added. Null means unknown. */
+        /** First observation of the path, independent of Added. Null means unknown. */
         firstSeenAt: integer('first_seen_at', { mode: 'timestamp_ms' }),
+        /** Discovery time of a changed fingerprint, retained through failed reads. */
+        fingerprintSeenAt: integer('fingerprint_seen_at', { mode: 'timestamp_ms' }),
+        /** Discovery time of replacement bytes, confirmed by a later successful read. */
+        replacedAt: integer('replaced_at', { mode: 'timestamp_ms' }),
         /** Includes successful probes of originals outside the configured folders. */
         lastAvailableAt: integer('last_available_at', { mode: 'timestamp_ms' })
             .notNull()

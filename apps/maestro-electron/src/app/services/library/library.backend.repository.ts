@@ -125,9 +125,11 @@ export class LibraryBackendRepository {
             missing: 0,
             normalizationIssues: null,
         }
-        this.invalidateCoexistingMoves(scan.seenAt)
-        const probes = new Map(this.findAvailabilityProbes(scan.seenAt).map(probe => [probe.songId, probe]))
-        const candidates = scan.abortSignal?.aborted ? [] : this.findMovedSongCandidates(scan.seenAt)
+        const pending = this.validPendingMoves(scan.seenAt)
+        const probes = new Map(
+            this.findAvailabilityProbes(scan.seenAt, pending).map(probe => [probe.songId, probe]),
+        )
+        const candidates = scan.abortSignal?.aborted ? [] : this.findMovedSongCandidates(scan.seenAt, pending)
         // A matched destination takes precedence over a same-size availability
         // probe. Check each original once, including every link of a rename chain.
         for (const candidate of candidates) {
@@ -144,13 +146,25 @@ export class LibraryBackendRepository {
             if (scan.abortSignal?.aborted) {
                 // A later absence cannot prove that unchecked originals and copies
                 // did not coexist during this scan. Keep that uncertainty on retry.
-                for (const batch of songIdBatches([...probes.keys()])) {
-                    this.database.db
-                        .update(songsTable)
-                        .set({ lastUnverifiedAt: scan.seenAt })
-                        .where(inArray(songsTable.id, batch))
-                        .run()
-                }
+                this.database.db.transaction(tx => {
+                    for (const batch of songIdBatches([...probes.keys()])) {
+                        tx.update(songsTable)
+                            .set({ lastUnverifiedAt: scan.seenAt })
+                            .where(inArray(songsTable.id, batch))
+                            .run()
+                    }
+                    // Returning to a former path can reverse the timestamps. Break
+                    // the link itself if its coexistence check was skipped.
+                    for (const group of pending) {
+                        if (!group.some(song => probes.has(song.id))) continue
+                        for (const ids of songIdBatches(group.map(song => song.id))) {
+                            tx.update(songsTable)
+                                .set({ moveOriginId: null })
+                                .where(inArray(songsTable.id, ids))
+                                .run()
+                        }
+                    }
+                })
                 break
             }
             const location = await this.compareLocations(
@@ -234,8 +248,8 @@ export class LibraryBackendRepository {
         return origins.map(origin => [origin, ...(pendingByOrigin.get(origin.id) ?? [])])
     }
 
-    private invalidateCoexistingMoves(seenAt: Date): void {
-        for (const group of this.pendingMoveGroups()) {
+    private validPendingMoves(seenAt: Date): DbSong[][] {
+        return this.pendingMoveGroups().filter(group => {
             if (group.filter(song => song.lastSeenAt.getTime() == seenAt.getTime()).length > 1) {
                 this.database.db.transaction(tx => {
                     for (const ids of songIdBatches(group.map(song => song.id))) {
@@ -245,8 +259,10 @@ export class LibraryBackendRepository {
                             .run()
                     }
                 })
+                return false
             }
-        }
+            return true
+        })
     }
 
     private recordPendingMove({ original, found, intermediate = [] }: MovedSongCandidate): void {
@@ -264,13 +280,19 @@ export class LibraryBackendRepository {
     /** Positive availability evidence must not depend on a destination finishing its metadata read. */
     private findAvailabilityProbes(
         seenAt: Date,
+        pending: DbSong[][],
     ): { songId: string; originalPath: string; foundPath: string }[] {
         const seenSizes = this.database.db
             .select({ size: songsTable.size })
             .from(songsTable)
-            .where(and(eq(songsTable.lastSeenAt, seenAt), isNotNull(songsTable.firstSeenAt)))
+            .where(eq(songsTable.lastSeenAt, seenAt))
         const seenSongs = this.database.db
-            .select({ path: songsTable.path, size: songsTable.size, firstSeenAt: songsTable.firstSeenAt })
+            .select({
+                path: songsTable.path,
+                size: songsTable.size,
+                firstSeenAt: songsTable.firstSeenAt,
+                fingerprintSeenAt: songsTable.fingerprintSeenAt,
+            })
             .from(songsTable)
             .where(eq(songsTable.lastSeenAt, seenAt))
             .all()
@@ -279,7 +301,9 @@ export class LibraryBackendRepository {
         type Destination = { path: string; firstSeenAt: Date }
         const bySize = new Map<number, Destination>()
         const bySpelling = new Map<string, Destination>()
-        for (const { size, path, firstSeenAt } of seenSongs) {
+        for (const song of seenSongs) {
+            const { size, path } = song
+            const firstSeenAt = song.fingerprintSeenAt ?? song.firstSeenAt
             if (!firstSeenAt) continue
             const key = size + '/' + path.toLowerCase()
             const latest = bySize.get(size)
@@ -308,7 +332,7 @@ export class LibraryBackendRepository {
         // Returning to an earlier path reverses the discovery chronology. Pending rename
         // evidence still needs a coexistence check, including when a metadata read fails.
         const probedIds = new Set(probes.map(probe => probe.songId))
-        for (const group of this.pendingMoveGroups()) {
+        for (const group of pending) {
             const found = group.find(song => song.lastSeenAt.getTime() == seenAt.getTime())
             if (!found) continue
             for (const original of group.filter(song => song.lastSeenAt < seenAt)) {
@@ -322,7 +346,8 @@ export class LibraryBackendRepository {
     }
 
     /** Match only complete, unambiguous pairs after every discovery/deep-read batch. */
-    private findMovedSongCandidates(seenAt: Date): MovedSongCandidate[] {
+    private findMovedSongCandidates(seenAt: Date, pending: DbSong[][]): MovedSongCandidate[] {
+        const pendingSizes = new Map(pending.map(group => [group[0]?.id, group.length]))
         const candidates = new Map<string, MovedSongCandidate>()
         const seenCount = count(sql`case when ${eq(songsTable.lastSeenAt, seenAt)} then 1 end`)
         const contentGroups = this.database.db
@@ -350,7 +375,7 @@ export class LibraryBackendRepository {
                 !pair.some(song => song.moveOriginId == found.id)
             ) {
                 originId = [...origins].find(id => id != found.id)
-                const firstSeenAt = found.firstSeenAt
+                const firstSeenAt = found.replacedAt ?? found.firstSeenAt
                 if (
                     !firstSeenAt ||
                     pair.some(
@@ -364,6 +389,14 @@ export class LibraryBackendRepository {
             } else return
             const original = pair.find(song => song.id == originId)
             if (!original) return
+            // A tag revision can split a pending chain across legacy groups.
+            // Never merge a subset and leave the other links pointing at it.
+            const expected = pendingSizes.get(original.id)
+            if (
+                expected &&
+                pair.filter(song => (song.moveOriginId ?? song.id) == original.id).length != expected
+            )
+                return
             // A failed read may leave a hash for an older version of this path.
             if (pair.some(song => song.scannedFileFingerprint != song.fileFingerprint)) return
             if (!found.contentHash || !found.present) return
@@ -468,6 +501,13 @@ export class LibraryBackendRepository {
                 ...new Map([original, ...intermediate, found].map(song => [song.id, song])).values(),
             ]
             const sourceIds = sources.map(song => song.id)
+            // A replaced path can still carry user state from its former occupant.
+            // Leave edits in place alone, but never transfer that state into a move.
+            const displaced = new Map(
+                sources.flatMap(song =>
+                    song.id != original.id && song.replacedAt ? [[song.id, song.replacedAt] as const] : [],
+                ),
+            )
             const issues = [...songIdBatches(sourceIds)].flatMap(ids =>
                 tx
                     .select()
@@ -480,8 +520,23 @@ export class LibraryBackendRepository {
                     )
                     .all(),
             )
-            for (const fingerprint of new Set(issues.map(issue => issue.fingerprint))) {
-                const group = issues.filter(issue => issue.fingerprint == fingerprint)
+            const currentIssues = issues.filter(issue => {
+                const replacedAt = displaced.get(issue.entityId)
+                if (!replacedAt || issue.firstSeenAt >= replacedAt) return true
+                if (issue.lastSeenAt < replacedAt) {
+                    tx.delete(normalizationIssuesTable).where(eq(normalizationIssuesTable.id, issue.id)).run()
+                    return false
+                }
+                // The detector found the same problem on the new recording.
+                issue.firstSeenAt = replacedAt
+                if (!issue.closedAt || issue.closedAt < replacedAt) {
+                    issue.status = 'OPEN'
+                    issue.closedAt = null
+                }
+                return true
+            })
+            for (const fingerprint of new Set(currentIssues.map(issue => issue.fingerprint))) {
+                const group = currentIssues.filter(issue => issue.fingerprint == fingerprint)
                 const originalIssue = group.find(issue => issue.entityId == original.id)
                 const current = group.find(issue => issue.entityId == found.id)
                 const retained = originalIssue ?? current ?? group[0]
@@ -493,6 +548,7 @@ export class LibraryBackendRepository {
                 tx.update(normalizationIssuesTable)
                     .set({
                         entityId: original.id,
+                        firstSeenAt: retained.firstSeenAt,
                         lastSeenAt: current?.lastSeenAt ?? retained.lastSeenAt,
                         detectorVersion: current?.detectorVersion ?? retained.detectorVersion,
                         status: dismissed
@@ -531,14 +587,17 @@ export class LibraryBackendRepository {
                     id: original.id,
                     addedAt: original.addedAt,
                     firstSeenAt: original.firstSeenAt,
+                    replacedAt: original.replacedAt,
                     moveOriginId: null,
                     externalRefs: mergeExternalRefs([
-                        found.externalRefs,
-                        ...sources.map(song =>
-                            song.tagExternalRefs
-                                ? storedExternalRefs(song.externalRefs, song.tagExternalRefs)
-                                : song.externalRefs,
-                        ),
+                        found.tagExternalRefs ?? found.externalRefs,
+                        ...sources
+                            .filter(song => !displaced.has(song.id))
+                            .map(song =>
+                                song.tagExternalRefs
+                                    ? storedExternalRefs(song.externalRefs, song.tagExternalRefs)
+                                    : song.externalRefs,
+                            ),
                     ]),
                 })
                 .where(eq(songsTable.id, original.id))
@@ -653,6 +712,9 @@ export class LibraryBackendRepository {
                     modifiedAt: new Date(fact.modifiedAt),
                     createdAt: fact.createdAt ? new Date(fact.createdAt) : null,
                     fileFingerprint: fingerprint,
+                    ...(existing && existing.fileFingerprint != fingerprint
+                        ? { fingerprintSeenAt: seenAt }
+                        : {}),
                     present: true,
                     lastSeenAt: seenAt,
                     lastAvailableAt: seenAt,
@@ -1039,6 +1101,8 @@ export class LibraryBackendRepository {
                 .select({
                     id: songsTable.id,
                     lastSeenAt: songsTable.lastSeenAt,
+                    fingerprintSeenAt: songsTable.fingerprintSeenAt,
+                    firstSeenAt: songsTable.firstSeenAt,
                     albumId: songsTable.albumId,
                     contentHash: songsTable.contentHash,
                     moveOriginId: songsTable.moveOriginId,
@@ -1109,7 +1173,11 @@ export class LibraryBackendRepository {
                 metadataHash: metadataHash(metadata),
                 contentHash: metadata.contentHash,
                 ...(replaced
-                    ? { firstSeenAt: existingSong.lastSeenAt, moveOriginId: null, lastUnverifiedAt: null }
+                    ? {
+                          replacedAt: existingSong.fingerprintSeenAt ?? existingSong.firstSeenAt,
+                          moveOriginId: null,
+                          lastUnverifiedAt: null,
+                      }
                     : {}),
                 normalizerVersion: NORMALIZER_VERSION,
                 extractorVersion,

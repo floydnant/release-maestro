@@ -194,6 +194,89 @@ describe('moved songs', () => {
         expect(result.adjustments).toEqual({ new: 0, changed: 0, unchanged: 0 })
     })
 
+    it.each([false, true])(
+        'remembers when replacement bytes first appeared across a failed read, copy: %s',
+        async copy => {
+            const a = metadata('/old/a')
+            const b = metadata('/old/b', { contentHash: 'b'.repeat(64) })
+            discover([a, b], first)
+            const identity = rows().find(song => song.path === a.path)?.id
+            const update = { ...fact(b), modifiedAt: 4_000 }
+            repository.processPrescanBatch(copy ? [fact(a), update] : [update], next)
+            await finish(next, { changedPaths: new Set([b.path]), failedReadPaths: new Set([b.path]) })
+
+            const retry = new Date(30_000)
+            expect(repository.processPrescanBatch([update], retry)).toMatchObject({ unchanged: 1, new: 0 })
+            repository.ingestMetadata({ ...a, path: b.path }, update, retry, 'test-extractor')
+            const result = await finish(retry)
+            if (copy) {
+                expect(rows()).toHaveLength(2)
+                expect(result.adjustments).toEqual({ new: 0, changed: 0, unchanged: 0 })
+            } else {
+                expect(rows()).toMatchObject([{ id: identity, path: b.path }])
+                expect(result.adjustments).toEqual({ new: 0, changed: 1, unchanged: -1 })
+            }
+        },
+    )
+
+    it('does not transfer references or dismissals from a displaced recording', async () => {
+        const a = metadata('/old/a', { artist: 'First; Second' })
+        const b = metadata('/old/b', { artist: 'First; Second', contentHash: 'b'.repeat(64) })
+        discover([a, b], first)
+        const prior = rows().find(song => song.path === b.path)
+        if (!prior) throw new Error('Expected the prior recording')
+        database.db
+            .update(songsTable)
+            .set({ externalRefs: { MUSICBRAINZ_RECORDING_ID: ['displaced'] } })
+            .where(eq(songsTable.id, prior.id))
+            .run()
+        database.db
+            .update(normalizationIssuesTable)
+            .set({ status: 'DISMISSED', closedAt: first })
+            .where(eq(normalizationIssuesTable.entityId, prior.id))
+            .run()
+        const updated = { ...fact(b), modifiedAt: 4_000 }
+        repository.processPrescanBatch([updated], next)
+        repository.ingestMetadata({ ...a, path: b.path }, updated, next, 'test-extractor')
+        await finish(next, { changedPaths: new Set([b.path]) })
+        expect(rows()).toMatchObject([{ path: b.path, externalRefs: {} }])
+        const issues = database.db.select().from(normalizationIssuesTable).all()
+        expect(issues.length).toBeGreaterThan(0)
+        expect(issues.every(issue => issue.status === 'OPEN')).toBe(true)
+    })
+
+    it('keeps a legacy origin reserved when a pending destination gets different tags', async () => {
+        discover([metadata('/old/a')], first)
+        database.db.update(songsTable).set({ contentHash: null, firstSeenAt: null }).run()
+        discover([metadata('/new/b')], next)
+        await finish(next, { complete: false })
+        const later = new Date(30_000)
+        discover(
+            [
+                metadata('/new/b', { title: 'Revised title' }),
+                metadata('/new/c', { contentHash: 'c'.repeat(64) }),
+            ],
+            later,
+        )
+        await finish(later)
+        expect(rows()).toHaveLength(3)
+    })
+
+    it('drops pending evidence when cancellation prevents checking for a returned copy', async () => {
+        const a = metadata('/old/a')
+        discover([a], first)
+        discover([metadata('/new/b')], next)
+        await finish(next, { complete: false })
+        const later = new Date(30_000)
+        discover([a], later)
+        await finish(later, { abortSignal: AbortSignal.abort() })
+        const retry = new Date(40_000)
+        discover([a], retry)
+        await finish(retry)
+        expect(rows()).toHaveLength(2)
+        expect(rows().every(song => !song.moveOriginId)).toBe(true)
+    })
+
     it('recognizes an untagged rename using bytes even when the filename-derived title changes', async () => {
         discover([metadata('/music/one.wav', { title: 'one.wav', artist: null })], first)
         const original = rows().at(0)

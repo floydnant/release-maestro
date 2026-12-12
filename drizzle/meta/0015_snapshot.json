@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "bcbbe3e1-0093-4380-95b1-45c99183a475",
+  "id": "707fbfa2-2aa5-4424-8e45-64575ec033bb",
   "prevId": "99fd355d-bcb9-41a9-892e-5d1211a64c00",
   "tables": {
     "album_artists": {
@@ -1202,6 +1202,20 @@
         },
         "first_seen_at": {
           "name": "first_seen_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "fingerprint_seen_at": {
+          "name": "fingerprint_seen_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "replaced_at": {
+          "name": "replaced_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,
