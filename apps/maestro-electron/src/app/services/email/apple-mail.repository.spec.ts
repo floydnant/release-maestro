@@ -143,6 +143,7 @@ describe('AppleMailRepository', () => {
     })
 
     it('leaves the next export file unread until the import has capacity', async () => {
+        isMailRunning = false
         const osascript = fakeExport()
         let resume!: () => void
         const capacity = new Promise<void>(resolve => {
@@ -165,6 +166,12 @@ describe('AppleMailRepository', () => {
         osascript.log(`Processed email 1/1: ${file}\n`)
         await waiting
         await osascript.exit(0)
+        // The script is finished. Closing Mail should not wait for Bandcamp's cooldown.
+        expect(mockExecFile).toHaveBeenCalledWith(
+            'osascript',
+            ['-e', expect.stringContaining('to quit')],
+            expect.any(Function),
+        )
         await writeEmail(file, dataFile('After', '2026-10-01T08:00:00'))
         resume()
         await expect(result).resolves.toMatchObject({ email: { subject: 'After' } })

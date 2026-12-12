@@ -196,11 +196,10 @@ export class AppleMailRepository implements EmailImporterPlugin {
                     if (isSettled) return
                     isSettled = true
 
-                    void handledLines.then(async () => {
+                    // The script is done with Mail. Reading its files may still wait for Bandcamp,
+                    // so close Mail now if we opened it and let both finish before another import.
+                    void Promise.all([handledLines, wasMailRunning ? undefined : quitMail()]).then(() => {
                         const error = getError() ?? lineFailure
-                        // The export opens Mail if it is closed. Close it again before the stream
-                        // settles, so a following import sees Mail as the user left it.
-                        if (!wasMailRunning) await quitMail()
 
                         // An aborted export completes rather than errors: the user asked it to stop
                         if (error && !abortSignal.aborted) {
