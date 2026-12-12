@@ -98,6 +98,9 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - uses: ./.github/actions/setup-node
 
+            - name: Type-check E2E when neither Playwright suite runs
+              if: contains(fromJSON(needs.changes.outputs.checks), 'typecheck-e2e')
+              run: make typecheck-e2e
             - name: Run unit tests
               if: contains(fromJSON(needs.changes.outputs.checks), 'projects')
               run: make test
