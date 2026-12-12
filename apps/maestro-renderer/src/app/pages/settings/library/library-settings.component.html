@@ -31,6 +31,7 @@
                 Add folders…
             </button>
             <button
+                #saveButton
                 hlmBtn
                 type="button"
                 [disabled]="saveInFlight() || library.isScanning() || (!isDirty() && folders().length === 0)"

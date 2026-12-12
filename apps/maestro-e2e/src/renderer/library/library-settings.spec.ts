@@ -60,13 +60,16 @@ test.describe('library settings scenarios', () => {
     test('reports a scan service failure and keeps rescan available', async ({ page }) => {
         const scenario = scenarioBuilder()
             .settings({ library: { folders: ['/music'] }, emailPluginConfig: {} })
-            .handler('library:start-scan', { kind: 'reject', message: 'Database unavailable' })
+            .handler('library:start-scan', { kind: 'pending' })
             .build()
-        await createRendererScenario(page, scenario, '/settings/library-folders')
+        const controller = await createRendererScenario(page, scenario, '/settings/library-folders')
         const rescan = page.getByRole('button', { name: 'Rescan now' })
-        await rescan.click()
+        await rescan.press('Enter')
+        await expect(rescan).toBeDisabled()
+        await controller.rejectPending('library:start-scan', 'Database unavailable')
         await expect(page.getByRole('alert')).toContainText('Could not start the library scan')
         await expect(rescan).toBeEnabled()
+        await expect(rescan).toBeFocused()
     })
 
     test('a running scan can be cancelled from settings', async ({ page }) => {

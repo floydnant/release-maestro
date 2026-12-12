@@ -1,4 +1,5 @@
 import {
+    afterRenderEffect,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -49,6 +50,7 @@ export class LibrarySettingsComponent {
     private readonly electronService = inject(ElectronService)
     readonly library = inject(LibraryService)
     private readonly addFoldersButton = viewChild.required<ElementRef<HTMLButtonElement>>('addFoldersButton')
+    private readonly saveButton = viewChild.required<ElementRef<HTMLButtonElement>>('saveButton')
 
     readonly folders = signal<string[]>([])
     private readonly savedFolders = signal<string[]>([])
@@ -111,6 +113,12 @@ export class LibrarySettingsComponent {
 
     constructor() {
         void this.loadFolders()
+
+        afterRenderEffect(() => {
+            if (this.actionError() && document.activeElement === document.body) {
+                this.saveButton().nativeElement.focus()
+            }
+        })
 
         // Refresh the last-scan panel when a scan finishes — once per scan, since the
         // refresh itself feeds the signal this effect reads.

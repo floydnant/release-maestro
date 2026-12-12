@@ -1,5 +1,15 @@
 import { NgClass } from '@angular/common'
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core'
+import {
+    afterRenderEffect,
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    effect,
+    ElementRef,
+    inject,
+    signal,
+    viewChild,
+} from '@angular/core'
 import { Router, RouterModule } from '@angular/router'
 import { LibraryFolderValidation, LibraryScanTerminalResult } from '@release-maestro/core'
 import { HlmButton } from '@spartan-ng/helm/button'
@@ -71,6 +81,7 @@ export class LibraryImportComponent {
     readonly pendingFolders = signal<string[]>([])
     readonly startInFlight = signal(false)
     readonly startFailed = signal(false)
+    private readonly continueButton = viewChild<ElementRef<HTMLButtonElement>>('continueButton')
     readonly folderValidations = signal<LibraryFolderValidation[]>([])
     /** Scan this page is following; a completed *older* scan must not flip us to "done". */
     private readonly watchedScanId = signal<number | null>(null)
@@ -114,6 +125,13 @@ export class LibraryImportComponent {
     constructor() {
         void this.initialize()
 
+        // Disabling the action while starting a scan drops focus. Respect any new focus.
+        afterRenderEffect(() => {
+            if (this.startFailed() && document.activeElement === document.body) {
+                this.continueButton()?.nativeElement.focus()
+            }
+        })
+
         // Follow the running scan into the done step while the user is watching.
         effect(() => {
             const status = this.library.scanStatus()
@@ -140,13 +158,12 @@ export class LibraryImportComponent {
     }
 
     private async initialize(): Promise<void> {
-        await this.library.synced
-        // The configured folders are loaded either way: "Change folders" must show
-        // the saved selection even when we resumed straight into a running scan.
+        // The picker is usable while either request is pending. Keep folders added in the meantime.
         if (this.electronService.isElectron) {
             const settings = await this.electronService.ipcRenderer.invoke('get-settings')
-            this.pendingFolders.set(settings.library?.folders ?? [])
+            this.addPaths(settings.library?.folders ?? [])
         }
+        await this.library.synced
         if (this.library.isScanning()) {
             this.watchedScanId.set(this.library.scanStatus()?.scanId ?? null)
             this.step.set('scanning')

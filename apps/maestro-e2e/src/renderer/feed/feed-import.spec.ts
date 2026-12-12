@@ -235,12 +235,15 @@ test.describe('manual import', () => {
             appleMailSettings('Bandcamp'),
             '/settings/apple-mail',
         )
-        await controller.setHandler('trigger-email-import', {
-            kind: 'reject',
-            message: 'Database unavailable',
-        })
+        await controller.setHandler('trigger-email-import', { kind: 'pending' })
         const importNow = page.getByRole('button', { name: 'Import now' })
         await importNow.click()
+        await expect.poll(() => triggerCalls(controller, 'manual')).toHaveLength(1)
+        const settings = page.getByRole('dialog', { name: 'Settings' })
+        await settings.getByRole('link', { name: 'Feed', exact: true }).click()
+        await expect(importNow).toBeHidden()
+        await controller.rejectPending('trigger-email-import', 'Database unavailable')
+        await settings.getByRole('link', { name: 'Apple Mail' }).click()
         await expect(page.getByRole('status', { name: 'Last email import' })).toContainText(
             'Last import failed',
         )

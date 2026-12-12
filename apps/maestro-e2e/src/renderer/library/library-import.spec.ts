@@ -73,19 +73,36 @@ test('an unavailable onboarding folder reports missing tracks instead of claimin
     await expect(page.getByRole('heading', { name: 'No audio files found' })).toBeHidden()
 })
 
+test('keeps new folders when a pending scan status request fails', async ({ page }) => {
+    const scenario = scenarioBuilder()
+        .settings({ library: { folders: [] }, emailPluginConfig: {} })
+        .handler('library:get-scan-status', { kind: 'pending' })
+        .handler('library:pick-folders', { kind: 'resolve', value: ['/new'] })
+        .build()
+    const controller = await createRendererScenario(page, scenario, '/import')
+    await page.getByRole('button', { name: 'Add folders', exact: true }).click()
+    await expect(page.getByText('/new', { exact: true })).toBeVisible()
+    await controller.rejectPending('library:get-scan-status', 'Database unavailable')
+    await expect(page.getByRole('button', { name: 'Continue' })).toBeEnabled()
+    await expect(page.getByText('/new', { exact: true })).toBeVisible()
+})
+
 test('preserves the folder selection when the scan service fails to start and allows retry', async ({
     page,
 }) => {
     const scenario = scenarioBuilder()
         .settings({ library: { folders: ['/music'] }, emailPluginConfig: {} })
         .handler('library:get-scan-status', { kind: 'reject', message: 'Database unavailable' })
-        .handler('library:start-scan', { kind: 'reject', message: 'Database unavailable' })
+        .handler('library:start-scan', { kind: 'pending' })
         .build()
     const controller = await createRendererScenario(page, scenario, '/import')
     const proceed = page.getByRole('button', { name: 'Continue' })
-    await proceed.click()
+    await proceed.press('Enter')
+    await expect(proceed).toBeDisabled()
+    await controller.rejectPending('library:start-scan', 'Database unavailable')
     await expect(page.getByRole('alert')).toContainText('Could not start the library scan')
     await expect(page.getByText('/music', { exact: true })).toBeVisible()
+    await expect(proceed).toBeFocused()
 
     await controller.setHandler('library:start-scan', { kind: 'resolve', value: completedStatus() })
     await proceed.click()
