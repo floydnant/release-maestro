@@ -112,6 +112,13 @@ export const releasesToReload = (
         })
         .slice(0, MAX_RELOAD_FEED_ITEMS)
 
+/**
+ * Failed releases that reconnecting may fix. A rate-limited release reloads on its own schedule, and
+ * one Bandcamp refused will not load again.
+ */
+export const releasesToReloadOnReconnect = (state: FeedState | null): HydratedFeedItem[] =>
+    state?.items.filter(item => item.error && item.error.retryAt == null && !item.error.isPermanent) ?? []
+
 /** Marks releases as reloading. An automatic reload uses up their current deadline. */
 export const startReloading = (
     state: FeedState,
