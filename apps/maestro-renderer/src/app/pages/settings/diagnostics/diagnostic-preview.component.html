@@ -1,53 +1,104 @@
-<section class="settings-section | py-6" aria-labelledby="recent-events">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-        <h3 id="recent-events" class="type-section-title text-content-primary">Recent events</h3>
+<div class="flex flex-wrap items-center gap-3">
+    <h3 id="recent-events" class="type-section-title text-content-primary">Recent events</h3>
+    @if (errors()) {
+        <span class="inline-flex items-center gap-1 type-label-sm text-content-danger">
+            <app-icon name="error" size="14" aria-hidden="true" />
+            {{ errors() }} {{ errors() === 1 ? 'error' : 'errors' }}
+        </span>
+    }
+    @if (warnings()) {
+        <span class="inline-flex items-center gap-1 type-label-sm text-content-warning">
+            <app-icon name="alert" size="14" aria-hidden="true" />
+            {{ warnings() }} {{ warnings() === 1 ? 'warning' : 'warnings' }}
+        </span>
+    }
+    <div class="ml-auto flex items-center gap-1">
+        @if (preview.hasValue()) {
+            <span class="type-body-sm text-content-secondary tabular-nums">
+                Updated {{ preview.value().loadedAt | date: 'HH:mm:ss' }}
+            </span>
+        }
         <button
             hlmBtn
             type="button"
-            variant="secondary"
+            variant="ghost"
+            size="icon"
+            hlmTooltip="Refresh preview"
+            aria-label="Refresh preview"
             [attr.aria-disabled]="preview.isLoading()"
             [attr.data-disabled]="preview.isLoading() || null"
             (click)="preview.reload()"
         >
-            Refresh preview
+            @if (preview.isLoading()) {
+                <hlm-spinner [diameter]="16" aria-label="Loading events" />
+            } @else {
+                <app-icon name="refresh" size="16" aria-hidden="true" />
+            }
         </button>
     </div>
-    @if (preview.isLoading()) {
-        <p class="mt-3 type-body-sm text-content-muted" role="status">Loading log…</p>
-    } @else if (preview.error()) {
-        <p class="mt-3 type-body-sm text-content-danger" role="alert">
-            Could not read the local log. Refresh the preview to try again.
-        </p>
-    } @else if (preview.value().length === 0) {
-        <p class="mt-3 type-body-sm text-content-muted">No events recorded yet.</p>
-    } @else {
-        <ol
-            hlmCard
-            class="diagnostics-preview | mt-3 divide-y divide-border-subtle"
-            aria-label="Latest 20 events"
+</div>
+
+<div class="diagnostic-filters | my-3 flex flex-wrap items-center gap-4">
+    <div class="relative flex min-w-52 flex-1 items-center">
+        <app-icon
+            name="search"
+            size="14"
+            aria-hidden="true"
+            class="pointer-events-none absolute left-2.5 text-content-muted"
+        />
+        <input
+            #search
+            hlmInput
+            type="search"
+            class="px-8"
+            placeholder="Search events, sources or fields…"
+            aria-label="Search events"
+            [value]="query()"
+            (input)="query.set(search.value)"
+        />
+        @if (query()) {
+            <button
+                hlmBtn
+                type="button"
+                variant="plain"
+                size="none"
+                class="absolute inset-y-0 right-0 px-2 text-content-muted hover:text-content-primary"
+                aria-label="Clear search"
+                (click)="query.set(''); search.focus()"
+            >
+                <app-icon name="close" size="14" aria-hidden="true" />
+            </button>
+        }
+    </div>
+    <div class="flex items-center gap-2">
+        <hlm-switch inputId="diagnostic-problems" [(checked)]="problemsOnly" />
+        <label for="diagnostic-problems" class="type-body-sm text-content-secondary"
+            >Warnings and errors only</label
         >
-            @for (entry of preview.value(); track $index) {
-                <li class="diagnostic-event | space-y-1 px-4 py-3">
-                    <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                        <span class="type-label-md break-all text-content-primary">{{ entry.event }}</span>
-                        <time class="type-body-sm text-content-muted" [attr.datetime]="entry.time">
-                            {{ entry.time | date: 'medium' }}
-                        </time>
-                    </div>
-                    <div class="flex flex-wrap gap-x-3 gap-y-1 type-body-sm text-content-secondary">
-                        <span class="type-label-sm uppercase">{{ entry.level }}</span>
-                        <span>{{ entry.source }} · {{ entry.scope }}</span>
-                    </div>
-                    <dl class="flex flex-wrap gap-x-4 gap-y-1 type-body-sm text-content-secondary">
-                        @for (field of entry.fields | keyvalue; track field.key) {
-                            <div class="flex min-w-0 flex-wrap gap-x-1 break-all">
-                                <dt class="text-content-muted">{{ field.key }}</dt>
-                                <dd class="whitespace-pre-wrap">{{ field.value }}</dd>
-                            </div>
-                        }
-                    </dl>
-                </li>
+    </div>
+</div>
+
+@if (preview.error()) {
+    <div hlmAlert variant="destructive">
+        <p hlmAlertDescription>Could not read the local log. Refresh the preview to try again.</p>
+    </div>
+} @else if (preview.isLoading()) {
+    <p class="py-8 text-center type-body-sm text-content-secondary" role="status">Loading events…</p>
+} @else if (entries().length === 0) {
+    <p class="py-8 text-center type-body-sm text-content-secondary" role="status">No events recorded yet.</p>
+} @else {
+    <app-diagnostic-table
+        hlmCard
+        class="diagnostics-preview | block min-h-0 scroll-pt-10 overflow-y-auto"
+        [entries]="filtered()"
+    />
+    <div class="mt-2 flex flex-wrap justify-between gap-2 type-body-sm text-content-secondary">
+        <p role="status" aria-label="Event count">
+            @if (query().trim() || problemsOnly()) {
+                {{ filtered().length }} of
             }
-        </ol>
-    }
-</section>
+            {{ entries().length }} recent {{ entries().length === 1 ? 'event' : 'events' }} · Newest first
+        </p>
+        <p>Export includes both log files.</p>
+    </div>
+}

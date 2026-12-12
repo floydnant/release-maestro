@@ -1,17 +1,19 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core'
+import { HlmAlertImports } from '@spartan-ng/helm/alert'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { ElectronService } from '../../../core/services/electron/electron.service'
 import { createRendererLogger } from '../../../core/logging/logger'
+import { IconComponent } from '../../../shared/components/icon/icon.component'
 import { DiagnosticPreviewComponent } from './diagnostic-preview.component'
 
 const log = createRendererLogger('diagnostics')
 
 @Component({
     selector: 'app-diagnostics',
-    imports: [HlmButton, DiagnosticPreviewComponent],
+    imports: [HlmAlertImports, HlmButton, IconComponent, DiagnosticPreviewComponent],
     templateUrl: './diagnostics.component.html',
+    host: { class: 'block h-full' },
     changeDetection: ChangeDetectionStrategy.OnPush,
-    host: { class: 'block' },
 })
 export class DiagnosticsComponent {
     private readonly electron = inject(ElectronService)

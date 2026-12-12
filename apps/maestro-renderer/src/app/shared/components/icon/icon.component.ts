@@ -1,6 +1,12 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core'
 import { NgIcon, provideIcons } from '@ng-icons/core'
 import {
+    octAlert,
+    octBug,
+    octCopy,
+    octDownload,
+    octInfo,
+    octSync,
     octCheckCircleFill,
     octCheck,
     octChevronDown,
@@ -35,6 +41,12 @@ import { solarAlarmSleep } from '@ng-icons/solar-icons/outline'
 import { semanticColor, SemanticColorIdentifier } from '../../design-tokens.generated'
 
 const icons = {
+    alert: octAlert,
+    bug: octBug,
+    copy: octCopy,
+    download: octDownload,
+    info: octInfo,
+    refresh: octSync,
     check: octCheck,
     chevronDown: octChevronDown,
     settings: octGear,

@@ -1,0 +1,96 @@
+<table hlmTable class="table-fixed" aria-labelledby="recent-events">
+    <thead hlmTHead class="sticky top-0 z-10 bg-background-elevated">
+        <tr>
+            <th hlmTh class="w-32 text-content-secondary" scope="col" aria-sort="descending">Time</th>
+            <th hlmTh class="w-24 text-content-secondary" scope="col">Level</th>
+            <th hlmTh class="text-content-secondary" scope="col">Event</th>
+            <th hlmTh class="w-24 text-content-secondary" scope="col">Source</th>
+            <th hlmTh class="w-10" scope="col"><span class="sr-only">Details</span></th>
+        </tr>
+    </thead>
+    @for (entry of entries(); track entry) {
+        <tbody
+            #row
+            hlmCollapsible
+            [expanded]="expanded() === entry"
+            (expandedChange)="toggle(entry, $event, row)"
+        >
+            <tr hlmTr class="diagnostic-event | group/event relative">
+                <td hlmTd>
+                    <time
+                        [attr.datetime]="entry.time"
+                        class="font-mono text-xs text-content-secondary tabular-nums"
+                        [attr.aria-label]="entry.time | date: 'medium'"
+                    >
+                        {{ entry.time | date: 'HH:mm:ss.SSS' }}
+                    </time>
+                </td>
+                <td hlmTd>
+                    <span
+                        class="inline-flex items-center gap-1.5 type-label-sm"
+                        [class]="{
+                            'text-content-danger': entry.level === 'error',
+                            'text-content-warning': entry.level === 'warn',
+                            'text-content-secondary': entry.level === 'info',
+                            'text-content-muted': entry.level === 'debug',
+                        }"
+                    >
+                        @switch (entry.level) {
+                            @case ('error') {
+                                <app-icon name="error" size="14" aria-hidden="true" /> Error
+                            }
+                            @case ('warn') {
+                                <app-icon name="alert" size="14" aria-hidden="true" /> Warn
+                            }
+                            @case ('info') {
+                                <app-icon name="info" size="14" aria-hidden="true" /> Info
+                            }
+                            @case ('debug') {
+                                <app-icon name="bug" size="14" aria-hidden="true" /> Debug
+                            }
+                        }
+                    </span>
+                </td>
+                <td hlmTd>
+                    <button
+                        hlmBtn
+                        hlmCollapsibleTrigger
+                        variant="plain"
+                        size="none"
+                        class="max-w-full after:absolute after:inset-0"
+                        [hlmOverflowTooltip]="entry.event"
+                        [attr.aria-label]="
+                            'Details for ' + entry.event + ' at ' + (entry.time | date: 'HH:mm:ss.SSS')
+                        "
+                    >
+                        <span class="truncate type-code-sm">{{ entry.event }}</span>
+                    </button>
+                </td>
+                <td hlmTd class="text-content-secondary capitalize">{{ entry.source }}</td>
+                <td hlmTd>
+                    <app-icon
+                        name="navigationForward"
+                        aria-hidden="true"
+                        size="14"
+                        class="text-content-secondary group-has-aria-expanded/event:rotate-90"
+                    />
+                </td>
+            </tr>
+            <tr hlmCollapsibleContent>
+                <td colspan="5" class="border-b border-border-subtle bg-background-canvas p-4">
+                    @if (expanded() === entry) {
+                        <app-diagnostic-details [entry]="entry" />
+                    }
+                </td>
+            </tr>
+        </tbody>
+    } @empty {
+        <tbody>
+            <tr>
+                <td colspan="5" class="p-8 text-center type-body-sm text-content-secondary">
+                    No matching events. Try a different search or filter.
+                </td>
+            </tr>
+        </tbody>
+    }
+</table>

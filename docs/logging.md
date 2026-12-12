@@ -36,8 +36,12 @@ takes over an automatic import. Switching mailboxes starts a separate import wit
 For import errors, record the error type and code with `diagnosticErrorSummary`. Apple Mail error
 messages can contain the configured mailbox name; the full message remains available to the UI.
 
-Settings → Support → Diagnostics shows the latest 20 events, newest first. It can open the log
-folder or save a JSONL export of both bounded files in chronological order. The export adds the app
+Settings → Support → Diagnostics shows the latest 20 events, newest first. Search this preview by
+event, source, scope, level, or field name and value. The warnings and errors filter works alongside
+search. Expand a row to inspect the timestamp and fields or copy that event as JSON.
+
+Open the log folder or export both bounded files as JSONL in chronological order. Preview filters
+do not affect the export. The export adds the app
 version and platform. It excludes the database and settings. Review the export before sharing it.
 No log is uploaded automatically.
 

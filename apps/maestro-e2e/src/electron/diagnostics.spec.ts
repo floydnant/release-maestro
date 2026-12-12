@@ -30,7 +30,7 @@ test('keeps renderer and worker events in a local log and exports them', async (
     await diagnostics.press('Enter')
     await expect(diagnostics).toHaveAttribute('aria-current', 'page')
     await expect(dialog.getByRole('heading', { name: 'Diagnostics' })).toBeVisible()
-    const preview = dialog.getByRole('list', { name: 'Latest 20 events' })
+    const preview = dialog.getByRole('table', { name: 'Recent events' })
     await expect(preview).toContainText('renderer.ready')
 
     const consoleMessages: string[] = []
@@ -81,6 +81,26 @@ test('keeps renderer and worker events in a local log and exports them', async (
             ]),
         )
 
+    await refresh.press('Enter')
+    const problems = dialog.getByRole('switch', { name: 'Warnings and errors only' })
+    await problems.press('Space')
+    await expect(problems).toBeChecked()
+    await expect(preview).not.toContainText('renderer.ready')
+
+    const search = dialog.getByRole('searchbox', { name: 'Search events' })
+    await search.fill('Private Music')
+    await expect(preview).toContainText('No matching events')
+    await search.fill('DIAGNOSTICS TEST REJECTION')
+    const rejection = preview.getByRole('button', { name: 'Details for process.unhandled-rejection' })
+    await rejection.press('Enter')
+    await expect(rejection).toHaveAttribute('aria-expanded', 'true')
+    await expect(preview).toContainText('diagnostics test rejection at [path]')
+    await expect(preview.getByRole('button', { name: 'Copy event' })).toBeVisible()
+    await rejection.press('Space')
+    await expect(rejection).toHaveAttribute('aria-expanded', 'false')
+    await dialog.getByRole('button', { name: 'Clear search' }).click()
+    await expect(search).toBeFocused()
+
     await electronApp.evaluate(({ dialog }, path) => {
         dialog.showSaveDialog = (async () => ({
             canceled: false,
@@ -101,6 +121,7 @@ test('keeps renderer and worker events in a local log and exports them', async (
     expect(exported.map(line => JSON.parse(line) as { event: string })).toEqual(
         expect.arrayContaining([
             expect.objectContaining({ event: 'diagnostics.exported', appVersion }),
+            expect.objectContaining({ event: 'renderer.ready' }),
             expect.objectContaining({ event: 'process.unhandled-rejection' }),
         ]),
     )
