@@ -1,3 +1,4 @@
+import { coverArtUrl } from '../../cover-art-url'
 import {
     AlbumSortField,
     emptyAlbumQuery,
@@ -961,7 +962,7 @@ describe('LibraryBrowseRepository', () => {
 
             const result = repository.querySongs({ query: query(), window: { offset: 0, limit: 10 } })
 
-            expect(result.rows[0]?.coverPath).toBe('/covers/song.png')
+            expect(result.rows[0]?.coverUrl).toBe(coverArtUrl('/covers/song.png'))
         })
 
         it("falls back to the album's, because a track with no embedded art still has an album", () => {
@@ -969,7 +970,7 @@ describe('LibraryBrowseRepository', () => {
 
             const result = repository.querySongs({ query: query(), window: { offset: 0, limit: 10 } })
 
-            expect(result.rows[0]?.coverPath).toBe('/covers/untrue.png')
+            expect(result.rows[0]?.coverUrl).toBe(coverArtUrl('/covers/untrue.png'))
         })
 
         it('reports no artwork rather than an empty string when neither has any', () => {
@@ -977,7 +978,7 @@ describe('LibraryBrowseRepository', () => {
 
             const result = repository.querySongs({ query: query(), window: { offset: 0, limit: 10 } })
 
-            expect(result.rows[0]?.coverPath).toBeNull()
+            expect(result.rows[0]?.coverUrl).toBeNull()
         })
     })
 
@@ -1275,7 +1276,7 @@ describe('LibraryBrowseRepository', () => {
                 year: 2007,
                 date: '2007-11-05',
                 catalogNumber: 'HDBCD002',
-                coverPath: '/covers/untrue.png',
+                coverUrl: coverArtUrl('/covers/untrue.png'),
                 recordLabelId: 'label-hyperdub',
                 recordLabelText: 'Hyperdub',
                 songCount: 2,

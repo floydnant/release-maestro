@@ -14,7 +14,7 @@ export const libraryOnboardingGuard: CanActivateFn = async (_route, state) => {
     // Browser dev mode has no settings IPC; never gate there.
     if (!electronService.isElectron) return true
 
-    const settings = await electronService.ipcRenderer.invoke('get-settings')
+    const settings = await electronService.api.getSettings()
     const hasLibrary = (settings.library?.folders?.length ?? 0) > 0
     if (hasLibrary || settings.library?.onboardingSkipped) return true
 

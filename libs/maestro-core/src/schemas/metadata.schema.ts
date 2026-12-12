@@ -1,3 +1,5 @@
+import { z } from 'zod'
+
 /**
  * Shared contract for the `metadata-engine` Rust worker and the Electron <-> renderer
  * IPC surface for music-metadata read / write / scan.
@@ -83,25 +85,28 @@ export interface PrescanFileFact {
  * `title` and `fileName` are plain optionals (no clear-via-null): providing an
  * empty/whitespace `title` removes it, while an empty `fileName` is an error.
  */
-export interface SongMetadataUpdate {
-    title?: string
-    artist?: string | null
-    albumTitle?: string | null
-    albumArtist?: string | null
-    year?: number | null
-    track?: number | null
-    genre?: string | null
-    comment?: string | null
-    date?: string | null
-    label?: string | null
-    catalogNumber?: string | null
-    musicalKey?: string | null
-    bpm?: number | null
-    energy?: string | null
-    lyrics?: string | null
-    /** Rename the file on disk. Empty/whitespace is rejected by the engine. */
-    fileName?: string
-}
+export const songMetadataUpdateSchema = z
+    .object({
+        title: z.string(),
+        artist: z.string().nullable(),
+        albumTitle: z.string().nullable(),
+        albumArtist: z.string().nullable(),
+        year: z.int().nullable(),
+        track: z.int().nullable(),
+        genre: z.string().nullable(),
+        comment: z.string().nullable(),
+        date: z.string().nullable(),
+        label: z.string().nullable(),
+        catalogNumber: z.string().nullable(),
+        musicalKey: z.string().nullable(),
+        bpm: z.number().nullable(),
+        energy: z.string().nullable(),
+        lyrics: z.string().nullable(),
+        /** Rename the file on disk. Empty/whitespace is rejected by the engine. */
+        fileName: z.string(),
+    })
+    .partial()
+export type SongMetadataUpdate = z.infer<typeof songMetadataUpdateSchema>
 
 // ---------------------------------------------------------------------------
 // Low-level JSONL worker protocol (used by the Electron main-process sidecar)
@@ -265,28 +270,3 @@ export type MetadataPrescanUpdate =
     | { phase: 'itemError'; path: string; code?: MetadataErrorCode; error: string }
     | { phase: 'completed'; count: number; errors: number }
     | { phase: 'error'; error: MetadataProtocolError }
-
-// ---------------------------------------------------------------------------
-// Typed Electron <-> renderer IPC contract for this feature
-// ---------------------------------------------------------------------------
-
-export const MetadataIpcChannel = {
-    ping: 'metadata:ping',
-    read: 'metadata:read',
-    write: 'metadata:write',
-} as const
-
-export type MetadataIpcChannel = (typeof MetadataIpcChannel)[keyof typeof MetadataIpcChannel]
-
-/** Renderer-facing request payloads (the main process injects the cover-art cache dir). */
-export interface ReadMetadataRequest {
-    path: string
-}
-
-export interface WriteMetadataRequest {
-    path: string
-    update: SongMetadataUpdate
-}
-
-// The per-channel payload/result types above are wired into the app-wide typed IPC
-// contract in `ipc/app-ipc.contract.ts` (see `MainIpcContract` / `RendererIpcContract`).

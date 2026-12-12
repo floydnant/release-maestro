@@ -1,74 +1,61 @@
-/**
- * Generic, transport-agnostic IPC contract layer.
- *
- * A *contract* is a map of channel name -> channel definition. Each definition
- * describes the channel by its *nature*, not by how it is called:
- *
- *  - {@link defineIpcRequest} — request/response. There is a response value the
- *    caller awaits. Registered on the handler with `.handle`, called with `.invoke`.
- *  - {@link defineIpcEvent} — fire-and-forget notification. No response, either
- *    direction. Registered with `.on`, emitted with `.send`.
- *
- * Both helpers return a small runtime object carrying `kind`, so the contract is
- * introspectable at runtime as well as in the type system. The payload/response
- * types live in the phantom generics and are recovered with {@link PayloadOf} /
- * {@link ResponseOf}.
- *
- * This file is intentionally free of any Electron dependency — see `typed-ipc.ts`
- * for the Electron-aware wrappers built on top of these primitives.
- */
+import type { z } from 'zod'
 
-/** A request/response channel: payload in, response out (both default to `void`). */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export interface IpcRequestDef<TPayload = void, TResponse = void> {
-    kind: 'request'
+interface ChannelOptions {
+    readonly channel: string
 }
 
-/** A fire-and-forget channel: payload in, no response (payload defaults to `void`). */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export interface IpcEventDef<TPayload = void> {
-    kind: 'event'
+interface RequestOptions extends ChannelOptions {
+    readonly developmentOnly?: true
+    readonly input?: z.ZodType
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type IpcChannelDef = IpcRequestDef<any, any> | IpcEventDef<any>
+interface EventOptions extends ChannelOptions {
+    readonly developmentOnly?: never
+}
 
-/** A full contract: every channel name mapped to its definition. */
-export type IpcContract = Record<string, IpcChannelDef>
+export interface IpcRequestDef<TResponse = unknown> extends RequestOptions {
+    readonly kind: 'request'
+    readonly __response?: TResponse
+}
 
-/** Declare a request/response channel. `defineIpcRequest<Payload, Response>()`. */
-export const defineIpcRequest = <TPayload = void, TResponse = void>(): IpcRequestDef<
-    TPayload,
-    TResponse
-> => ({ kind: 'request' })
+export interface IpcEventDef<TPayload = unknown> extends EventOptions {
+    readonly kind: 'event'
+    readonly __payload?: TPayload
+}
 
-/** Declare a fire-and-forget channel. `defineIpcEvent<Payload>()`. */
-export const defineIpcEvent = <TPayload = void>(): IpcEventDef<TPayload> => ({ kind: 'event' })
+export type IpcOperation = IpcRequestDef | IpcEventDef
+export type IpcOperations = Record<string, IpcOperation>
 
-/** Identity helper that preserves the literal channel keys while constraining values. */
-export const defineIpcContract = <const TContract extends IpcContract>(contract: TContract): TContract =>
-    contract
+/** A request/response channel. The input schema also supplies the payload type. */
+export const defineIpcRequest =
+    <TResponse = void>() =>
+    <const Options extends RequestOptions>(
+        options: Options,
+    ): Options & { readonly kind: 'request'; readonly __response?: TResponse } => ({
+        ...options,
+        kind: 'request',
+    })
 
-/** Recover the payload type from a channel definition. */
-export type PayloadOf<TDef> =
-    TDef extends IpcRequestDef<infer TPayload, infer _TResponse>
-        ? TPayload
-        : TDef extends IpcEventDef<infer TPayload>
-          ? TPayload
-          : never
+/** A fire-and-forget channel. Only main-to-renderer events carry a payload. */
+export const defineIpcEvent =
+    <TPayload = void>() =>
+    <const Options extends EventOptions>(
+        options: Options,
+    ): Options & { readonly kind: 'event'; readonly __payload?: TPayload } => ({
+        ...options,
+        kind: 'event',
+    })
 
-/** Recover the response type from a channel definition (events resolve to `void`). */
-export type ResponseOf<TDef> = TDef extends IpcRequestDef<infer _TPayload, infer TResponse> ? TResponse : void
+export type PayloadOf<T> = T extends { readonly input: infer Schema extends z.ZodType }
+    ? z.output<Schema>
+    : T extends IpcEventDef<infer Payload>
+      ? Payload
+      : void
 
-/** A `void` payload becomes zero arguments; anything else becomes a single payload arg. */
-export type PayloadArgs<TPayload> = [TPayload] extends [void] ? [] : [payload: TPayload]
+export type ResponseOf<T> = T extends IpcRequestDef<infer Response> ? Response : never
 
-/** Channel names in a contract that are request/response channels. */
-export type RequestChannels<TContract extends IpcContract> = {
-    [K in keyof TContract]: TContract[K] extends IpcRequestDef ? K : never
-}[keyof TContract]
+export type PayloadArgs<T> = [T] extends [void] ? [] : [payload: T]
 
-/** Channel names in a contract that are fire-and-forget channels. */
-export type EventChannels<TContract extends IpcContract> = {
-    [K in keyof TContract]: TContract[K] extends IpcEventDef ? K : never
-}[keyof TContract]
+export type ByChannel<T extends IpcOperations> = {
+    [Operation in T[keyof T] as Operation['channel']]: Operation
+}

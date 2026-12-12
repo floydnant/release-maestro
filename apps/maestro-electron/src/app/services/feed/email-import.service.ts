@@ -2,6 +2,7 @@ import {
     EmailImportProgress,
     EmailImportProgressUpdate,
     EmailImportTrigger,
+    rendererOperations,
     toRendererEmitter,
 } from '@release-maestro/core'
 import { BrowserWindow } from 'electron'
@@ -34,7 +35,8 @@ type BroadcastProgress = (update: EmailImportProgressUpdate) => void
 
 const broadcastToAllWindows: BroadcastProgress = update => {
     for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) toRendererEmitter(win.webContents).send('email-import-progress', update)
+        if (!win.isDestroyed())
+            toRendererEmitter(win.webContents).send(rendererOperations.onEmailImportProgress, update)
     }
 }
 

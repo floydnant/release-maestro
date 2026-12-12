@@ -11,7 +11,12 @@ import {
 } from '@angular/core'
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { RouterModule } from '@angular/router'
-import { assertUnreachable, HydratedFeedItem, resolveFeedSettings } from '@release-maestro/core'
+import {
+    assertUnreachable,
+    HydratedFeedItem,
+    MAX_FEED_PAGE_SIZE,
+    resolveFeedSettings,
+} from '@release-maestro/core'
 import { HlmButtonImports } from '@spartan-ng/helm/button'
 import { HlmTooltipImports } from '@spartan-ng/helm/tooltip'
 import { HlmProgressImports } from '@spartan-ng/helm/progress'
@@ -124,8 +129,10 @@ export class FeedComponent {
 
                     const previousItems = previousState?.items ?? []
                     const lastLoadedItemIndex = previousItems.length - 1
-                    const itemCountToFetch =
-                        furthestScrolledIndex + NUM_PREFETCH_ITEMS - Math.max(lastLoadedItemIndex, 0)
+                    const itemCountToFetch = Math.min(
+                        MAX_FEED_PAGE_SIZE,
+                        furthestScrolledIndex + NUM_PREFETCH_ITEMS - Math.max(lastLoadedItemIndex, 0),
+                    )
 
                     try {
                         const items = await this.feedService.loadFeed(0, itemCountToFetch, [

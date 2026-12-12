@@ -89,11 +89,11 @@
                                     <span
                                         class="album-tile__cover | grid aspect-square w-full place-items-center overflow-hidden rounded-sm bg-background-surface shadow-lg"
                                     >
-                                        @if (album.coverPath) {
+                                        @if (album.coverUrl) {
                                             <img
                                                 class="size-full object-cover opacity-0 transition-opacity duration-moderate ease-standard"
                                                 alt=""
-                                                [src]="fileUrl(album.coverPath)"
+                                                [src]="album.coverUrl"
                                                 (load)="onCoverLoad($event)"
                                             />
                                         } @else {

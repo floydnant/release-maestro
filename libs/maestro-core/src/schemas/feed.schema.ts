@@ -6,6 +6,9 @@ import {
 } from './feed-source.schema'
 import { BandData, ScrapedTralbumInfo } from './bandcamp-api.schema'
 
+// Main hydrates the releases in each page concurrently.
+export const MAX_FEED_PAGE_SIZE = 10
+
 const feedItemBaseSchema = z.object({
     id: z.string(),
     /**

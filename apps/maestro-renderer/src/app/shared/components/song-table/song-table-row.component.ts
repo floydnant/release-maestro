@@ -5,7 +5,6 @@ import type { SongRow } from '@release-maestro/core'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { HlmOverflowTooltip, HlmTooltip } from '@spartan-ng/helm/tooltip'
 import { isSelectionModifierHeld } from '../../browse/song-selection'
-import { fileUrl } from '../../utils/file-url.util'
 import { formatBpm, formatDateShort, formatDuration } from '../../utils/formatting.utils'
 import { IconComponent } from '../icon/icon.component'
 import {
@@ -68,5 +67,4 @@ export class SongTableRowComponent {
     protected formatDuration = formatDuration
     protected formatDateShort = formatDateShort
     protected formatBpm = formatBpm
-    protected fileUrl = fileUrl
 }

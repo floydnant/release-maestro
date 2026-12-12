@@ -20,7 +20,6 @@ import { RouterLink } from '@angular/router'
 import type { AlbumQuery, AlbumRow, BrowseWindow } from '@release-maestro/core'
 import type { BrowseResult } from '../../browse/browse-query'
 import { IconComponent } from '../icon/icon.component'
-import { fileUrl } from '../../utils/file-url.util'
 
 /**
  * The albums grid — the only grid in the library, because `albums.coverPath` is the
@@ -208,7 +207,6 @@ export class AlbumGridComponent {
     /** {@link restoreScrollTop} has been applied, so nothing should offer it again. */
     scrollRestored = output<void>()
 
-    protected readonly fileUrl = fileUrl
     protected readonly gap = TILE_GAP
     protected readonly minTileWidth = MIN_TILE_WIDTH
 

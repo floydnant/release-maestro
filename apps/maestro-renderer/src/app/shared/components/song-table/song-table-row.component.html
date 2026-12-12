@@ -34,12 +34,8 @@
         role="gridcell"
         [style.width.px]="widths.cover"
     >
-        @if (row().coverPath) {
-            <img
-                class="aspect-square h-full rounded-sm object-cover"
-                alt=""
-                [src]="fileUrl(row().coverPath!)"
-            />
+        @if (row().coverUrl) {
+            <img class="aspect-square h-full rounded-sm object-cover" alt="" [src]="row().coverUrl!" />
         } @else {
             <span
                 class="flex aspect-square h-full items-center justify-center rounded-sm bg-background-surface"

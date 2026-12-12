@@ -24,6 +24,13 @@ describe('appSettingsSchema (write validation)', () => {
         expect(() => appSettingsSchema.parse({ library: 'not-an-object' })).toThrow()
     })
 
+    it('rejects malformed email plugin settings', () => {
+        expect(() => appSettingsSchema.parse({ emailPluginConfig: 42 })).toThrow()
+        expect(() =>
+            appSettingsSchema.parse({ emailPluginConfig: { APPLE_MAIL: { mailboxName: 42 } } }),
+        ).toThrow()
+    })
+
     it('accepts either feed filter preference and rejects invalid writes', () => {
         for (const hideUnplayableReleases of [true, false]) {
             expect(appSettingsSchema.parse({ feed: { hideUnplayableReleases } }).feed).toEqual({

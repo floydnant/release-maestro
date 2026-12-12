@@ -51,10 +51,14 @@ For changed files, check:
 - **Removed behavior.** Loading states, empty states, error branches, fallbacks, keyboard paths, or
   affordances that existed before and are gone now. Distinguish deletion from intentional product
   change.
-- **IPC contract drift.** A channel's payload changed on one side only. Check the `ipcMain.handle`
-  in `apps/maestro-electron`, the `ipcRenderer.invoke` caller in `apps/maestro-renderer`, and the
-  schema in `libs/maestro-core` agree. Renderer-side `ipcRenderer.on` listeners must be torn down
-  when the component or service is destroyed, or handlers stack up and fire repeatedly.
+- **IPC contract drift.** Trace the renderer call through
+  [`main.preload.ts`](../../../apps/maestro-electron/src/app/api/main.preload.ts), the schema in
+  [`app-ipc.contract.ts`](../../../libs/maestro-core/src/ipc/app-ipc.contract.ts), and the handler in
+  [`app.events.ts`](../../../apps/maestro-electron/src/app/events/app.events.ts) or
+  [`electron.events.ts`](../../../apps/maestro-electron/src/app/events/electron.events.ts).
+  [`desktop-ipc.ts`](../../../apps/maestro-electron/src/app/events/desktop-ipc.ts) checks the sender and parses the payload.
+  Check that parsing preserves the payload fields the handler needs and that the caller uses the
+  declared result. Check that subscription teardown calls the preload cleanup function.
 - **Process ownership.** The main process owns the scan lifecycle (`docs/adr/0001`), and scan UI is
   paced independently of scan data (`docs/adr/0002`). Lifecycle decisions migrating into the renderer,
   or UI re-coupling itself to raw scan events, are regressions against a decision.

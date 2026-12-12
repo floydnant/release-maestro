@@ -54,9 +54,9 @@ tears it down. When wrapping a source that
 emits, this is the shape — a `Subject` you own and complete, not a bare `new Observable` with manual
 bookkeeping.
 
-**Wrapping an event emitter.** `fromEventPattern` is how the renderer's `feed.service.ts` and
-`library.service.ts` adapt `ipcRenderer.on` into a stream. Prefer it over a hand-rolled `Subject` when
-the source is already an add/remove listener pair.
+**Wrapping an event emitter.** The renderer's `feed.service.ts` and `library.service.ts` use
+`fromEventPattern` to adapt preload subscriptions into streams. In the remove handler, call the
+cleanup function returned by the preload subscription.
 
 **Batching a fast producer.** `feed.backend.service.ts` uses `bufferCount(50)` followed by
 `concatMap` — collect 50, then process batches strictly in order. That pairing is the idiom for a
@@ -84,8 +84,8 @@ the meaning of the data, not just the control flow.
 
 ## Subscription lifetime
 
-- Every subscription needs a defined end. In the renderer that is `takeUntilDestroyed()`; an
-  `ipcRenderer.on` listener that outlives its component fires forever and stacks up on re-entry.
+- Tie renderer subscriptions to `takeUntilDestroyed()` so stream teardown removes the preload
+  listener when the component or service is destroyed.
 - In the main process, complete the `Subject` you created. A `Subject` that never completes is a leak
   with a long fuse.
 - **Manual `.subscribe()` needs a reason.** Prefer landing a stream in state — see angular-patterns

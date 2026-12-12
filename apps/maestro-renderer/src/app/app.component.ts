@@ -234,7 +234,6 @@ export class AppComponent {
 
         if (this.electronService.isElectron) {
             console.log('Run in electron')
-            console.log('Electron ipcRenderer', this.electronService.ipcRenderer)
         } else {
             console.log('Run in browser')
         }

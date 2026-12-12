@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { fixtureCoverPath } from '../../fixtures/cover-art.fixture'
+import { fixtureCoverUrl } from '../../fixtures/cover-art.fixture'
 import { LibraryScanStatus, LibraryScanTerminalResult } from '@release-maestro/core'
 import { createRendererScenario, scenarioBuilder } from '../scenario-harness'
 
@@ -166,7 +166,7 @@ test('the import page only goes dark once there is cover art to show behind it',
 
     await controller.emit('library:scan-status', {
         status: { ...status, revision: 2 },
-        newAlbums: [{ albumTitle: 'Karasu', artist: 'Kodama', coverPath: fixtureCoverPath('karasu') }],
+        newAlbums: [{ albumTitle: 'Karasu', artist: 'Kodama', coverUrl: fixtureCoverUrl('karasu') }],
     })
     await expect(backdrop).toHaveCSS('background-color', 'rgb(0, 0, 0)')
 })

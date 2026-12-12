@@ -1,14 +1,24 @@
+import { mainOperations } from '@release-maestro/core'
+
 const openExternal = jest.fn().mockResolvedValue(undefined)
-const handle = jest.fn<void, [string, (event: unknown, url: string) => Promise<void>]>()
+const frame = { origin: 'http://localhost:4200', url: 'http://localhost:4200/' }
+const sender = { mainFrame: frame }
+const trustedEvent = { senderFrame: frame, sender }
+const handle = jest.fn<void, [string, (event: unknown, url: unknown) => Promise<void>]>()
+const on = jest.fn<void, [string, (...args: unknown[]) => void]>()
+const mockApp = { isPackaged: false }
+const mockGet = jest.fn()
 
 jest.mock('electron', () => ({
-    ipcMain: { handle, on: jest.fn() },
+    app: mockApp,
+    ipcMain: { handle, on },
     shell: { openExternal },
 }))
 // app.events registers every handler on import; stub its service dependencies so only the
 // `open-url` wiring is exercised.
-jest.mock('../app', () => ({ __esModule: true, default: {} }))
-jest.mock('../di', () => ({ diContainer: {} }))
+jest.mock('../app', () => ({ __esModule: true, default: { mainWindow: { webContents: sender } } }))
+jest.mock('../../environments/environment', () => ({ environment: { production: false } }))
+jest.mock('../di', () => ({ diContainer: { get: mockGet } }))
 jest.mock('../services/library/library-browse.repository', () => ({}))
 jest.mock('../services/library/library-folders.service', () => ({}))
 jest.mock('../services/library/library-scan.service', () => ({}))
@@ -32,18 +42,81 @@ describe('open-url IPC boundary', () => {
     afterEach(() => jest.restoreAllMocks())
 
     it.each(['https://artist.bandcamp.com/album/release', 'http://example.com'])('opens %s', async url => {
-        await openUrlHandler({}, url)
+        await openUrlHandler(trustedEvent, url)
         expect(openExternal).toHaveBeenCalledTimes(1)
         expect(openExternal).toHaveBeenCalledWith(url)
         expect(console.warn).not.toHaveBeenCalled()
     })
 
+    it('rejects callers outside the app main frame', () => {
+        expect(() => openUrlHandler({ sender, senderFrame: { ...frame } }, 'https://example.com')).toThrow(
+            'Rejected IPC from an untrusted frame',
+        )
+        expect(openExternal).not.toHaveBeenCalled()
+    })
+
+    it('rejects a payload that is not a URL string', () => {
+        expect(() => openUrlHandler(trustedEvent, {})).toThrow('Invalid IPC payload for open-url')
+        expect(openExternal).not.toHaveBeenCalled()
+    })
+
     it.each(['file:///tmp/music', 'javascript:alert(1)', 'custom-handler:command', 'invalid'])(
         'rejects %s',
         async url => {
-            await openUrlHandler({}, url)
+            await openUrlHandler(trustedEvent, url)
             expect(openExternal).not.toHaveBeenCalled()
             expect(console.warn).toHaveBeenCalledWith(expect.any(String), url)
         },
     )
+})
+
+it.each([false, true])('registers the declared operations with packaged=%s', packaged => {
+    const firstRequest = handle.mock.calls.length
+    const firstEvent = on.mock.calls.length
+    mockApp.isPackaged = packaged
+    try {
+        jest.isolateModules(() => {
+            jest.requireActual('./app.events')
+            jest.requireActual('./electron.events')
+        })
+    } finally {
+        mockApp.isPackaged = false
+    }
+
+    const expected = Object.values(mainOperations).filter(
+        operation => !packaged || !('developmentOnly' in operation && operation.developmentOnly),
+    )
+    expect(
+        handle.mock.calls
+            .slice(firstRequest)
+            .map(([channel]) => channel)
+            .sort(),
+    ).toEqual(
+        expected
+            .filter(operation => operation.kind === 'request')
+            .map(operation => operation.channel)
+            .sort(),
+    )
+    expect(
+        on.mock.calls
+            .slice(firstEvent)
+            .map(([channel]) => channel)
+            .sort(),
+    ).toEqual(
+        expected
+            .filter(operation => operation.kind === 'event')
+            .map(operation => operation.channel)
+            .sort(),
+    )
+})
+
+it('lets the folder service validate relative paths from existing settings', async () => {
+    const registration = handle.mock.calls.find(([channel]) => channel === 'library:validate-folders')
+    if (!registration) throw new Error('Folder validation handler was not registered')
+    const validate = jest.fn().mockResolvedValue([])
+    mockGet.mockResolvedValueOnce({ validate })
+
+    await registration[1](trustedEvent, { paths: ['Music', '/Volumes/Library'] })
+
+    expect(validate).toHaveBeenCalledWith(['Music', '/Volumes/Library'])
 })

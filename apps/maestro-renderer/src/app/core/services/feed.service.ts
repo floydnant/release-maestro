@@ -6,7 +6,7 @@ import {
     HydratedFeedItem,
     USE_SAME_MESSAGE,
 } from '@release-maestro/core'
-import { EMPTY, fromEventPattern, map, share } from 'rxjs'
+import { EMPTY, fromEventPattern, share } from 'rxjs'
 import { UiSideException } from '../../shared/ui-facing.exceptions'
 import { ElectronService } from './electron/electron.service'
 
@@ -17,13 +17,10 @@ export class FeedService {
     private electronService = inject(ElectronService)
 
     emailImportProgress$ = this.electronService.isElectron
-        ? fromEventPattern<[Electron.IpcRendererEvent, EmailImportProgressUpdate]>(
-              handler => this.electronService.ipcRenderer.on('email-import-progress', handler),
-              handler => this.electronService.ipcRenderer.off('email-import-progress', handler),
-          ).pipe(
-              map(([_event, progress]) => progress),
-              share({ resetOnRefCountZero: true }),
-          )
+        ? fromEventPattern<EmailImportProgressUpdate>(
+              handler => this.electronService.api.onEmailImportProgress(handler),
+              (_handler, unsubscribe: () => void) => unsubscribe(),
+          ).pipe(share({ resetOnRefCountZero: true }))
         : EMPTY
 
     /**
@@ -34,14 +31,14 @@ export class FeedService {
 
     /** Resolves when the import settles. An `auto` request is a no-op unless the last import is stale. */
     async triggerEmailImport(trigger: EmailImportTrigger) {
-        await this.electronService.ipcRenderer.invoke('trigger-email-import', { trigger })
+        await this.electronService.api.triggerEmailImport({ trigger })
     }
     cancelEmailImport() {
-        this.electronService.ipcRenderer.send('email-import-abort')
+        this.electronService.api.cancelEmailImport()
     }
 
     async loadFeed(index: number, count: number, excludedIds: string[] = []): Promise<HydratedFeedItem[]> {
-        const result = await this.electronService.ipcRenderer.invoke('load-feed', {
+        const result = await this.electronService.api.loadFeed({
             index,
             count,
             excludedIds,
@@ -54,13 +51,13 @@ export class FeedService {
     }
 
     async hasFeed(): Promise<boolean> {
-        const hasFeed = await this.electronService.ipcRenderer.invoke('has-feed')
+        const hasFeed = await this.electronService.api.hasFeed()
 
         return hasFeed
     }
 
     markFeedItemViewed(id: string, feedItemType: HydratedFeedItem['type'], isSnoozed = false): Promise<void> {
-        return this.electronService.ipcRenderer.invoke('mark-feed-item-viewed', {
+        return this.electronService.api.markFeedItemViewed({
             id,
             type: feedItemType,
             isSnoozed,

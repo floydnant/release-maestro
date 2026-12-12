@@ -140,10 +140,9 @@ dialog.showOpenDialog = async () => ({ canceled: false, filePaths: ['/abs/path/t
 
 Then click the real browse button and continue through the flow.
 
-Invoking `library:start-scan` from the renderer looks faster and costs more. It skips
-`saveFolders`, so the folder never reaches settings and onboarding never finishes, leaving a state
-the app cannot reach on its own. Save direct IPC for reading state, such as
-`library:get-scan-status` and `get-settings`.
+Use the onboarding controls to save the folder and start the scan. Use the renderer's preload API
+for read-only inspection, such as `await window.maestro.getScanStatus()` or
+`await window.maestro.getSettings()`.
 
 ## Finish the session
 

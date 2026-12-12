@@ -1,6 +1,6 @@
+import { coverArtUrl } from '../../cover-art-url'
 import {
     LibraryAlbumPreview,
-    LibraryIpcChannel,
     LibraryLastScanInfo,
     LibraryScanFailureStage,
     LibraryScanFileFailure,
@@ -10,6 +10,7 @@ import {
     LibraryScanTerminalError,
     LibraryScanTerminalResult,
     LibraryScanTrigger,
+    rendererOperations,
     toRendererEmitter,
 } from '@release-maestro/core'
 import { BrowserWindow } from 'electron'
@@ -371,7 +372,7 @@ export class LibraryScanService {
         const preview: LibraryAlbumPreview = {
             albumTitle: metadata.albumTitle,
             artist: metadata.albumArtist ?? metadata.artist,
-            coverPath: metadata.coverPath,
+            coverUrl: coverArtUrl(metadata.coverPath),
         }
         this.recentAlbums.push(preview)
         if (this.recentAlbums.length > SNAPSHOT_ALBUM_LIMIT) this.recentAlbums.shift()
@@ -399,7 +400,7 @@ export class LibraryScanService {
         }
         for (const win of BrowserWindow.getAllWindows()) {
             if (!win.isDestroyed()) {
-                toRendererEmitter(win.webContents).send(LibraryIpcChannel.scanStatus, event)
+                toRendererEmitter(win.webContents).send(rendererOperations.onScanStatus, event)
             }
         }
     }

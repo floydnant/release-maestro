@@ -80,7 +80,7 @@ what ran and any meaningful gap. A named gate in the task or another workflow st
 - `make e2e` — development Electron E2E and part of `make sure`. The E2E targets type-check
   themselves first.
 - `make e2e-production` — package the app for the host OS and run the production-compatible Electron
-  suite. Use it for file-URL routing, lazy chunks, packaging-only, and cross-platform behavior.
+  suite. Use it for packaged protocol routing, lazy chunks, and cross-platform behavior.
 - `make dev-instance-self-test` — verify the instance manager by starting two complete development
   stacks in temporary worktrees from committed `HEAD`. Run it after committing changes to
   `tools/dev-instance`; CI runs it separately.

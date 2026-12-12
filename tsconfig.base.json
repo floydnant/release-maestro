@@ -33,6 +33,7 @@
         "useDefineForClassFields": false,
         "paths": {
             "@release-maestro/core": ["libs/maestro-core/src/index.ts"],
+            "@release-maestro/core/desktop-api": ["libs/maestro-core/src/ipc/desktop-api.ts"],
             "@spartan-ng/helm/*": ["apps/maestro-renderer/src/app/shared/ui/*/index.ts"]
         },
         "baseUrl": ".",

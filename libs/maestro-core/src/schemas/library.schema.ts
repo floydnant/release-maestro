@@ -4,18 +4,8 @@ import type { MetadataErrorCode, MetadataScanUpdate, ScanResult } from './metada
 // Library scan — main-process-owned scan lifecycle, renderer-facing status
 // ---------------------------------------------------------------------------
 
-export const LibraryIpcChannel = {
-    pickFolders: 'library:pick-folders',
-    validateFolders: 'library:validate-folders',
-    startScan: 'library:start-scan',
-    cancelScan: 'library:cancel-scan',
-    getScanStatus: 'library:get-scan-status',
-    scanStatus: 'library:scan-status',
-} as const
-
-export type LibraryIpcChannel = (typeof LibraryIpcChannel)[keyof typeof LibraryIpcChannel]
-
-export type LibraryScanTrigger = 'startup' | 'manual' | 'onboarding' | 'debug'
+export const requestedLibraryScanTriggers = ['manual', 'onboarding', 'debug'] as const
+export type LibraryScanTrigger = 'startup' | (typeof requestedLibraryScanTriggers)[number]
 
 // ---------------------------------------------------------------------------
 // Folder validation
@@ -33,10 +23,6 @@ export interface LibraryFolderValidation {
     nestedUnder?: string
     /** Human-readable reason when `available` is false. */
     error?: string
-}
-
-export interface ValidateLibraryFoldersRequest {
-    paths: string[]
 }
 
 export type LibraryScanPhase = 'idle' | 'discovering' | 'reading' | LibraryScanOutcome
@@ -105,14 +91,14 @@ export interface LibraryScanTerminalResult {
 
 /**
  * Deduped album preview streamed to the renderer for the import cover mosaic.
- * The cover-art cache is content-addressed, so `coverPath` doubles as the dedup
- * key — identical artwork is never shown twice.
+ * The scanner dedupes by cover path. The renderer dedupes by the URL issued
+ * for that path during the current app launch.
  */
 export interface LibraryAlbumPreview {
     albumTitle: string | null
     artist: string | null
-    /** Absolute filesystem path to cached cover art (render via a file:// URL). Unique per preview. */
-    coverPath: string
+    /** URL issued for the preview's library cover art in this launch. */
+    coverUrl: string
 }
 
 /**
@@ -172,12 +158,6 @@ export interface LibraryScanSnapshot {
     /** Most recent album previews from the current/last scan, in arrival order. */
     albums: LibraryAlbumPreview[]
     lastScan: LibraryLastScanInfo | null
-}
-
-export interface StartLibraryScanRequest {
-    trigger: Exclude<LibraryScanTrigger, 'startup'>
-    /** Explicit paths override (debug tooling). Defaults to the configured library folders. */
-    paths?: string[]
 }
 
 /**
