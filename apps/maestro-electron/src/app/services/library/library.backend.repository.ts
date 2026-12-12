@@ -67,6 +67,13 @@ export interface PrescanBatchComparison {
     changedPaths: string[]
 }
 
+interface AvailabilityProbe {
+    songId: string
+    originalPath: string
+    foundPath: string
+    pendingAlias?: string
+}
+
 interface MovedSongCandidate {
     original: DbSong
     found: DbSong
@@ -129,7 +136,7 @@ export class LibraryBackendRepository {
         const probes = this.findAvailabilityProbes(scan.seenAt, pending)
         const candidates = scan.abortSignal?.aborted ? [] : this.findMovedSongCandidates(scan.seenAt, pending)
         // A matched destination takes precedence over a same-size availability
-        // probe. Check each original once, including every link of a rename chain.
+        // probe, including every link of a rename chain.
         for (const candidate of candidates) {
             for (const previous of previousLocations(candidate)) {
                 probes.set(previous.id, {
@@ -151,11 +158,21 @@ export class LibraryBackendRepository {
         }
         for (const probe of probes.values()) {
             if (scan.abortSignal?.aborted) break
-            const location = await this.compareLocations(
+            let location = await this.compareLocations(
                 probe.originalPath,
-                probe.foundPath,
+                probe.pendingAlias ?? probe.foundPath,
                 scan.unavailableFolders,
             )
+            // On a case-sensitive disk the other spelling can be absent.
+            // Recheck against the actual discovery before giving up on evidence.
+            if (location == 'unknown' && probe.pendingAlias) {
+                if (scan.abortSignal?.aborted) break
+                location = await this.compareLocations(
+                    probe.originalPath,
+                    probe.foundPath,
+                    scan.unavailableFolders,
+                )
+            }
             if (location == 'copy') {
                 // Commit positive evidence before another filesystem await. Even
                 // a forced shutdown during the next probe must preserve this copy.
@@ -303,10 +320,7 @@ export class LibraryBackendRepository {
     }
 
     /** Positive availability evidence must not depend on a destination finishing its metadata read. */
-    private findAvailabilityProbes(
-        seenAt: Date,
-        pending: DbSong[][],
-    ): Map<string, { songId: string; originalPath: string; foundPath: string }> {
+    private findAvailabilityProbes(seenAt: Date, pending: DbSong[][]): Map<string, AvailabilityProbe> {
         const seenSizes = this.database.db
             .select({ size: songsTable.size })
             .from(songsTable)
@@ -317,9 +331,7 @@ export class LibraryBackendRepository {
                 size: songsTable.size,
                 firstSeenAt: songsTable.firstSeenAt,
                 replacedAt: songsTable.replacedAt,
-                fingerprintSeenAt: sql<
-                    number | null
-                >`case when ${songsTable.scannedFileFingerprint} is not ${songsTable.fileFingerprint} then ${songsTable.fingerprintSeenAt} end`,
+                fingerprintSeenAt: songsTable.fingerprintSeenAt,
             })
             .from(songsTable)
             .where(eq(songsTable.lastSeenAt, seenAt))
@@ -331,10 +343,9 @@ export class LibraryBackendRepository {
         const bySpelling = new Map<string, Destination>()
         for (const song of seenSongs) {
             const { size, path } = song
-            const firstSeenAt =
-                song.fingerprintSeenAt == null
-                    ? (song.replacedAt ?? song.firstSeenAt)
-                    : new Date(song.fingerprintSeenAt)
+            // Use the same chronology as ingest, including replacements
+            // that a later deep read can reveal despite an unchanged fingerprint.
+            const firstSeenAt = song.fingerprintSeenAt ?? song.replacedAt ?? song.firstSeenAt
             if (!firstSeenAt) continue
             const key = size + '/' + path.toLowerCase()
             const latest = bySize.get(size)
@@ -352,7 +363,7 @@ export class LibraryBackendRepository {
             .from(songsTable)
             .where(and(lt(songsTable.lastSeenAt, seenAt), inArray(songsTable.size, seenSizes)))
             .all()
-        const probes = new Map<string, { songId: string; originalPath: string; foundPath: string }>()
+        const probes = new Map<string, AvailabilityProbe>()
         for (const original of originals) {
             const alias = bySpelling.get(original.size + '/' + original.path.toLowerCase())
             const destination =
@@ -391,8 +402,8 @@ export class LibraryBackendRepository {
                 }
                 const currentProbe = probes.get(song.id)
                 const otherProbe = probes.get(other.id)
-                if (currentProbe) currentProbe.foundPath = other.path
-                if (otherProbe) otherProbe.foundPath = song.path
+                if (currentProbe) currentProbe.pendingAlias = other.path
+                if (otherProbe) otherProbe.pendingAlias = song.path
             }
         }
         return probes

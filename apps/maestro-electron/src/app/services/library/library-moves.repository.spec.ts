@@ -349,6 +349,44 @@ describe('moved songs', () => {
         expect(rows().find(song => song.path === b.path)?.id).toBe(identity)
     })
 
+    it('checks excluded originals between reads even when a replacement keeps the same fingerprint', async () => {
+        const a = metadata('/excluded/a')
+        const b = metadata('/music/b', { contentHash: 'b'.repeat(64) })
+        discover([a, b], first)
+        repository.processPrescanBatch([fact(b)], next)
+        compareLocations.mockResolvedValueOnce('copy')
+        await finish(next)
+        compareLocations.mockResolvedValue('moved')
+        const later = new Date(30_000)
+        repository.processPrescanBatch([fact(b)], later)
+        repository.ingestMetadata({ ...a, path: b.path }, fact(b), later, 'next-extractor')
+        await finish(later)
+        expect(rows()).toHaveLength(2)
+        expect(rows().find(song => song.path === a.path)?.lastAvailableAt).toEqual(next)
+    })
+
+    it('keeps a copy when the previous case spelling is absent on a case-sensitive disk', async () => {
+        const a = metadata('/music/A.wav')
+        const b = metadata('/music/a.wav')
+        const c = metadata('/other/c.wav')
+        discover([a], first)
+        discover([b], next)
+        await finish(next, { complete: false })
+        const third = new Date(30_000)
+        repository.processPrescanBatch([fact(c)], third)
+        compareLocations.mockImplementation(async (old, found) => {
+            if (old !== b.path) return 'moved'
+            return found === a.path ? 'unknown' : 'copy'
+        })
+        await finish(third, { failedReadPaths: new Set([c.path]) })
+        expect(rows().find(song => song.path === b.path)?.lastAvailableAt).toEqual(third)
+        compareLocations.mockResolvedValue('moved')
+        const retry = new Date(40_000)
+        discover([c], retry)
+        await finish(retry)
+        expect(rows()).toHaveLength(3)
+    })
+
     it('recognizes replaced bytes on a forced refresh with identical discovery facts', async () => {
         const a = metadata('/old/a')
         const b = metadata('/old/b', { contentHash: 'b'.repeat(64) })
