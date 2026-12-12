@@ -22,6 +22,9 @@ import { IconComponent } from '../../shared/components/icon/icon.component'
 import { ProgressRingComponent } from '../../shared/components/progress-ring/progress-ring.component'
 import { ImportMosaicComponent } from './import-mosaic.component'
 import { settingsLink } from '../settings/settings-link'
+import { createRendererLogger } from '../../core/logging/logger'
+
+const log = createRendererLogger('library-import')
 
 type ImportStep = 'pick' | 'scanning' | 'done'
 
@@ -196,7 +199,7 @@ export class LibraryImportComponent {
             this.watchedScanId.set(status.scanId)
             this.step.set('scanning')
         } catch (error) {
-            console.error('Failed to start library import:', error)
+            log.error('library.import.start.failed', error)
             this.step.set('pick')
             this.startFailed.set(true)
         } finally {

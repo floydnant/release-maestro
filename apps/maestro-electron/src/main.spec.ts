@@ -5,9 +5,12 @@ import { deferred } from './test/fixtures/deferred.fixture'
 const mockApp = Object.assign(new EventEmitter(), {
     quit: jest.fn(),
     setName: jest.fn(),
+    isPackaged: false,
 })
 const mockDestroyAll = jest.fn<Promise<void>, []>()
 
+jest.mock('./app/logging/logging.events', () => ({}))
+jest.mock('./environments/environment', () => ({ environment: { version: 'test' } }))
 jest.mock('dotenv/config', () => ({}))
 jest.mock('electron', () => ({ app: mockApp, BrowserWindow: {} }))
 jest.mock('./app/app', () => ({
@@ -108,7 +111,10 @@ describe('main-process shutdown', () => {
 
         await jest.advanceTimersByTimeAsync(1)
         expect(mockApp.quit).toHaveBeenCalledTimes(1)
-        expect(report).toHaveBeenCalledWith(expect.stringMatching(/timed out.*destroying 'Importer'/))
+        expect(report).toHaveBeenCalledWith(
+            '[main:app-shutdown] app.cleanup.timed-out',
+            expect.objectContaining({ step: "destroying 'Importer'", timeoutMs: 10_000 }),
+        )
         expect(close).not.toHaveBeenCalled()
 
         drained.resolve()
@@ -126,7 +132,10 @@ describe('main-process shutdown', () => {
 
         mockApp.emit('before-quit', { preventDefault: jest.fn() })
         await jest.advanceTimersByTimeAsync(0)
-        expect(report).toHaveBeenCalledWith('Error during cleanup:', failure)
+        expect(report).toHaveBeenCalledWith(
+            '[main:app-shutdown] app.cleanup.failed',
+            expect.objectContaining({ errorMessage: failure.message }),
+        )
         expect(mockApp.quit).toHaveBeenCalledTimes(1)
     })
 })

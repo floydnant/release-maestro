@@ -119,6 +119,30 @@ describe('EmailImportService', () => {
         ])
     })
 
+    it('keeps one diagnostic ID when a manual request takes over an auto import', async () => {
+        const info = jest.spyOn(console, 'info').mockImplementation()
+        try {
+            const service = createService()
+            const settled = service.start('auto')
+            await Promise.resolve()
+            void service.start('manual')
+            progress$.next({ phase: 'cancelled' })
+            progress$.complete()
+            await settled
+
+            const started = info.mock.calls.find(
+                ([event]) => event === '[main:email-import] feed.import.started',
+            )
+            expect(started?.[1]).toMatchObject({ importId: expect.any(String), trigger: 'auto' })
+            expect(info).toHaveBeenCalledWith(
+                '[main:email-import] feed.import.cancelled',
+                expect.objectContaining({ importId: started?.[1].importId, trigger: 'manual' }),
+            )
+        } finally {
+            info.mockRestore()
+        }
+    })
+
     it('restarts the import when a manual request comes after a mailbox switch', async () => {
         const service = createService()
 

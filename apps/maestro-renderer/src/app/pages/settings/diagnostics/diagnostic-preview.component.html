@@ -1,0 +1,104 @@
+<div class="flex flex-wrap items-center gap-3">
+    <h3 id="recent-events" class="type-section-title text-content-primary">Recent events</h3>
+    @if (errors()) {
+        <span class="inline-flex items-center gap-1 type-label-sm text-content-danger">
+            <app-icon name="error" size="14" aria-hidden="true" />
+            {{ errors() }} {{ errors() === 1 ? 'error' : 'errors' }}
+        </span>
+    }
+    @if (warnings()) {
+        <span class="inline-flex items-center gap-1 type-label-sm text-content-warning">
+            <app-icon name="alert" size="14" aria-hidden="true" />
+            {{ warnings() }} {{ warnings() === 1 ? 'warning' : 'warnings' }}
+        </span>
+    }
+    <div class="ml-auto flex items-center gap-1">
+        @if (preview.hasValue()) {
+            <span class="type-body-sm text-content-secondary tabular-nums">
+                Updated {{ preview.value().loadedAt | date: 'HH:mm:ss' }}
+            </span>
+        }
+        <button
+            hlmBtn
+            type="button"
+            variant="ghost"
+            size="icon"
+            hlmTooltip="Refresh preview"
+            aria-label="Refresh preview"
+            [attr.aria-disabled]="preview.isLoading()"
+            [attr.data-disabled]="preview.isLoading() || null"
+            (click)="preview.reload()"
+        >
+            @if (preview.isLoading()) {
+                <hlm-spinner [diameter]="16" aria-label="Loading events" />
+            } @else {
+                <app-icon name="refresh" size="16" aria-hidden="true" />
+            }
+        </button>
+    </div>
+</div>
+
+<div class="diagnostic-filters | my-3 flex flex-wrap items-center gap-4">
+    <div class="relative flex min-w-52 flex-1 items-center">
+        <app-icon
+            name="search"
+            size="14"
+            aria-hidden="true"
+            class="pointer-events-none absolute left-2.5 text-content-muted"
+        />
+        <input
+            #search
+            hlmInput
+            type="search"
+            class="px-8"
+            placeholder="Search events, sources or fields…"
+            aria-label="Search events"
+            [value]="query()"
+            (input)="query.set(search.value)"
+        />
+        @if (query()) {
+            <button
+                hlmBtn
+                type="button"
+                variant="plain"
+                size="none"
+                class="absolute inset-y-0 right-0 px-2 text-content-muted hover:text-content-primary"
+                aria-label="Clear search"
+                (click)="query.set(''); search.focus()"
+            >
+                <app-icon name="close" size="14" aria-hidden="true" />
+            </button>
+        }
+    </div>
+    <div class="flex items-center gap-2">
+        <hlm-switch inputId="diagnostic-problems" [(checked)]="problemsOnly" />
+        <label for="diagnostic-problems" class="type-body-sm text-content-secondary"
+            >Warnings and errors only</label
+        >
+    </div>
+</div>
+
+@if (preview.isLoading()) {
+    <p class="py-8 text-center type-body-sm text-content-secondary" role="status">Loading events…</p>
+} @else if (preview.error()) {
+    <div hlmAlert variant="destructive">
+        <p hlmAlertDescription>Could not read the local log. Refresh the preview to try again.</p>
+    </div>
+} @else if (entries().length === 0) {
+    <p class="py-8 text-center type-body-sm text-content-secondary" role="status">No events recorded yet.</p>
+} @else {
+    <app-diagnostic-table
+        hlmCard
+        class="diagnostics-preview | block min-h-0 scroll-pt-10 overflow-y-auto"
+        [entries]="filtered()"
+    />
+    <div class="mt-2 flex flex-wrap justify-between gap-2 type-body-sm text-content-secondary">
+        <p role="status" aria-label="Event count">
+            @if (query().trim() || problemsOnly()) {
+                {{ filtered().length }} of
+            }
+            {{ entries().length }} recent {{ entries().length === 1 ? 'event' : 'events' }} · Newest first
+        </p>
+        <p>Export includes both log files.</p>
+    </div>
+}

@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core'
-import { AppIpcRenderer, asAppIpcRenderer } from '@release-maestro/core'
+import { AppIpcRenderer, asAppIpcRenderer, DiagnosticPreviewEntry } from '@release-maestro/core'
 
 @Injectable({
     providedIn: 'root',
@@ -56,5 +56,17 @@ export class ElectronService {
 
     async closeWindow() {
         await this.ipcRenderer.invoke('window-close')
+    }
+
+    async getDiagnosticsPreview(): Promise<DiagnosticPreviewEntry[]> {
+        return this.ipcRenderer.invoke('diagnostics:preview')
+    }
+
+    async openDiagnosticsFolder(): Promise<void> {
+        await this.ipcRenderer.invoke('diagnostics:open-folder')
+    }
+
+    async exportDiagnostics(): Promise<string | null> {
+        return this.ipcRenderer.invoke('diagnostics:export')
     }
 }

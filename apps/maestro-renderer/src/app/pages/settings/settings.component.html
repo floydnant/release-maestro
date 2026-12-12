@@ -52,6 +52,20 @@
                     </li>
                 </ul>
             </div>
+            <div hlmSidebarGroup class="px-0">
+                <div hlmSidebarGroupLabel id="settings-group-support">Support</div>
+                <ul hlmSidebarMenu aria-labelledby="settings-group-support">
+                    <li hlmSidebarMenuItem>
+                        <a
+                            hlmSidebarMenuButton
+                            routerLink="diagnostics"
+                            routerLinkActive=""
+                            ariaCurrentWhenActive="page"
+                            >Diagnostics</a
+                        >
+                    </li>
+                </ul>
+            </div>
             @if (showDevelopmentSettings) {
                 <div hlmSidebarGroup class="px-0">
                     <div hlmSidebarGroupLabel id="settings-group-development">Development</div>

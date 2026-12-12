@@ -1,0 +1,21 @@
+@let event = entry();
+<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <code class="min-w-0 flex-1 type-code-sm wrap-anywhere select-text">{{ event.event }}</code>
+    <span role="status" class="type-body-sm text-content-secondary">{{ copyStatus() }}</span>
+    <button hlmBtn type="button" size="sm" variant="secondary" (click)="copy()">
+        <app-icon name="copy" size="14" aria-hidden="true" />
+        Copy event
+    </button>
+</div>
+<dl
+    class="diagnostic-fields | grid grid-cols-[minmax(6rem,1fr)_4fr] gap-x-4 gap-y-1.5 type-code-sm wrap-anywhere whitespace-pre-wrap select-text"
+>
+    <dt class="text-content-secondary">Time</dt>
+    <dd>{{ event.time | date: 'MMM d, y, HH:mm:ss.SSS' }}</dd>
+    <dt class="text-content-secondary">Scope</dt>
+    <dd>{{ event.scope }}</dd>
+    @for (field of event.fields | keyvalue; track field.key) {
+        <dt class="text-content-secondary">{{ field.key }}</dt>
+        <dd>{{ field.value ?? 'null' }}</dd>
+    }
+</dl>

@@ -1,4 +1,5 @@
-export type SettingsSection = 'library-folders' | 'feed' | 'apple-mail' | 'debug' | 'design-system'
+export type SettingsSection =
+    'library-folders' | 'feed' | 'apple-mail' | 'diagnostics' | 'debug' | 'design-system'
 
 /**
  * Router commands that open the settings dialog on a section, over the current page. Absolute, so

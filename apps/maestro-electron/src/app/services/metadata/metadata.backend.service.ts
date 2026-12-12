@@ -16,7 +16,10 @@ import {
     SongMetadata,
     SongMetadataUpdate,
 } from '@release-maestro/core'
+import { createMainLogger } from '../../logging/logger'
 import { SidecarProcessService } from './sidecar-process.service'
+
+const log = createMainLogger('metadata')
 
 /** Thrown when the worker returns a structured (`ok: false`) error response. */
 export class MetadataEngineException extends Error {
@@ -90,7 +93,7 @@ export class MetadataBackendService {
     private cancel(requestId: string): void {
         // The worker can exit before it acknowledges cancellation. The scan reports its own outcome.
         void this.sidecar.send('cancel', { requestId }).catch(error => {
-            console.error('Failed to cancel metadata request:', error)
+            log.error('metadata.cancel.failed', error)
         })
     }
 

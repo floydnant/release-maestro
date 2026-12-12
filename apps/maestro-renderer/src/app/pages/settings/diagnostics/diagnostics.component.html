@@ -1,0 +1,53 @@
+<div class="settings-page | mx-auto flex h-full max-w-4xl flex-col">
+    <header class="settings-page__header | border-b border-border-subtle pb-5">
+        <div class="flex flex-wrap items-center justify-between gap-3 pr-6">
+            <h2 class="type-hero-title text-content-primary">Diagnostics</h2>
+            @if (isElectron) {
+                <div class="flex flex-wrap items-center gap-2">
+                    <button hlmBtn type="button" variant="secondary" class="gap-2" (click)="openFolder()">
+                        <app-icon name="folder" size="16" aria-hidden="true" />
+                        Open log folder
+                    </button>
+                    <button
+                        hlmBtn
+                        type="button"
+                        class="gap-2"
+                        [attr.aria-disabled]="busy()"
+                        [attr.data-disabled]="busy() || null"
+                        (click)="export()"
+                    >
+                        <app-icon name="download" size="16" aria-hidden="true" />
+                        {{ busy() ? 'Exporting…' : 'Export diagnostics' }}
+                    </button>
+                </div>
+            }
+        </div>
+        @if (isElectron) {
+            <p class="mt-2 type-body-sm text-content-secondary">
+                Logs stay on this device. Review your export before sharing it.
+            </p>
+            @if (savedPath(); as path) {
+                <p
+                    class="mt-3 type-body-sm wrap-anywhere text-content-success select-text"
+                    role="status"
+                    aria-label="Diagnostics export"
+                >
+                    Saved diagnostics to {{ path }}
+                </p>
+            }
+            @if (error(); as message) {
+                <div hlmAlert variant="destructive" class="mt-3">
+                    <p hlmAlertDescription>{{ message }}</p>
+                </div>
+            }
+        }
+    </header>
+    @if (isElectron) {
+        <app-diagnostic-preview class="min-h-64 flex-1" />
+    } @else {
+        <p class="mt-6 type-body-md text-content-secondary">
+            Open Release Maestro on your desktop to view or export log files. You can also see events in the
+            browser console.
+        </p>
+    }
+</div>

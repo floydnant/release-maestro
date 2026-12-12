@@ -64,12 +64,18 @@ describe('quit IPC', () => {
         expect(mockExit).not.toHaveBeenCalled()
         await jest.advanceTimersByTimeAsync(1)
         expect(mockExit).toHaveBeenCalledWith(31)
-        expect(report).toHaveBeenCalledWith(expect.stringMatching(/timed out.*global cleanup/))
+        expect(report).toHaveBeenCalledWith(
+            '[main:app-shutdown] app.cleanup.timed-out',
+            expect.objectContaining({ step: 'running global cleanup', timeoutMs: 10_000 }),
+        )
 
         finish.resolve()
         await cleanup
         await jest.advanceTimersByTimeAsync(0)
-        expect(report).toHaveBeenCalledWith('Error during global cleanup:', failure)
+        expect(report).toHaveBeenCalledWith(
+            '[main:dependency-injection] di.cleanup.failed',
+            expect.objectContaining({ errorMessage: failure.message }),
+        )
         expect(mockExit).toHaveBeenCalledTimes(1)
         expect(mockDestroyAll).toHaveBeenCalledTimes(1)
     })
@@ -82,7 +88,10 @@ describe('quit IPC', () => {
         mockIpcMain.emit('quit', {}, 23)
         await jest.advanceTimersByTimeAsync(0)
 
-        expect(consoleError).toHaveBeenCalledWith('Error during cleanup:', failure)
+        expect(consoleError).toHaveBeenCalledWith(
+            '[main:app-shutdown] app.cleanup.failed',
+            expect.objectContaining({ errorName: 'Error', errorMessage: 'database cleanup failed' }),
+        )
         expect(consoleError).toHaveBeenCalledTimes(1)
         expect(mockExit).toHaveBeenCalledWith(23)
     })

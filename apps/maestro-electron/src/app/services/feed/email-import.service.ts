@@ -1,18 +1,22 @@
 import {
+    diagnosticErrorSummary,
     EmailImportProgress,
     EmailImportProgressUpdate,
     EmailImportTrigger,
     toRendererEmitter,
 } from '@release-maestro/core'
+import { randomUUID } from 'node:crypto'
 import { BrowserWindow } from 'electron'
 import { lastValueFrom, tap } from 'rxjs'
 import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { PersistentStore } from '../../utils/persistent-store.util'
+import { createMainLogger } from '../../logging/logger'
 import { EmailBackendRepository } from '../email/email.backend.repository'
 import { FeedBackendService } from './feed.backend.service'
 
 /** How long after an import starts before an auto import runs again. */
 export const EMAIL_AUTO_IMPORT_INTERVAL_MS = 1000 * 60 * 60
+const log = createMainLogger('email-import')
 
 export interface EmailImportState extends Record<string, unknown> {
     /** When the last import started, in ms since the epoch. */
@@ -40,6 +44,8 @@ const broadcastToAllWindows: BroadcastProgress = update => {
 }
 
 interface RunningImport {
+    readonly importId: string
+    startedAt: number
     /** Mutable: a manual request takes over the reporting of a running auto import. */
     trigger: EmailImportTrigger
     abortController: AbortController
@@ -98,14 +104,22 @@ export class EmailImportService {
         if (trigger === 'auto' && !this.isAutoImportDue()) return Promise.resolve()
 
         const started: RunningImport = {
+            importId: randomUUID(),
+            startedAt: this.now(),
             trigger,
             abortController: new AbortController(),
             mailboxName: this.mailboxName(),
             latest: { phase: 'started' },
         }
         this.running = started
+        log.info('feed.import.started', { importId: started.importId, trigger })
         this.settled = this.run(started)
-            .catch(error => console.error('Email import failed to report:', error))
+            .catch(error =>
+                log.errorEvent('feed.import.reporting-failed', {
+                    importId: started.importId,
+                    ...diagnosticErrorSummary(error),
+                }),
+            )
             .finally(() => {
                 this.running = null
             })
@@ -141,6 +155,25 @@ export class EmailImportService {
     private report(running: RunningImport, progress: EmailImportProgress): void {
         running.latest = progress
         this.broadcast({ ...progress, trigger: running.trigger })
+        if (progress.phase === 'started' || progress.phase === 'processing') return
+        const fields = {
+            importId: running.importId,
+            trigger: running.trigger,
+            durationMs: this.now() - running.startedAt,
+        }
+        if (progress.phase === 'completed') {
+            log.info('feed.import.completed', {
+                ...fields,
+                processed: progress.totalProcessed,
+                imported: progress.totalImported,
+                newlyImported: progress.newlyImported,
+                skipped: progress.skippedEmails ?? 0,
+            })
+        } else if (progress.phase === 'cancelled') {
+            log.info('feed.import.cancelled', fields)
+        } else if (progress.phase === 'error') {
+            log.warn('feed.import.failed', fields)
+        }
     }
 
     private async run(running: RunningImport): Promise<void> {
@@ -148,11 +181,15 @@ export class EmailImportService {
 
         report({ phase: 'started' })
         try {
-            this.stateStore.set('lastStartedAt', this.now())
+            this.stateStore.set('lastStartedAt', running.startedAt)
             const progress$ = await this.feed.triggerEmailImport(running.abortController.signal)
             await lastValueFrom(progress$.pipe(tap(report)), { defaultValue: undefined })
         } catch (error) {
-            console.error('Error during email import:', error)
+            log.errorEvent('feed.import.run.failed', {
+                ...diagnosticErrorSummary(error),
+                importId: running.importId,
+                trigger: running.trigger,
+            })
             report({
                 phase: 'error',
                 errorMessage: error instanceof Error ? error.message : 'Unknown error during email import',

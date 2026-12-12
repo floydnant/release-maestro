@@ -126,6 +126,13 @@ export const appRoutes: Route[] = [
                         m => m.AppleMailImporterComponent,
                     ),
             },
+            {
+                path: 'diagnostics',
+                loadComponent: () =>
+                    import('./pages/settings/diagnostics/diagnostics.component').then(
+                        m => m.DiagnosticsComponent,
+                    ),
+            },
             ...developmentSettingsRoutes,
         ],
     },
