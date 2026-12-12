@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import {
     chmod,
     cp,
@@ -862,28 +863,26 @@ test('loss of both registry copies cannot silently discard a live holder', async
     assert.ok(runJson(fixture, fixture.roots[1], ['dev-allocate']).worktreeId)
 })
 
-test.each(['missing', 'invalid', 'out-of-range PID'])(
-    'recovers a stale registry lock when the owner is %s',
-    async owner => {
-        const fixture = await createFixture()
-        const lock = join(fixture.state, 'registry.lock')
-        await mkdir(lock, { recursive: true })
-        if (owner === 'invalid') await writeFile(join(lock, 'owner.json'), '{}')
-        if (owner === 'out-of-range PID') {
-            await writeFile(
-                join(lock, 'owner.json'),
-                JSON.stringify({ token: 'stale', startIdentity: 'old', pid: 2_147_483_648 }),
-            )
-        }
-        const staleAt = new Date(Date.now() - 20_000)
-        await utimes(lock, staleAt, staleAt)
+test.each([
+    { reason: 'missing owner', owner: undefined },
+    { reason: 'invalid owner', owner: {} },
+    { reason: 'out-of-range PID', owner: { token: randomUUID(), startIdentity: 'old', pid: 2_147_483_648 } },
+    { reason: 'invalid token', owner: { token: 'stale/owner', startIdentity: 'old', pid: 2_147_483_647 } },
+])('recovers a stale registry lock ($reason)', async ({ owner }) => {
+    const fixture = await createFixture()
+    const lock = join(fixture.state, 'registry.lock')
+    await mkdir(lock, { recursive: true })
+    if (owner) await writeFile(join(lock, 'owner.json'), JSON.stringify(owner))
+    const staleAt = new Date(Date.now() - 20_000)
+    await utimes(lock, staleAt, staleAt)
 
-        const allocation = runJson(fixture, fixture.main, ['dev-allocate'])
+    const allocation = runJson(fixture, fixture.main, ['dev-allocate'], {
+        RELEASE_MAESTRO_INSTANCE_LOCK_WAIT_MS: '500',
+    })
 
-        assert.ok(allocation.worktreeId)
-        assert.equal(existsSync(lock), false)
-    },
-)
+    assert.ok(allocation.worktreeId)
+    assert.equal(existsSync(lock), false)
+})
 
 test('invalid registry copies are quarantined without replacing allocation state', async () => {
     const fixture = await createFixture()
@@ -2890,6 +2889,24 @@ if (existsSync(process.env.FAKE_READY_PROBED_PATH) && !existsSync(process.env.FA
     assert.equal(existsSync(marker), true)
     dev.kill('SIGTERM')
     await childResult(dev)
+})
+
+test('an interrupted listener probe cannot keep a free workflow port reserved', async () => {
+    if (process.platform !== 'linux') return
+    const fixture = await createFixture()
+    await writeFile(join(fixture.base, 'lsof'), '#!/bin/sh\necho p2147483647\nkill -TERM $$\n', {
+        mode: 0o755,
+    })
+    const result = run(
+        fixture,
+        fixture.main,
+        ['run-workflow', 'renderer-e2e', '--', process.execPath, '-e', 'setTimeout(() => {}, 250)'],
+        { PATH: `${fixture.base}:${process.env.PATH}` },
+    )
+    assert.equal(result.status, 0, result.stderr)
+    /** @type {Registry} */
+    const registry = JSON.parse(await readFile(join(fixture.state, 'registry.json'), 'utf8'))
+    assert.deepEqual(registry.transients, {})
 })
 
 test('run-workflow releases the transient claim when its command cannot start', async () => {

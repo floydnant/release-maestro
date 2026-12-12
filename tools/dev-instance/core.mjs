@@ -683,6 +683,8 @@ const readLockOwner = async lock => {
     if (
         !isRecord(value) ||
         typeof value.token !== 'string' ||
+        // The recovery directory name includes this UUID.
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value.token) ||
         !isProcessId(value.pid) ||
         typeof value.startIdentity !== 'string'
     )
@@ -1404,7 +1406,7 @@ const listenerPids = port => {
             windowsHide: true,
             timeout: processInspectionTimeoutMs,
         })
-        if (result.error || typeof result.stdout !== 'string') return []
+        if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return []
         return result.stdout
             .split('\n')
             .map(line => line.trim().split(/\s+/))
@@ -1449,7 +1451,7 @@ const listenerPids = port => {
         }
         return pids
     }
-    if (result.error || typeof result.stdout !== 'string') return []
+    if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return []
     return result.stdout
         .split('\n')
         .filter(line => line.startsWith('p'))
