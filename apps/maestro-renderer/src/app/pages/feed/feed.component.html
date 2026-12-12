@@ -268,8 +268,10 @@
                                     @if (feedItem.data.releaseDate; as releaseDate) {
                                         @let releaseDateLabel =
                                             'Release date: ' + (releaseDate | date: 'longDate');
+                                        <!-- Focusable so a keyboard can open the tooltip with the exact date -->
                                         <time
-                                            class="release-date | text-content-muted select-text"
+                                            class="release-date | rounded-sm text-content-muted outline-none select-text focus-visible:ring-2 focus-visible:ring-border-focus"
+                                            tabindex="0"
                                             [attr.datetime]="releaseDate"
                                             [hlmTooltip]="releaseDateLabel"
                                         >
@@ -284,7 +286,8 @@
                                         'Email received: ' +
                                         (feedItem.data.emailReceivedAt | date: 'MMMM d, y, h:mm a');
                                     <time
-                                        class="email-received | inline-flex items-baseline gap-1 whitespace-nowrap text-content-muted select-text"
+                                        class="email-received | inline-flex items-baseline gap-1 rounded-sm whitespace-nowrap text-content-muted outline-none select-text focus-visible:ring-2 focus-visible:ring-border-focus"
+                                        tabindex="0"
                                         [attr.datetime]="feedItem.data.emailReceivedAt.toISOString()"
                                         [hlmTooltip]="emailReceivedLabel"
                                     >
