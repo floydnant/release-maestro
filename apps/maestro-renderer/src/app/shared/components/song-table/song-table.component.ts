@@ -641,6 +641,13 @@ export class SongTableComponent {
         const element = this.scroller()?.nativeElement
         if (!element) return
 
+        // A slice of disc headings cannot locate a distant endpoint. The
+        // scrollbar already includes every heading, even outside this window.
+        if (this.groupWindow() && (index == 0 || index == this.total() - 1)) {
+            element.scrollTop = index == 0 ? 0 : element.scrollHeight
+            return
+        }
+
         const padding = SCROLL_PADDING_ROWS * LIST_ROW_HEIGHT
         // The header floats over the top of the scroller, so the space behind it is
         // not viewport the cursor can be seen in.

@@ -1027,6 +1027,55 @@ test.describe('the album detail page', () => {
         await expect(page.getByRole('row', { name: /Alpha by/ })).toBeVisible()
     })
 
+    test('Home and End keep focus visible across more than 500 disc headings', async ({ page }) => {
+        const total = 1000
+        await openDetail(
+            page,
+            scenarioBuilder()
+                .albumDetail(createAlbumDetail({ songCount: total }))
+                .handler(
+                    'library:query-songs',
+                    respond(page, 'many-disc-window', ({ window }: QuerySongsRequest): SongWindowResult => {
+                        const { offset, limit } = window
+                        const remaining = Math.max(0, total - offset)
+                        return {
+                            offset,
+                            total,
+                            rows: Array.from({ length: Math.min(limit, remaining) }, (_, index) =>
+                                createSongRow({
+                                    id: `song-${offset + index}`,
+                                    title: `Song ${offset + index}`,
+                                    discNumber: offset + index + 1,
+                                }),
+                            ),
+                            metadata: {
+                                discGroups: Array.from({ length: Math.min(500, remaining) }, (_, index) => ({
+                                    discNumber: offset + index + 1,
+                                    songCount: 1,
+                                    trackTotal: 1,
+                                    startIndex: offset + index,
+                                })),
+                                discWindow: { offset, total, revision: 'fixed' },
+                            },
+                        }
+                    }),
+                )
+                .build(),
+        )
+        const table = page.getByRole('grid', { name: 'Tracks' })
+        await expect(page.getByText('Song 0', { exact: true })).toBeVisible()
+        for (const [key, index] of [
+            ['End', 999],
+            ['Home', 0],
+        ] as const) {
+            await table.press(key)
+            const selected = table.getByRole('row', { selected: true })
+            await expect(selected).toContainText(`Song ${index}`)
+            await expect(selected).toBeInViewport()
+            await expect(table).toHaveAttribute('aria-activedescendant', new RegExp(`-${index}$`))
+        }
+    })
+
     test('restores a bounded window inside a disc without adding a heading at the window start', async ({
         page,
     }) => {
