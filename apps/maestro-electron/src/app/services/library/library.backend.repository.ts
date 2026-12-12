@@ -142,40 +142,45 @@ export class LibraryBackendRepository {
             }
         }
         const moved = new Set<string>()
+        const available = new Set<string>()
         for (const probe of probes.values()) {
-            if (scan.abortSignal?.aborted) {
-                // A later absence cannot prove that unchecked originals and copies
-                // did not coexist during this scan. Keep that uncertainty on retry.
-                this.database.db.transaction(tx => {
-                    for (const batch of songIdBatches([...probes.keys()])) {
-                        tx.update(songsTable)
-                            .set({ lastUnverifiedAt: scan.seenAt })
-                            .where(inArray(songsTable.id, batch))
-                            .run()
-                    }
-                    // Returning to a former path can reverse the timestamps. Break
-                    // the link itself if its coexistence check was skipped.
-                    for (const group of pending) {
-                        if (!group.some(song => probes.has(song.id))) continue
-                        for (const ids of songIdBatches(group.map(song => song.id))) {
-                            tx.update(songsTable)
-                                .set({ moveOriginId: null })
-                                .where(inArray(songsTable.id, ids))
-                                .run()
-                        }
-                    }
-                })
-                break
-            }
+            if (scan.abortSignal?.aborted) break
             const location = await this.compareLocations(
                 probe.originalPath,
                 probe.foundPath,
                 scan.unavailableFolders,
             )
-            if (location == 'copy') this.recordSongAvailable(probe.songId, scan.seenAt)
+            if (location == 'copy') available.add(probe.songId)
             if (location == 'moved') moved.add(probe.songId)
             probes.delete(probe.songId)
         }
+        // A later absence cannot prove that unchecked originals and copies
+        // did not coexist during this scan. Retain the uncertainty on retry.
+        this.database.db.transaction(tx => {
+            for (const ids of songIdBatches([...available])) {
+                tx.update(songsTable)
+                    .set({ lastAvailableAt: scan.seenAt })
+                    .where(inArray(songsTable.id, ids))
+                    .run()
+            }
+            for (const ids of songIdBatches([...probes.keys()])) {
+                tx.update(songsTable)
+                    .set({ lastUnverifiedAt: scan.seenAt })
+                    .where(inArray(songsTable.id, ids))
+                    .run()
+            }
+            for (const group of pending) {
+                // A same-size file elsewhere can trigger probes without involving
+                // this rename. Only two possible live paths in the chain conflict.
+                const live = group.filter(
+                    song => song.lastSeenAt.getTime() == scan.seenAt.getTime() || available.has(song.id),
+                )
+                if (!live.length || (live.length == 1 && !group.some(song => probes.has(song.id)))) continue
+                for (const ids of songIdBatches(group.map(song => song.id))) {
+                    tx.update(songsTable).set({ moveOriginId: null }).where(inArray(songsTable.id, ids)).run()
+                }
+            }
+        })
         const provenMoves = candidates.filter(candidate =>
             previousLocations(candidate).every(song => moved.has(song.id)),
         )
@@ -291,6 +296,7 @@ export class LibraryBackendRepository {
                 path: songsTable.path,
                 size: songsTable.size,
                 firstSeenAt: songsTable.firstSeenAt,
+                replacedAt: songsTable.replacedAt,
                 fingerprintSeenAt: songsTable.fingerprintSeenAt,
             })
             .from(songsTable)
@@ -303,7 +309,7 @@ export class LibraryBackendRepository {
         const bySpelling = new Map<string, Destination>()
         for (const song of seenSongs) {
             const { size, path } = song
-            const firstSeenAt = song.fingerprintSeenAt ?? song.firstSeenAt
+            const firstSeenAt = song.fingerprintSeenAt ?? song.replacedAt ?? song.firstSeenAt
             if (!firstSeenAt) continue
             const key = size + '/' + path.toLowerCase()
             const latest = bySize.get(size)
@@ -609,22 +615,6 @@ export class LibraryBackendRepository {
         })
     }
 
-    private recordSongAvailable(id: string, availableAt: Date): void {
-        const song = this.database.db.select().from(songsTable).where(eq(songsTable.id, id)).get()
-        if (song)
-            this.database.db
-                .update(songsTable)
-                .set({ moveOriginId: null })
-                .where(eq(songsTable.moveOriginId, song.moveOriginId ?? song.id))
-                .run()
-
-        this.database.db
-            .update(songsTable)
-            .set({ lastAvailableAt: availableAt })
-            .where(eq(songsTable.id, id))
-            .run()
-    }
-
     private countOpenIssuesForReadSongs(seenAt: Date): number {
         return (
             this.database.db
@@ -712,9 +702,12 @@ export class LibraryBackendRepository {
                     modifiedAt: new Date(fact.modifiedAt),
                     createdAt: fact.createdAt ? new Date(fact.createdAt) : null,
                     fileFingerprint: fingerprint,
-                    ...(existing && existing.fileFingerprint != fingerprint
-                        ? { fingerprintSeenAt: seenAt }
-                        : {}),
+                    // A forced read can reveal new bytes even at the same size
+                    // and mtime. Keep the first observation since the last read.
+                    fingerprintSeenAt:
+                        existing?.fileFingerprint == fingerprint
+                            ? (existing.fingerprintSeenAt ?? seenAt)
+                            : seenAt,
                     present: true,
                     lastSeenAt: seenAt,
                     lastAvailableAt: seenAt,
@@ -1102,7 +1095,6 @@ export class LibraryBackendRepository {
                     id: songsTable.id,
                     lastSeenAt: songsTable.lastSeenAt,
                     fingerprintSeenAt: songsTable.fingerprintSeenAt,
-                    firstSeenAt: songsTable.firstSeenAt,
                     albumId: songsTable.albumId,
                     contentHash: songsTable.contentHash,
                     moveOriginId: songsTable.moveOriginId,
@@ -1172,9 +1164,10 @@ export class LibraryBackendRepository {
                 codec: metadata.fileInfo?.codec ?? null,
                 metadataHash: metadataHash(metadata),
                 contentHash: metadata.contentHash,
+                fingerprintSeenAt: null,
                 ...(replaced
                     ? {
-                          replacedAt: existingSong.fingerprintSeenAt ?? existingSong.firstSeenAt,
+                          replacedAt: existingSong.fingerprintSeenAt ?? existingSong.lastSeenAt,
                           moveOriginId: null,
                           lastUnverifiedAt: null,
                       }

@@ -176,7 +176,7 @@ export const songsTable = sqliteTable(
         addedAt: integer('added_at', { mode: 'timestamp_ms' }),
         /** First observation of the path, independent of Added. Null means unknown. */
         firstSeenAt: integer('first_seen_at', { mode: 'timestamp_ms' }),
-        /** Discovery time of a changed fingerprint, retained through failed reads. */
+        /** First observation of this fingerprint since the last successful read. */
         fingerprintSeenAt: integer('fingerprint_seen_at', { mode: 'timestamp_ms' }),
         /** Discovery time of replacement bytes, confirmed by a later successful read. */
         replacedAt: integer('replaced_at', { mode: 'timestamp_ms' }),

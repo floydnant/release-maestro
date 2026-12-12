@@ -277,6 +277,45 @@ describe('moved songs', () => {
         expect(rows().every(song => !song.moveOriginId)).toBe(true)
     })
 
+    it.each(['cancelled', 'complete'])(
+        'keeps a pending chain through an unrelated same-size discovery: %s',
+        async outcome => {
+            const a = metadata('/old/a')
+            const b = metadata('/new/b')
+            const c = metadata('/other/c', { contentHash: 'c'.repeat(64) })
+            const d = metadata('/new/d')
+            discover([a], first)
+            const identity = rows()[0]?.id
+            discover([b], next)
+            await finish(next, { complete: false })
+            const third = new Date(30_000)
+            discover([d], third)
+            await finish(third, { complete: false })
+            const unrelated = new Date(40_000)
+            discover([c], unrelated)
+            compareLocations.mockImplementation(async path => (path == d.path ? 'copy' : 'moved'))
+            await finish(unrelated, { abortSignal: outcome == 'cancelled' ? AbortSignal.abort() : undefined })
+            expect(rows().filter(song => song.moveOriginId === identity)).toHaveLength(2)
+            const retry = new Date(50_000)
+            discover([c, d], retry)
+            await finish(retry)
+            expect(rows()).toHaveLength(2)
+            expect(rows().find(song => song.path == d.path)?.id).toBe(identity)
+        },
+    )
+
+    it('recognizes replaced bytes on a forced refresh with identical discovery facts', async () => {
+        const a = metadata('/old/a')
+        const b = metadata('/old/b', { contentHash: 'b'.repeat(64) })
+        discover([a, b], first)
+        const identity = rows().find(song => song.path == a.path)?.id
+        expect(repository.processPrescanBatch([fact(b)], next)).toMatchObject({ unchanged: 1 })
+        repository.ingestMetadata({ ...a, path: b.path }, fact(b), next, 'next-extractor')
+        const result = await finish(next)
+        expect(rows()).toMatchObject([{ id: identity, path: b.path }])
+        expect(result.adjustments).toEqual({ new: 0, changed: 1, unchanged: -1 })
+    })
+
     it('recognizes an untagged rename using bytes even when the filename-derived title changes', async () => {
         discover([metadata('/music/one.wav', { title: 'one.wav', artist: null })], first)
         const original = rows().at(0)

@@ -107,8 +107,8 @@ leave the songs separate. Matching tags cannot override conflicting hashes or na
 Move matching requires one original identity and exactly one seen path with the matching identity. The
 destination must have first appeared after the original was last confirmed available. These scan
 timestamps are separate from the Added date. When a hash confirms a replacement at a known path,
-the scan dates it to the first discovery of the changed fingerprint, even if a read failed before
-it could confirm the new bytes. The path still counts as an existing path. A move onto it keeps
+the scan uses the first observation of this fingerprint since the last successful read. This covers
+failed reads and replacements that keep the same size and modification time. The path still counts as an existing path. A move onto it keeps
 the original recording’s references and dismissals separate from the displaced recording’s. First discovery is unknown for pre-upgrade rows, so those rows
 cannot act as destinations in automatic matching until the app observes a change of content. Their future moves still match newly discovered
 destinations. Existing legacy duplicates remain separate because past coexistence cannot be reconstructed.
