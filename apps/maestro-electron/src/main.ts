@@ -28,15 +28,15 @@ if (!App.isDevelopmentMode()) {
 }
 
 // Main-process services outlive windows. Electron does not await event handlers, so hold
-// the first quit until the provider hooks have finished.
+// the first quit until cleanup finishes or the shared shutdown deadline expires.
 let quitCleanup: Promise<void> | null = null
-let cleanupComplete = false
+let quitAllowed = false
 app.on('before-quit', event => {
-    if (cleanupComplete) return
+    if (quitAllowed) return
     event.preventDefault()
 
     quitCleanup ??= cleanupApplication().finally(() => {
-        cleanupComplete = true
+        quitAllowed = true
         app.quit()
     })
 })

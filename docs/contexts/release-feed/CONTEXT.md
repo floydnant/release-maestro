@@ -46,7 +46,9 @@ summarizes only _auto imports_. A `manual` import starts from the Apple Mail set
 the running or last import of the session whatever its trigger. A completed import that adds releases
 reloads an open empty or caught-up feed. A feed already displaying releases keeps its current items
 and playback. On macOS, closing the last window keeps the import coordinator and its dependencies
-alive. Quitting the app aborts and drains the import before closing the database.
+alive. On quit, the app aborts and drains the import before closing the database. The app waits
+up to ten seconds for all shutdown work. If the deadline expires, the app can exit with cleanup
+unfinished.
 An import with skipped emails still completes and keeps its successfully imported releases. Its
 summary reports how many emails will be retried, and its checkpoint stays unchanged so the next
 import includes them again.

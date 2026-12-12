@@ -243,17 +243,22 @@ export class DiContainer {
         }
     }
 
-    async destroyAll(): Promise<void> {
+    async destroyAll(onProgress?: (step: string) => void): Promise<void> {
         if (this.config.debugLogs) console.group('Destroying all instances')
 
         // The live iterator also visits dependencies requested while a factory is still running.
-        for (const initialization of this.instances.values()) {
+        for (const [token, initialization] of this.instances) {
+            onProgress?.(`waiting for '${token.name}' to initialize`)
             await initialization.catch(() => undefined)
         }
         this.teardownStarted = true
 
         // A service finishes initializing after its dependencies. Drain it before closing them.
-        for (const token of [...this.initializationOrder].reverse()) await this.destroy(token)
+        for (const token of [...this.initializationOrder].reverse()) {
+            onProgress?.(`destroying '${token.name}'`)
+            await this.destroy(token)
+        }
+        onProgress?.('running global cleanup')
         await Promise.all(this.globalOnDestroyFns.map(fn => fn()))
 
         if (this.config.debugLogs) console.groupEnd()
