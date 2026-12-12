@@ -12,20 +12,22 @@ const tailwindRules = {}
 for (const config of [recommended].flat()) Object.assign(tailwindRules, config.rules)
 
 export const moduleBoundarySeverity = 'error'
-/** @param {string} pattern A module path pattern escaped for an esquery regex. */
-export const fixedTemplateImports = pattern => [
-    `ImportExpression[source.expressions.length=0][source.quasis.0.value.cooked=/${pattern}/]`,
-    `CallExpression[callee.name="require"][arguments.0.expressions.length=0][arguments.0.quasis.0.value.cooked=/${pattern}/]`,
+/** @param {string} pattern Module path or prefix escaped for an esquery regex. */
+export const templateImports = (pattern, { fixed = false } = {}) => [
+    `ImportExpression${fixed ? '[source.expressions.length=0]' : ''}[source.quasis.0.value.cooked=/${pattern}/]`,
+    `CallExpression[callee.name="require"]${fixed ? '[arguments.0.expressions.length=0]' : ''}[arguments.0.quasis.0.value.cooked=/${pattern}/]`,
 ]
 
-// Nx checks string literals, but skips template literals and TS import-equals declarations.
-const parentPath = String.raw`^(\.\u002F)*\.\.\u002F`
+// Nx needs a quoted import or require to check workspace paths and aliases.
+const workspacePath = String.raw`(^|\u002F)\.\.\u002F|^(apps|libs|@spartan-ng\u002Fhelm|@release-maestro)\u002F`
 export const moduleBoundarySyntax = {
     selector: [
-        ...fixedTemplateImports(parentPath),
-        `TSExternalModuleReference[expression.value=/${parentPath}/]`,
+        ...templateImports(workspacePath),
+        `TSExternalModuleReference[expression.value=/${workspacePath}/]`,
+        `TSImportType[source.value=/${workspacePath}/]`,
     ].join(', '),
-    message: 'Use a quoted path with import, import() or require() so Nx can check project imports.',
+    message:
+        'Use a quoted path with import, import type, import() or require() so Nx can check project imports.',
 }
 
 export const moduleBoundaryOptions = {

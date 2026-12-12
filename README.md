@@ -177,8 +177,9 @@ sidecars in ESLint, but the Rust project's lint target runs Clippy alone.
 
 The renderer and main process share contracts through `maestro-core`. Neither imports the other's
 implementation. Shared contracts can use `import type` for Node and Electron but cannot load them
-at runtime. Use quoted paths with standard imports, `import()` or `require()` for parent directories
-so Nx can check the target. Renderer-local Spartan aliases remain supported. Violations fail ESLint.
+at runtime. Use quoted paths with standard imports, `import type`, `import()` or `require()` for
+workspace paths and aliases so Nx can check the target. Renderer-local Spartan aliases remain
+supported. Violations fail ESLint.
 Project declarations are lint cache inputs, so changing a runtime tag invalidates cached checks.
 
 ## Building for Distribution

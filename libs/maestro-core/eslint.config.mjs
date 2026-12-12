@@ -1,5 +1,5 @@
 import { builtinModules } from 'node:module'
-import baseConfig, { fixedTemplateImports, moduleBoundarySyntax } from '../../eslint.config.mjs'
+import baseConfig, { moduleBoundarySyntax, templateImports } from '../../eslint.config.mjs'
 
 const privilegedModulePatterns = ['electron', 'electron/*', 'node:*', ...builtinModules]
 // Unicode slash escapes keep module paths inside esquery's regex literal.
@@ -38,7 +38,8 @@ const config = [
                 moduleBoundarySyntax,
                 {
                     selector: [
-                        ...fixedTemplateImports(privilegedModulePattern),
+                        ...templateImports(privilegedModulePattern, { fixed: true }),
+                        ...templateImports(String.raw`^(node:|electron\u002F)`),
                         `ImportExpression[source.value=/${privilegedModulePattern}/]`,
                         `CallExpression[callee.name="require"][arguments.0.value=/${privilegedModulePattern}/]`,
                     ].join(', '),
