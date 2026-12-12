@@ -52,7 +52,6 @@ test.each([
     [['apps/maestro-e2e/src/electron/example.test.ts'], ['projects', 'production']],
     [['apps/maestro-e2e/playwright.renderer.config.ts'], ['projects', 'renderer']],
     [['apps/maestro-e2e/src/support/environment-port.ts'], ['projects', 'renderer']],
-    [['apps/maestro-renderer/proxy.conf.json'], ['projects', 'renderer']],
     [['apps/maestro-e2e/playwright.electron.production.config.ts'], ['projects', 'production']],
     [['apps/maestro-e2e/playwright.electron.config.ts'], ['projects', 'typecheck-e2e']],
     [['apps/maestro-e2e/src/support/prepare-electron.ts'], ['projects', 'typecheck-e2e']],
@@ -61,8 +60,8 @@ test.each([
     [['apps/maestro-renderer/project.json'], all],
     [['apps/maestro-e2e/src/renderer/library/tracks.spec.ts'], ['projects', 'renderer']],
     [['apps/maestro-e2e/src/electron/library-import.spec.ts'], ['projects', 'production']],
-    [['apps/maestro-e2e/src/fixtures/audio.fixture.ts'], ['projects', 'renderer']],
-    [['apps/maestro-e2e/src/fixtures/cover-art.fixture.ts'], ['projects', 'renderer']],
+    [['apps/maestro-e2e/src/fixtures/audio.fixture.ts'], ['projects', 'production', 'renderer']],
+    [['apps/maestro-e2e/src/fixtures/cover-art.fixture.ts'], ['projects', 'production', 'renderer']],
     [['apps/maestro-e2e/src/fixtures/tagged-library.fixture.ts'], ['projects', 'production']],
     [['apps/maestro-e2e/src/fixtures/genres.fixture.ts'], ['projects', 'production', 'renderer']],
     [['fixtures/06-karasu-ktmp3.mp3'], ['projects', 'production', 'renderer']],
@@ -171,7 +170,6 @@ test.each([
     [['libs/maestro-core/src/utils/environment-port.ts'], true],
     [['apps/maestro-e2e/project.json'], true],
     [['apps/maestro-renderer/project.json'], true],
-    [['apps/maestro-renderer/proxy.conf.json'], true],
 ])('runs the full renderer matrix for files %j and PR mode %s', (files, pullRequest) => {
     const { include } = selectChecks(files, pullRequest).renderer
     assert.deepEqual(

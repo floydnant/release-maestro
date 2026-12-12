@@ -38,8 +38,8 @@ curl -s "http://127.0.0.1:${cdp_port}/json/list"
 curl -s "http://127.0.0.1:${inspector_port}/json/list"
 ```
 
-Open `http://localhost:<renderer port>` using the port from `make dev-status`. If another program takes a persisted port,
-startup fails and tells you to run `make dev-reallocate`. It does not move an active MCP endpoint.
+On the CDP port, find the existing Electron page whose URL uses the renderer port from `make dev-status`.
+If another program takes a persisted port, startup fails and tells you to run `make dev-reallocate`.
 
 ## Drive the renderer through the MCP server
 
@@ -50,7 +50,7 @@ steadier handle on the UI than a DOM query.
 
 These constraints cost time when you meet them cold:
 
-- `pageId` is a number. `list_pages` reports it.
+- Use `list_pages` to find the Electron renderer and `select_page` with its numeric `pageId`.
 - Electron has no tabs, so `new_page` fails with `Target.createTarget: Not supported`. One page
   exists and it is already open.
 - `list_network_requests` reports traffic from the moment it attached. Attach first, then trigger

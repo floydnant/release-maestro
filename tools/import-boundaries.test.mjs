@@ -17,7 +17,7 @@ const eslint = new ESLint({
 })
 const rendererFile = 'apps/maestro-renderer/src/app/app.component.ts'
 const mainFile = 'apps/maestro-electron/src/app/di.ts'
-const sharedFile = 'libs/maestro-core/src/ipc/typed-ipc.ts'
+const sharedFile = 'libs/maestro-core/src/ipc/ipc-contract.ts'
 const boundaryRules = new Set([
     '@nx/enforce-module-boundaries',
     '@typescript-eslint/no-restricted-imports',

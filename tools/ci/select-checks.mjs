@@ -59,16 +59,10 @@ function checksForPath(path, pullRequest) {
     }
     if (path === 'libs/maestro-core/src/utils/environment-port.ts') return [...all, 'renderer-all']
     if (path === 'apps/maestro-e2e/project.json') return ['projects', 'production', 'renderer-all']
-    if (
-        matches('apps/maestro-e2e/{playwright.renderer.config.ts,src/support/environment-port.ts}') ||
-        path === 'apps/maestro-renderer/proxy.conf.json'
-    ) {
+    if (matches('apps/maestro-e2e/{playwright.renderer.config.ts,src/support/environment-port.ts}')) {
         return ['projects', 'renderer-all']
     }
-    if (
-        matches('apps/maestro-e2e/src/renderer/**') ||
-        matches('apps/maestro-e2e/src/fixtures/{audio,cover-art}.fixture.ts')
-    ) {
+    if (matches('apps/maestro-e2e/src/renderer/**')) {
         return ['projects', 'renderer']
     }
     if (

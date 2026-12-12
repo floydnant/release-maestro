@@ -168,7 +168,7 @@ main commit. A new commit cancels the previous Quality run for that PR, includin
 For renderer UI changes, PRs run the Chromium suite on Linux and packaged Electron tests on all
 three platforms. Windows lists the renderer tests through the development-instance manager to check
 process startup. Changes to the manager, renderer Playwright configuration, port helper or its shared
-parser, proxy, E2E project settings, or renderer `serve` target run the full browser suite on all
+parser, E2E project settings, or renderer `serve` target run the full browser suite on all
 three platforms.
 Main pushes that select renderer E2E also run the full suite on all three platforms.
 

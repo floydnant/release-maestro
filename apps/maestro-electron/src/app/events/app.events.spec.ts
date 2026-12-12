@@ -1,11 +1,13 @@
 import { mainOperations } from '@release-maestro/core'
+import { rendererAppPort } from '../constants'
 import { DiContainer } from '../utils/dependency-injection.util'
 import { EmailImportService } from '../services/feed/email-import.service'
 import { LibraryFoldersService } from '../services/library/library-folders.service'
 import { LibraryScanService } from '../services/library/library-scan.service'
 
 const openExternal = jest.fn().mockResolvedValue(undefined)
-const frame = { origin: 'http://localhost:4200', url: 'http://localhost:4200/' }
+const origin = `http://localhost:${rendererAppPort}`
+const frame = { origin, url: `${origin}/` }
 const sender = { mainFrame: frame }
 const trustedEvent = { senderFrame: frame, sender }
 const handle = jest.fn<void, [string, (event: unknown, url: unknown) => Promise<void>]>()

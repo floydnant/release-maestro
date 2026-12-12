@@ -107,7 +107,6 @@ test.describe('rendering a window', () => {
         await openTracks(page, scenarioBuilder().songs([withCover]).build())
 
         const cover = rowByTitle(page, 'Dawn').locator('img')
-        // The row turns its cover path into a file URL; the harness then paints stand-in art.
         await expect(cover).toHaveAttribute('data-fixture-src', '/fixtures/covers/daybreak.svg')
         await expect
             .poll(() => cover.evaluate((img: HTMLImageElement) => img.naturalWidth))
