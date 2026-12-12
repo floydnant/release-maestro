@@ -304,6 +304,51 @@ describe('moved songs', () => {
         },
     )
 
+    it('persists a confirmed copy before starting the next filesystem check', async () => {
+        discover([metadata('/old/a'), metadata('/old/b', { contentHash: 'b'.repeat(64) })], first)
+        discover([metadata('/new/c')], next)
+        compareLocations.mockResolvedValueOnce('copy').mockRejectedValueOnce(new Error('interrupted'))
+        await expect(finish(next)).rejects.toThrow('interrupted')
+        const checked = compareLocations.mock.calls[0]?.[0]
+        expect(rows().find(song => song.path == checked)?.lastAvailableAt).toEqual(next)
+    })
+
+    it('does not infer when bytes changed between identical observations without a read', async () => {
+        const a = metadata('/old/a')
+        const b = metadata('/old/b', { contentHash: 'b'.repeat(64) })
+        discover([a, b], first)
+        // B may already be a copy of A. Size and mtime give us no way to tell.
+        repository.processPrescanBatch([fact(a), fact(b)], next)
+        await finish(next)
+        const later = new Date(30_000)
+        repository.processPrescanBatch([fact(b)], later)
+        repository.ingestMetadata({ ...a, path: b.path }, fact(b), later, 'next-extractor')
+        await finish(later)
+        expect(rows()).toHaveLength(2)
+    })
+
+    it('does not count two spellings of a pending rename as copies of an unrelated file', async () => {
+        const a = metadata('/music/A.wav')
+        const b = metadata('/music/a.wav')
+        const c = metadata('/other/c.wav', { contentHash: 'c'.repeat(64) })
+        discover([a], first)
+        const identity = rows()[0]?.id
+        discover([b], next)
+        await finish(next, { complete: false })
+        // Only the stored spelling of an alias resolves as an independent entry.
+        compareLocations.mockImplementation(async (old, found) =>
+            old === a.path && found === b.path ? 'moved' : 'copy',
+        )
+        const unrelated = new Date(30_000)
+        discover([c], unrelated)
+        await finish(unrelated)
+        expect(rows().find(song => song.path === b.path)?.moveOriginId).toBe(identity)
+        const retry = new Date(40_000)
+        discover([b], retry)
+        await finish(retry)
+        expect(rows().find(song => song.path === b.path)?.id).toBe(identity)
+    })
+
     it('recognizes replaced bytes on a forced refresh with identical discovery facts', async () => {
         const a = metadata('/old/a')
         const b = metadata('/old/b', { contentHash: 'b'.repeat(64) })

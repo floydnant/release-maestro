@@ -108,10 +108,15 @@ Move matching requires one original identity and exactly one seen path with the 
 destination must have first appeared after the original was last confirmed available. These scan
 timestamps are separate from the Added date. When a hash confirms a replacement at a known path,
 the scan uses the first observation of this fingerprint since the last successful read. This covers
-failed reads and replacements that keep the same size and modification time. The path still counts as an existing path. A move onto it keeps
-the original recording’s references and dismissals separate from the displaced recording’s. First discovery is unknown for pre-upgrade rows, so those rows
-cannot act as destinations in automatic matching until the app observes a change of content. Their future moves still match newly discovered
-destinations. Existing legacy duplicates remain separate because past coexistence cannot be reconstructed.
+failed reads and replacements that keep the same size and modification time. If both paths were
+observed with those same facts between reads, a copy could already have existed. The scan keeps
+the rows separate in that case. A replacement still counts as an existing path. A move onto it keeps
+the original recording’s references and dismissals separate from the displaced recording’s.
+
+First discovery is unknown for pre-upgrade rows, so those rows cannot act as destinations in
+automatic matching until the app observes a change of content. Their future moves still match
+newly discovered destinations. Existing legacy duplicates remain separate because past coexistence
+cannot be reconstructed.
 Availability includes discovery and successful probes
 of excluded originals, so known copies stay distinct after either disappears. The original directory
 entry must no longer exist. Originals under known unavailable folders retain their identity, since

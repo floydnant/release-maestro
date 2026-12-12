@@ -126,9 +126,7 @@ export class LibraryBackendRepository {
             normalizationIssues: null,
         }
         const pending = this.validPendingMoves(scan.seenAt)
-        const probes = new Map(
-            this.findAvailabilityProbes(scan.seenAt, pending).map(probe => [probe.songId, probe]),
-        )
+        const probes = this.findAvailabilityProbes(scan.seenAt, pending)
         const candidates = scan.abortSignal?.aborted ? [] : this.findMovedSongCandidates(scan.seenAt, pending)
         // A matched destination takes precedence over a same-size availability
         // probe. Check each original once, including every link of a rename chain.
@@ -142,7 +140,15 @@ export class LibraryBackendRepository {
             }
         }
         const moved = new Set<string>()
-        const available = new Set<string>()
+        const pendingOrigin = new Map<string, string>()
+        const liveOrigins = new Set<string>()
+        for (const group of pending) {
+            for (const song of group) {
+                const origin = song.moveOriginId ?? song.id
+                pendingOrigin.set(song.id, origin)
+                if (song.lastSeenAt.getTime() == scan.seenAt.getTime()) liveOrigins.add(origin)
+            }
+        }
         for (const probe of probes.values()) {
             if (scan.abortSignal?.aborted) break
             const location = await this.compareLocations(
@@ -150,37 +156,51 @@ export class LibraryBackendRepository {
                 probe.foundPath,
                 scan.unavailableFolders,
             )
-            if (location == 'copy') available.add(probe.songId)
+            if (location == 'copy') {
+                // Commit positive evidence before another filesystem await. Even
+                // a forced shutdown during the next probe must preserve this copy.
+                const origin = pendingOrigin.get(probe.songId)
+                this.database.db.transaction(tx => {
+                    tx.update(songsTable)
+                        .set({ lastAvailableAt: scan.seenAt })
+                        .where(eq(songsTable.id, probe.songId))
+                        .run()
+                    if (origin && liveOrigins.has(origin)) {
+                        tx.update(songsTable)
+                            .set({ moveOriginId: null })
+                            .where(eq(songsTable.moveOriginId, origin))
+                            .run()
+                    }
+                })
+                if (origin) liveOrigins.add(origin)
+            }
             if (location == 'moved') moved.add(probe.songId)
             probes.delete(probe.songId)
         }
         // A later absence cannot prove that unchecked originals and copies
         // did not coexist during this scan. Retain the uncertainty on retry.
-        this.database.db.transaction(tx => {
-            for (const ids of songIdBatches([...available])) {
-                tx.update(songsTable)
-                    .set({ lastAvailableAt: scan.seenAt })
-                    .where(inArray(songsTable.id, ids))
-                    .run()
-            }
-            for (const ids of songIdBatches([...probes.keys()])) {
-                tx.update(songsTable)
-                    .set({ lastUnverifiedAt: scan.seenAt })
-                    .where(inArray(songsTable.id, ids))
-                    .run()
-            }
-            for (const group of pending) {
-                // A same-size file elsewhere can trigger probes without involving
-                // this rename. Only two possible live paths in the chain conflict.
-                const live = group.filter(
-                    song => song.lastSeenAt.getTime() == scan.seenAt.getTime() || available.has(song.id),
-                )
-                if (!live.length || (live.length == 1 && !group.some(song => probes.has(song.id)))) continue
-                for (const ids of songIdBatches(group.map(song => song.id))) {
-                    tx.update(songsTable).set({ moveOriginId: null }).where(inArray(songsTable.id, ids)).run()
+        if (probes.size) {
+            this.database.db.transaction(tx => {
+                for (const ids of songIdBatches([...probes.keys()])) {
+                    tx.update(songsTable)
+                        .set({ lastUnverifiedAt: scan.seenAt })
+                        .where(inArray(songsTable.id, ids))
+                        .run()
+                    // Unrelated same-size files also trigger probes. Only break
+                    // a pending link if another path in the chain was available.
+                    const uncertain = ids.flatMap(id => {
+                        const origin = pendingOrigin.get(id)
+                        return origin && liveOrigins.has(origin) ? [origin] : []
+                    })
+                    if (uncertain.length) {
+                        tx.update(songsTable)
+                            .set({ moveOriginId: null })
+                            .where(inArray(songsTable.moveOriginId, uncertain))
+                            .run()
+                    }
                 }
-            }
-        })
+            })
+        }
         const provenMoves = candidates.filter(candidate =>
             previousLocations(candidate).every(song => moved.has(song.id)),
         )
@@ -286,7 +306,7 @@ export class LibraryBackendRepository {
     private findAvailabilityProbes(
         seenAt: Date,
         pending: DbSong[][],
-    ): { songId: string; originalPath: string; foundPath: string }[] {
+    ): Map<string, { songId: string; originalPath: string; foundPath: string }> {
         const seenSizes = this.database.db
             .select({ size: songsTable.size })
             .from(songsTable)
@@ -297,7 +317,9 @@ export class LibraryBackendRepository {
                 size: songsTable.size,
                 firstSeenAt: songsTable.firstSeenAt,
                 replacedAt: songsTable.replacedAt,
-                fingerprintSeenAt: songsTable.fingerprintSeenAt,
+                fingerprintSeenAt: sql<
+                    number | null
+                >`case when ${songsTable.scannedFileFingerprint} is not ${songsTable.fileFingerprint} then ${songsTable.fingerprintSeenAt} end`,
             })
             .from(songsTable)
             .where(eq(songsTable.lastSeenAt, seenAt))
@@ -309,7 +331,10 @@ export class LibraryBackendRepository {
         const bySpelling = new Map<string, Destination>()
         for (const song of seenSongs) {
             const { size, path } = song
-            const firstSeenAt = song.fingerprintSeenAt ?? song.replacedAt ?? song.firstSeenAt
+            const firstSeenAt =
+                song.fingerprintSeenAt == null
+                    ? (song.replacedAt ?? song.firstSeenAt)
+                    : new Date(song.fingerprintSeenAt)
             if (!firstSeenAt) continue
             const key = size + '/' + path.toLowerCase()
             const latest = bySize.get(size)
@@ -327,25 +352,47 @@ export class LibraryBackendRepository {
             .from(songsTable)
             .where(and(lt(songsTable.lastSeenAt, seenAt), inArray(songsTable.size, seenSizes)))
             .all()
-        const probes = originals.flatMap(original => {
+        const probes = new Map<string, { songId: string; originalPath: string; foundPath: string }>()
+        for (const original of originals) {
             const alias = bySpelling.get(original.size + '/' + original.path.toLowerCase())
             const destination =
                 alias && alias.firstSeenAt > original.lastAvailableAt ? alias : bySize.get(original.size)
-            return destination && destination.firstSeenAt > original.lastAvailableAt
-                ? [{ songId: original.id, originalPath: original.path, foundPath: destination.path }]
-                : []
-        })
-        // Returning to an earlier path reverses the discovery chronology. Pending rename
-        // evidence still needs a coexistence check, including when a metadata read fails.
-        const probedIds = new Set(probes.map(probe => probe.songId))
+            if (destination && destination.firstSeenAt > original.lastAvailableAt) {
+                probes.set(original.id, {
+                    songId: original.id,
+                    originalPath: original.path,
+                    foundPath: destination.path,
+                })
+            }
+        }
         for (const group of pending) {
             const found = group.find(song => song.lastSeenAt.getTime() == seenAt.getTime())
-            if (!found) continue
-            for (const original of group.filter(song => song.lastSeenAt < seenAt)) {
-                if (!probedIds.has(original.id)) {
-                    probes.push({ songId: original.id, originalPath: original.path, foundPath: found.path })
-                    probedIds.add(original.id)
+            if (found) {
+                // A return to an earlier path reverses discovery chronology.
+                for (const song of group) {
+                    if (song.id != found.id)
+                        probes.set(song.id, {
+                            songId: song.id,
+                            originalPath: song.path,
+                            foundPath: found.path,
+                        })
                 }
+                continue
+            }
+            // An unrelated same-size file can trigger checks of both spellings
+            // of a case-only rename. Compare those entries against each other.
+            const spellings = new Map<string, DbSong>()
+            for (const song of group) {
+                const key = song.path.toLowerCase()
+                const other = spellings.get(key)
+                if (!other) {
+                    spellings.set(key, song)
+                    continue
+                }
+                const currentProbe = probes.get(song.id)
+                const otherProbe = probes.get(other.id)
+                if (currentProbe) currentProbe.foundPath = other.path
+                if (otherProbe) otherProbe.foundPath = song.path
             }
         }
         return probes
