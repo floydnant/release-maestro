@@ -179,6 +179,12 @@ evidence. The original tags stay.
 
 Run focused checks and `make security` on the PR head. Open the PR ready for review and watch it.
 
+For every class, verify checks on the current head SHA. Accept a skipped job only when the event
+excludes it or the successful Quality `changes` job for that run excludes it based on the changed
+files. Check the [selection rules](../../../docs/testing.md#which-ci-jobs-run) against the diff and
+the job output. An unexplained skip blocks verification. Require every other check to succeed,
+resolve all review threads and ensure no review requests changes.
+
 Merge class A and B yourself once every item holds:
 
 - steps 1 and 2 are done and this is the only open PR for the topic;
@@ -186,15 +192,13 @@ Merge class A and B yourself once every item holds:
 - [code-review](../code-review/SKILL.md) leaves no unresolved findings;
 - `make security` on the head reports 0 blocked, the target advisory absent (A) or accepted (B), and
   nothing else newly accepted;
-- every check on the current head SHA succeeded (skips only for event-gated jobs), no review thread is
-  unresolved, and no review requests changes.
+- the checks and reviews above pass.
 
 Merge with `gh pr merge <number> --squash --match-head-commit <sha>`. Then rerun the originally failing
 workflow on `main`, or wait for the push run. The problem is resolved when that run succeeds.
 
-For class C, complete focused verification and code review, require successful checks on the
-current head (skips only for event-gated jobs), resolve all review findings and threads, and ensure
-no review requests changes. Continue pending or failing verification through completion before
+For class C, complete focused verification and code review, resolve all findings, and verify
+the checks and reviews above. Continue pending or failing verification through completion before
 handing the open PR to the maintainer once. The open PR itself carries the merge decision; no
 handoff label is needed.
 

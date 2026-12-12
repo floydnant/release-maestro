@@ -349,9 +349,10 @@ The T3 agents follow the [security-automation skill](../.agents/skills/security-
 which owns the procedure. In summary, an agent verifies each event against GitHub, ignores superseded
 and PR-originated runs, and reuses an existing PR for the same advisory before changing anything. It
 fixes findings directly in a PR, down to a local patch with a patch-bound allowance when no upstream
-release exists. It merges code fixes and patch-bound allowances itself once the full scan, every
-check and review pass, then confirms that the originally failing run succeeds. Changes to scanner
-policy, workflows, or other exceptions wait for a maintainer. Linear tickets are reserved for
+release exists. It merges code fixes and patch-bound allowances itself once the full scan, all
+applicable checks and review pass, then confirms that the originally failing run succeeds.
+Only the event or a successful [Quality selection](testing.md#which-ci-jobs-run) can justify a skipped job.
+Changes to scanner policy, workflows, or other exceptions wait for a maintainer. Linear tickets are reserved for
 specific actions the maintainer must take now. Agents prepare fix PRs directly; upstream release or quarantine waits
 covered by scheduled checks need only a short receipt. A published installer with a confirmed
 vulnerable path gets a High-priority ticket for a new release. Agents settle their T3 thread when
