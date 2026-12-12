@@ -108,7 +108,7 @@ cross-platform packaging behavior.
 
 CI runs `make dev-instance-self-test` as a separate job. Run it locally after committing changes to
 `tools/dev-instance`; it starts two complete development stacks in temporary worktrees from `HEAD`,
-so uncommitted changes are not included.
+so uncommitted changes are not included. It prepares the shared Electron binary before starting either stack.
 `make test-tools` runs the focused repository tools suite. `make test` and `make sure` include it.
 It includes the security gate, exception expiry, checksum verification, SBOM dependency scope, and
 GitHub dependency-snapshot graph tests.

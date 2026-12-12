@@ -1,3 +1,7 @@
+/** @import {PortBundle, ProcessHolder, UnmanagedProcess} from './core.mjs' */
+/** @typedef {{slot: number | null, bundle: PortBundle}} SlottedInstance */
+
+/** @param {SlottedInstance} instance */
 const slotLabel = instance =>
     instance.slot === null ? `renderer ${instance.bundle.renderer}` : `slot ${instance.slot}`
 
@@ -11,18 +15,41 @@ const ansi = {
     reset: '\u001b[0m',
 }
 
+/**
+ * @param {unknown} value
+ * @param {string} style
+ * @param {boolean} color
+ */
 const paint = (value, style, color) => (color ? `${style}${value}${ansi.reset}` : value)
+/**
+ * @param {string} value
+ * @param {boolean} color
+ */
 const label = (value, color) => paint(value, ansi.cyan, color)
+/**
+ * @param {string} value
+ * @param {boolean} color
+ */
 const state = (value, color) => paint(value, value === 'active' ? ansi.green : ansi.yellow, color)
+/**
+ * @param {string} value
+ * @param {boolean} color
+ */
 const health = (value, color) => paint(value, value === 'healthy' ? ansi.green : ansi.yellow, color)
 
+/** @param {{isTTY?: boolean}} [stream] */
 export const useColor = (stream = process.stdout) => {
     if ('FORCE_COLOR' in process.env) return process.env['FORCE_COLOR'] !== '0'
     return Boolean(stream.isTTY && !('NO_COLOR' in process.env))
 }
 
+/** @param {string} message */
 export const formatErrorMessage = (message, { color = false } = {}) => paint(message, ansi.red, color)
 
+/**
+ * @param {ProcessHolder[]} holders
+ * @param {boolean} color
+ */
 const formatHolders = (holders, color) =>
     holders.length
         ? holders
@@ -33,11 +60,19 @@ const formatHolders = (holders, color) =>
               .join('\n')
         : '    none'
 
+/**
+ * @param {{port:number, pids:number[]}[] | undefined} listeners
+ * @param {boolean} color
+ */
 const formatUnverifiedListeners = (listeners, color) =>
     listeners?.length
         ? `${label('unverified listeners', color)}: ${listeners.map(({ port, pids }) => `${port} (PIDs ${pids.join(', ') || 'unknown'})`).join('; ')}; stop manually`
         : null
 
+/**
+ * @param {{unmanagedProcesses?:UnmanagedProcess[], processDiscovery?:string}} discovery
+ * @param {boolean} color
+ */
 const formatUnmanagedProcesses = ({ unmanagedProcesses = [], processDiscovery }, color) =>
     [
         ...unmanagedProcesses.map(
@@ -51,8 +86,10 @@ const formatUnmanagedProcesses = ({ unmanagedProcesses = [], processDiscovery },
         .filter(Boolean)
         .join('\n')
 
+/** @param {SlottedInstance} instance */
 export const developmentAppName = instance => `Release Maestro dev [${slotLabel(instance)}]`
 
+/** @param {SlottedInstance & {appDataPath: string}} instance */
 export const formatDevelopmentSummary = (instance, { color = false } = {}) =>
     [
         paint(`Release Maestro dev instance [${slotLabel(instance)}]`, ansi.bold, color),
@@ -63,8 +100,9 @@ export const formatDevelopmentSummary = (instance, { color = false } = {}) =>
         '',
     ].join('\r\n')
 
+/** @param {Awaited<ReturnType<typeof import('./core.mjs').statusDevelopment>>} status */
 export const formatDevelopmentStatus = (status, { color = false } = {}) => {
-    if (!status.bundle)
+    if (!('bundle' in status))
         return [`${status.state}: ${status.path}`, formatUnmanagedProcesses(status, color)]
             .filter(Boolean)
             .join('\n')
@@ -86,6 +124,7 @@ export const formatDevelopmentStatus = (status, { color = false } = {}) => {
         .join('\n')
 }
 
+/** @param {Awaited<ReturnType<typeof import('./core.mjs').listInstances>>} listed */
 export const formatInstanceList = (listed, { color = false } = {}) => {
     const { instances } = listed
     const registered =
@@ -105,7 +144,9 @@ export const formatInstanceList = (listed, { color = false } = {}) => {
                           `  ${label('CDP', color)}: ${instance.bundle.cdp}`,
                           `  ${label('inspector', color)}: ${instance.bundle.inspector}`,
                           `  ${label('holders', color)}:\n${formatHolders(instance.holders, color)}`,
-                          formatUnverifiedListeners(instance.unverifiedListeners, color),
+                          instance.kind === 'development'
+                              ? formatUnverifiedListeners(instance.unverifiedListeners, color)
+                              : null,
                       ]
                           .filter(Boolean)
                           .join('\n')
@@ -114,8 +155,10 @@ export const formatInstanceList = (listed, { color = false } = {}) => {
     return [registered, formatUnmanagedProcesses(listed, color)].filter(Boolean).join('\n\n')
 }
 
+/** @param {unknown} value */
 const formatLogValue = value => (typeof value === 'string' ? value : JSON.stringify(value))
 
+/** @param {Record<string, unknown>} event */
 export const formatLogEvent = (event, { color = false } = {}) => {
     const { at, event: name, ...details } = event
     const failed = typeof name === 'string' && name.endsWith('-failed')
@@ -128,7 +171,7 @@ export const formatLogEvent = (event, { color = false } = {}) => {
             }
             if (key == 'role') return `  ${keyFormatted} ${paint(value, ansi.cyan, color)}`
             if (key == 'path') return `  ${keyFormatted} ${paint(value, ansi.green, color)}`
-            if (key == 'ports') {
+            if (key == 'ports' && value !== null && typeof value === 'object') {
                 return `  ${keyFormatted} ${Object.entries(value)
                     .map(([holder, port]) => `${holder} ${paint(port, ansi.cyan, color)}`)
                     .join(' | ')}`
