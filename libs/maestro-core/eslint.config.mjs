@@ -1,7 +1,45 @@
+import { builtinModules } from 'node:module'
 import baseConfig from '../../eslint.config.mjs'
+
+const privilegedModulePatterns = ['electron', 'electron/*', 'node:*', ...builtinModules]
+// Unicode slash escapes keep module paths inside esquery's regex literal.
+const privilegedModulePattern = `^(${privilegedModulePatterns
+    .map(pattern =>
+        pattern
+            .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+            .replaceAll('*', '.*')
+            .replaceAll('/', '\\u002F'),
+    )
+    .join('|')})$`
+const runtimeImportMessage =
+    'Shared contracts must run in both processes. Keep privileged operations in the main process; import their types with import type.'
 
 export default [
     ...baseConfig,
+    {
+        files: ['**/*.ts'],
+        rules: {
+            '@typescript-eslint/no-restricted-imports': [
+                'error',
+                {
+                    patterns: [
+                        {
+                            group: privilegedModulePatterns,
+                            allowTypeImports: true,
+                            message: runtimeImportMessage,
+                        },
+                    ],
+                },
+            ],
+            'no-restricted-syntax': [
+                'error',
+                {
+                    selector: `ImportExpression[source.value=/${privilegedModulePattern}/], CallExpression[callee.name="require"][arguments.0.value=/${privilegedModulePattern}/]`,
+                    message: runtimeImportMessage,
+                },
+            ],
+        },
+    },
     {
         files: ['**/package.json'],
         rules: {

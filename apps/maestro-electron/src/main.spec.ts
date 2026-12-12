@@ -1,12 +1,11 @@
 import { EventEmitter } from 'node:events'
+import { deferred } from './test/fixtures/deferred.fixture'
 
 const mockApp = Object.assign(new EventEmitter(), {
     quit: jest.fn(),
     setName: jest.fn(),
 })
-const mockStop = jest.fn<Promise<void>, []>()
 const mockDestroyAll = jest.fn<Promise<void>, []>()
-const mockGet = jest.fn(async () => ({ stop: mockStop }))
 
 jest.mock('dotenv/config', () => ({}))
 jest.mock('electron', () => ({ app: mockApp, BrowserWindow: {} }))
@@ -31,16 +30,13 @@ jest.mock('./app/events/update.events', () => ({
     __esModule: true,
     default: { initAutoUpdateService: jest.fn() },
 }))
-jest.mock('./app/di', () => ({ diContainer: { get: mockGet, destroyAll: mockDestroyAll } }))
-jest.mock('./app/services/feed/email-import.service', () => ({ EmailImportService: class {} }))
+jest.mock('./app/di', () => ({ diContainer: { destroyAll: mockDestroyAll } }))
 
 describe('main-process shutdown', () => {
     beforeEach(() => {
         jest.resetModules()
         jest.resetAllMocks()
         mockApp.removeAllListeners()
-        mockGet.mockResolvedValue({ stop: mockStop })
-        mockStop.mockResolvedValue(undefined)
         mockDestroyAll.mockResolvedValue(undefined)
     })
 
@@ -53,46 +49,26 @@ describe('main-process shutdown', () => {
         await new Promise<void>(resolve => setImmediate(resolve))
 
         expect(mockDestroyAll).not.toHaveBeenCalled()
-        expect(mockStop).not.toHaveBeenCalled()
     })
 
-    it('prevents quitting until the import has drained and services have been destroyed', async () => {
+    it('holds repeated quit requests until the shared teardown finishes', async () => {
         await import('./main')
-        let finishStop: () => void = () => undefined
-        const draining = new Promise<void>(resolve => {
-            finishStop = resolve
-        })
-        const stopStarted = new Promise<void>(resolve => {
-            mockStop.mockImplementation(() => {
-                resolve()
-                return draining
-            })
-        })
-        let finishDestroy: () => void = () => undefined
-        const destroying = new Promise<void>(resolve => {
-            finishDestroy = resolve
-        })
-        const destroyStarted = new Promise<void>(resolve => {
-            mockDestroyAll.mockImplementation(() => {
-                resolve()
-                return destroying
-            })
+        const destroyStarted = deferred()
+        const finishDestroy = deferred()
+        mockDestroyAll.mockImplementation(() => {
+            destroyStarted.resolve()
+            return finishDestroy.promise
         })
         const event = { preventDefault: jest.fn() }
 
         mockApp.emit('before-quit', event)
 
         expect(event.preventDefault).toHaveBeenCalledTimes(1)
-        await stopStarted
-        expect(mockDestroyAll).not.toHaveBeenCalled()
+        await destroyStarted.promise
 
         const repeatedQuit = { preventDefault: jest.fn() }
         mockApp.emit('before-quit', repeatedQuit)
         expect(repeatedQuit.preventDefault).toHaveBeenCalledTimes(1)
-        expect(mockStop).toHaveBeenCalledTimes(1)
-
-        finishStop()
-        await destroyStarted
         expect(mockApp.quit).not.toHaveBeenCalled()
 
         const quitRequested = new Promise<void>(resolve => {
@@ -103,9 +79,8 @@ describe('main-process shutdown', () => {
                 resolve()
             })
         })
-        finishDestroy()
+        finishDestroy.resolve()
         await quitRequested
-        expect(mockGet).toHaveBeenCalledTimes(1)
         expect(mockDestroyAll).toHaveBeenCalledTimes(1)
         expect(mockApp.quit).toHaveBeenCalledTimes(1)
     })

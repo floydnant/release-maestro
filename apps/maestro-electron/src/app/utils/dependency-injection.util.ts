@@ -1,5 +1,7 @@
 import { DiProviderNotFoundException } from './dependency-injection.exceptions'
 
+const PROVIDER_INIT_TIMEOUT_MS = 30_000
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyConstructor<TInstance> = new (...args: any[]) => TInstance
 
@@ -60,8 +62,9 @@ export class DiContainer {
         this.config.providers.reverse()
     }
 
-    private instances = new Map<InjectionToken<object>, object>()
-    private instanceOnDestroyFns = new Map<InjectionToken<object>, OnDestroyFn>()
+    private instances = new Map<InjectionToken<object>, Promise<object>>()
+    private readonly initializationOrder = new Set<InjectionToken<object>>()
+    private teardownStarted = false
     private globalOnDestroyFns: OnDestroyFn[] = []
 
     /**
@@ -80,18 +83,28 @@ export class DiContainer {
                 console.groupEnd()
             }
 
-            return cachedValue as TValue
+            return cachedValue
+        }
+
+        if (this.teardownStarted) {
+            if (this.config.debugLogs) console.groupEnd()
+            throw new Error(`Cannot initialize '${injectionToken.name}' during teardown`)
         }
 
         // check current scope's providers
         const provider = this.getProvider(injectionToken)
         if (provider) {
-            const value = await this.initProvider(provider)
-            this.instances.set(injectionToken, value)
+            // Defer the factory so the shared promise is cached before it requests dependencies.
+            const initialization = Promise.resolve().then(() => this.initProvider(provider))
+            this.instances.set(injectionToken, initialization)
 
-            if (this.config.debugLogs) console.groupEnd()
-
-            return value as TValue
+            try {
+                const instance = await initialization
+                this.initializationOrder.add(injectionToken)
+                return instance
+            } finally {
+                if (this.config.debugLogs) console.groupEnd()
+            }
         }
 
         if (this.config.debugLogs) console.groupEnd()
@@ -109,30 +122,59 @@ export class DiContainer {
     private async initProvider<TValue extends object>(
         provider: Provider<InjectionToken<TValue>>,
     ): Promise<TValue> {
-        if (this.config.debugLogs) {
-            console.group(`Instantiating '${provider.provide.name}'`)
+        if (isValueProvider(provider)) return provider.useValue
+
+        const token = provider.provide
+        if (this.config.debugLogs) console.group(`Instantiating '${token.name}'`)
+
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let timedOut = false
+        const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+                timedOut = true
+                reject(
+                    new Error(
+                        `Initialization of '${token.name}' timed out after ${PROVIDER_INIT_TIMEOUT_MS}ms`,
+                    ),
+                )
+            }, PROVIDER_INIT_TIMEOUT_MS)
+        })
+        const initialize = async () => {
+            const value = await provider.useFactory(this)
+            try {
+                if (!timedOut && PROVIDER_INIT in value && typeof value[PROVIDER_INIT] == 'function') {
+                    await value[PROVIDER_INIT]()
+                }
+                return value
+            } finally {
+                if (timedOut) await this.destroyInstance(token, value)
+            }
         }
 
-        if (isValueProvider(provider)) {
+        const work = initialize()
+        try {
+            return await Promise.race([work, timeout])
+        } catch (error) {
+            if (timedOut) {
+                // A timeout cannot cancel the factory. Keep retries from creating a second instance
+                // until the abandoned attempt settles and any late resource has been released.
+                void work
+                    .catch(error => console.error(`Late initialization of '${token.name}' failed:`, error))
+                    .finally(() => this.instances.delete(token))
+            } else {
+                this.instances.delete(token)
+            }
+            throw error
+        } finally {
+            clearTimeout(timer)
             if (this.config.debugLogs) console.groupEnd()
-
-            return provider.useValue
         }
-
-        const value = await provider.useFactory(this)
-
-        if (typeof value == 'object' && PROVIDER_INIT in value && typeof value[PROVIDER_INIT] == 'function') {
-            const initFn = value[PROVIDER_INIT]
-            await initFn.call(value)
-        }
-
-        if (this.config.debugLogs) console.groupEnd()
-
-        return value
     }
 
-    private getValue<TValue extends object>(injectionToken: InjectionToken<TValue>): TValue | undefined {
-        const value = this.instances.get(injectionToken) as TValue | undefined
+    private getValue<TValue extends object>(
+        injectionToken: InjectionToken<TValue>,
+    ): Promise<TValue> | undefined {
+        const value = this.instances.get(injectionToken) as Promise<TValue> | undefined
         return value
     }
 
@@ -178,27 +220,40 @@ export class DiContainer {
             console.debug(`Destroying '${injectionToken.name}'`)
         }
 
-        const instance = this.instances.get(injectionToken)
-        if (
-            typeof instance == 'object' &&
-            PROVIDER_DESTROY in instance &&
-            typeof instance[PROVIDER_DESTROY] == 'function'
-        ) {
-            const internalDestroyFn = instance[PROVIDER_DESTROY]
-            await internalDestroyFn.call(instance)
+        let instance: object | undefined
+        try {
+            instance = await this.instances.get(injectionToken)
+        } catch {
+            return
         }
+        if (!instance) return
 
-        const externalDestroyFn = this.instanceOnDestroyFns.get(injectionToken)
-        await externalDestroyFn?.()
-
+        await this.destroyInstance(injectionToken, instance)
         this.instances.delete(injectionToken)
-        this.instanceOnDestroyFns.delete(injectionToken)
+        this.initializationOrder.delete(injectionToken)
+    }
+
+    private async destroyInstance(token: InjectionToken<object>, instance: object): Promise<void> {
+        try {
+            if (PROVIDER_DESTROY in instance && typeof instance[PROVIDER_DESTROY] == 'function') {
+                await instance[PROVIDER_DESTROY]()
+            }
+        } catch (error) {
+            console.error(`Failed to destroy '${token.name}':`, error)
+        }
     }
 
     async destroyAll(): Promise<void> {
         if (this.config.debugLogs) console.group('Destroying all instances')
 
-        await Promise.all(Array.from(this.instances.keys()).map(token => this.destroy(token)))
+        // The live iterator also visits dependencies requested while a factory is still running.
+        for (const initialization of this.instances.values()) {
+            await initialization.catch(() => undefined)
+        }
+        this.teardownStarted = true
+
+        // A service finishes initializing after its dependencies. Drain it before closing them.
+        for (const token of [...this.initializationOrder].reverse()) await this.destroy(token)
         await Promise.all(this.globalOnDestroyFns.map(fn => fn()))
 
         if (this.config.debugLogs) console.groupEnd()

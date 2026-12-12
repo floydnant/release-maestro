@@ -40,8 +40,9 @@ const typographyClassNames = Array.from(
     ),
     ([, className]) => `^${className}$`,
 )
-const moduleBoundaryOptions = baseConfig.find(config => config.rules?.['@nx/enforce-module-boundaries'])
-    .rules['@nx/enforce-module-boundaries'][1]
+const [moduleBoundarySeverity, moduleBoundaryOptions] = baseConfig.find(
+    config => config.rules?.['@nx/enforce-module-boundaries'],
+).rules['@nx/enforce-module-boundaries']
 
 export default [
     ...baseConfig,
@@ -85,7 +86,7 @@ export default [
             // These canonical imports resolve to owned local families, including calls between
             // copied Helm components. All other workspace boundary options still apply.
             '@nx/enforce-module-boundaries': [
-                'warn',
+                moduleBoundarySeverity,
                 {
                     ...moduleBoundaryOptions,
                     allow: [...moduleBoundaryOptions.allow, '@spartan-ng/helm/*'],
