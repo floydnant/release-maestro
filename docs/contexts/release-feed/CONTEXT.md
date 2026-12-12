@@ -131,7 +131,7 @@ error.
 
 **Bandcamp request gate**:
 The one place every Bandcamp request is admitted. Feed requests start at once; background work
-(imports, then link previews) waits its turn and stays inside request budgets that leave the feed
+(link previews, then imports) waits its turn and stays inside request budgets that leave the feed
 headroom. During a cooldown the gate refuses feed and preview requests and holds imports. Its limits
 and pacing are policy, documented on `BandcampRequestGate`.
 
