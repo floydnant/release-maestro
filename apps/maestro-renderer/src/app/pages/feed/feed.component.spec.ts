@@ -601,6 +601,8 @@ describe(FeedComponent.name, () => {
                 times: [...line.querySelectorAll('time')].map(time => ({
                     datetime: time.getAttribute('datetime'),
                     label: time.getAttribute('aria-label'),
+                    // A keyboard reaches each time, so its tooltip with the exact date opens on focus.
+                    tabindex: time.getAttribute('tabindex'),
                     shown: normalize(time.querySelector('span[aria-hidden="true"]')?.textContent ?? null),
                     spoken: normalize(time.querySelector('.sr-only')?.textContent ?? null),
                 })),
@@ -641,12 +643,14 @@ describe(FeedComponent.name, () => {
                 {
                     datetime: '2026-10-07',
                     label: null,
+                    tabindex: '0',
                     shown: 'released Oct 7 (16d ago)',
                     spoken: 'Release date: October 7, 2026',
                 },
                 {
                     datetime: new Date('2026-10-03T10:00:00').toISOString(),
                     label: null,
+                    tabindex: '0',
                     shown: '20d ago',
                     spoken: 'Email received: October 3, 2026, 10:00 AM',
                 },
@@ -666,6 +670,7 @@ describe(FeedComponent.name, () => {
                 {
                     datetime: new Date('2026-10-23T08:00:00').toISOString(),
                     label: null,
+                    tabindex: '0',
                     shown: 'today',
                     spoken: 'Email received: October 23, 2026, 8:00 AM',
                 },
