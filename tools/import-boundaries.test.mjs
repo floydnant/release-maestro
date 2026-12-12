@@ -28,6 +28,10 @@ beforeAll(async () => {
     await createProjectGraphAsync()
 })
 
+/**
+ * @param {string} filePath
+ * @param {string} code
+ */
 const lintImports = async (filePath, code) => {
     const results = await eslint.lintText(code, { filePath: resolve(workspaceRoot, filePath) })
     assert.ok(results.length > 0, 'The fixture must be linted')
@@ -37,7 +41,7 @@ const lintImports = async (filePath, code) => {
         [],
         'The fixture must parse',
     )
-    return messages.filter(message => boundaryRules.has(message.ruleId))
+    return messages.filter(message => message.ruleId !== null && boundaryRules.has(message.ruleId))
 }
 
 test.each([
