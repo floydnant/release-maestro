@@ -229,6 +229,24 @@ test.describe('manual import', () => {
         })
     }
 
+    test('reports an import service failure and keeps manual import available', async ({ page }) => {
+        const controller = await createRendererScenario(
+            page,
+            appleMailSettings('Bandcamp'),
+            '/settings/apple-mail',
+        )
+        await controller.setHandler('trigger-email-import', {
+            kind: 'reject',
+            message: 'Database unavailable',
+        })
+        const importNow = page.getByRole('button', { name: 'Import now' })
+        await importNow.click()
+        await expect(page.getByRole('status', { name: 'Last email import' })).toContainText(
+            'Last import failed',
+        )
+        await expect(importNow).toBeEnabled()
+    })
+
     test('needs a mailbox name to import from', async ({ page }) => {
         await createRendererScenario(page, appleMailSettings(), '/settings/apple-mail')
 

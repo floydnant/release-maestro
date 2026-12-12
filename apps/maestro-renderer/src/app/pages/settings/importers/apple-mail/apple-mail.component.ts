@@ -40,7 +40,7 @@ export class AppleMailImporterComponent {
     })
 
     /** The running or last import of this session, whichever started it. */
-    readonly importUpdate = this.feedService.emailImportUpdate
+    readonly importUpdate = linkedSignal(this.feedService.emailImportUpdate)
     readonly isImporting = computed(() => {
         const phase = this.importUpdate()?.phase
         return phase === 'started' || phase === 'processing'
@@ -74,6 +74,11 @@ export class AppleMailImporterComponent {
         if (!this.canImport()) return
         this.feedService.triggerEmailImport('manual').catch(err => {
             console.error('Failed to trigger email import:', err)
+            this.importUpdate.set({
+                phase: 'error',
+                trigger: 'manual',
+                errorMessage: 'Could not start the import. Please try again.',
+            })
         })
     }
 

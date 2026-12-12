@@ -70,6 +70,7 @@ export class LibraryImportComponent {
     readonly showsCoverWall = computed(() => this.step() !== 'pick' && this.library.mosaicAlbums().length > 0)
     readonly pendingFolders = signal<string[]>([])
     readonly startInFlight = signal(false)
+    readonly startFailed = signal(false)
     readonly folderValidations = signal<LibraryFolderValidation[]>([])
     /** Scan this page is following; a completed *older* scan must not flip us to "done". */
     private readonly watchedScanId = signal<number | null>(null)
@@ -169,22 +170,21 @@ export class LibraryImportComponent {
 
     async startImport(): Promise<void> {
         const folders = this.pendingFolders()
-        if (folders.length === 0 || this.startInFlight()) return
+        if (this.startInFlight() || (this.step() === 'pick' && folders.length === 0)) return
         this.startInFlight.set(true)
+        this.startFailed.set(false)
         try {
-            await this.library.saveFolders(folders)
+            if (this.step() === 'pick') await this.library.saveFolders(folders)
             const status = await this.library.startScan('onboarding')
             this.watchedScanId.set(status.scanId)
             this.step.set('scanning')
+        } catch (error) {
+            console.error('Failed to start library import:', error)
+            this.step.set('pick')
+            this.startFailed.set(true)
         } finally {
             this.startInFlight.set(false)
         }
-    }
-
-    async retryScan(): Promise<void> {
-        const status = await this.library.startScan('onboarding')
-        this.watchedScanId.set(status.scanId)
-        this.step.set('scanning')
     }
 
     cancelScan(): void {

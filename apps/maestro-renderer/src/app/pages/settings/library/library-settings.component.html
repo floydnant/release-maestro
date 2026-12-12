@@ -39,6 +39,9 @@
                 {{ folders().length === 0 ? 'Save changes' : isDirty() ? 'Save and rescan' : 'Rescan now' }}
             </button>
         </div>
+        @if (actionError(); as message) {
+            <p role="alert" class="mt-2 type-body-sm text-content-danger">{{ message }} Please try again.</p>
+        }
     </section>
 
     <section class="settings-section | py-6" aria-labelledby="library-scan-status">
