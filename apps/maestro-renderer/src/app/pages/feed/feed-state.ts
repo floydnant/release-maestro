@@ -99,25 +99,37 @@ export const releasesToReload = (
     { items, isAutomatic }: Extract<FeedAction, { kind: 'reload-items' }>,
     currentIndex: number,
 ): HydratedFeedItem[] =>
-    items
-        .filter(item => {
-            const index = state.items.indexOf(item)
-            return (
-                item.error !== null &&
-                index !== -1 &&
-                !state.reloadingIds.has(item.id) &&
-                (!isAutomatic ||
-                    (untriedDeadline(state, item) !== null && isInAutoRetryWindow(index, currentIndex)))
-            )
-        })
-        .slice(0, MAX_RELOAD_FEED_ITEMS)
+    items.filter(item => {
+        const index = state.items.indexOf(item)
+        return (
+            item.error !== null &&
+            index !== -1 &&
+            !state.reloadingIds.has(item.id) &&
+            (!isAutomatic ||
+                (untriedDeadline(state, item) !== null && isInAutoRetryWindow(index, currentIndex)))
+        )
+    })
 
 /**
  * Failed releases that reconnecting may fix. A rate-limited release reloads on its own schedule, and
  * one Bandcamp refused will not load again.
  */
-export const releasesToReloadOnReconnect = (state: FeedState | null): HydratedFeedItem[] =>
-    state?.items.filter(item => item.error && item.error.retryAt == null && !item.error.isPermanent) ?? []
+export const releasesToReloadOnReconnect = (state: FeedState | null, currentIndex: number): FeedAction[] => {
+    if (!state) return []
+    // Start with the visible card. Each batch passes through the same serial queue as manual
+    // retries, which skips any cards that already recovered while waiting for their turn.
+    const ordered = [...state.items.slice(currentIndex), ...state.items.slice(0, currentIndex)]
+    const failed = ordered.filter(item => item.error && item.error.retryAt == null && !item.error.isPermanent)
+    const actions: FeedAction[] = []
+    for (let i = 0; i < failed.length; i += MAX_RELOAD_FEED_ITEMS) {
+        actions.push({
+            kind: 'reload-items',
+            items: failed.slice(i, i + MAX_RELOAD_FEED_ITEMS),
+            isAutomatic: false,
+        })
+    }
+    return actions
+}
 
 /** Marks releases as reloading. An automatic reload uses up their current deadline. */
 export const startReloading = (

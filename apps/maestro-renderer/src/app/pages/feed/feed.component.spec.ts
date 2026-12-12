@@ -367,6 +367,21 @@ describe(FeedComponent.name, () => {
             expect(feedService.markFeedItemViewed).not.toHaveBeenCalled()
         })
 
+        it('recovers every offline release in batches, starting with the visible card', async () => {
+            const items = Array.from({ length: 26 }, (_, index) =>
+                failedToLoad(createRelease(String(index), []), { message: 'Offline' }),
+            )
+            feedService.loadFeed.mockResolvedValueOnce(items)
+            feedService.reloadFeedItems.mockImplementation(async ids => ids.map(id => createRelease(id, [])))
+            const { feed, settle } = await renderFeed()
+            feed.currentFeedIndex.set(20)
+            window.dispatchEvent(new Event('online'))
+            await settle()
+            expect(feedService.reloadFeedItems.mock.calls[0]?.[0][0]).toBe('20')
+            expect(feedService.reloadFeedItems.mock.calls.map(([ids]) => ids.length)).toEqual([20, 6])
+            expect(feed.feedState()?.items.every(item => !item.error)).toBe(true)
+        })
+
         it('reloads releases that failed offline once the connection returns', async () => {
             const offline = failedToLoad(createRelease('offline', []), {
                 message: 'Could not reach Bandcamp',
@@ -387,7 +402,7 @@ describe(FeedComponent.name, () => {
                 message: 'Bandcamp is limiting requests.',
                 retryAt: Date.now() + 60_000,
             })
-            expect(releasesToReloadOnReconnect({ ...INITIAL_FEED_STATE, items: [waiting] })).toEqual([])
+            expect(releasesToReloadOnReconnect({ ...INITIAL_FEED_STATE, items: [waiting] }, 0)).toEqual([])
         })
 
         it('marks a release Bandcamp refused viewed, so a deleted release can leave the feed', async () => {

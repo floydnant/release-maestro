@@ -179,11 +179,7 @@ export class FeedComponent {
             ),
             // Releases that failed while offline load again once the connection returns.
             fromEvent(window, 'online').pipe(
-                map((): FeedAction => ({
-                    kind: 'reload-items',
-                    items: releasesToReloadOnReconnect(this.feedState()),
-                    isAutomatic: false,
-                })),
+                mergeMap(() => releasesToReloadOnReconnect(this.feedState(), this.currentFeedIndex())),
             ),
             this.itemRetry$.pipe(
                 map((item): FeedAction => ({ kind: 'reload-items', items: [item], isAutomatic: false })),
