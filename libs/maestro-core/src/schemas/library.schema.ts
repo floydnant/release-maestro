@@ -90,6 +90,8 @@ export interface LibraryScanTerminalResult {
     /** Revision-driven reads selected. Optional for snapshots from older app versions. */
     refreshTotal?: number
     readsAttempted: number
+    /** Successful deep reads selected solely to repair artwork. */
+    artworkOnly?: number
     /** Tracks successfully ingested. */
     imported: number
     // Failure counts are tracked explicitly per stage — they are NOT derivable
@@ -197,7 +199,8 @@ export interface StartLibraryScanRequest {
  * library-level phases (prescan discovery tallies, normalization issue totals).
  */
 export type LibraryScanUpdate =
-    | Exclude<MetadataScanUpdate, { phase: 'started' }>
+    | Exclude<MetadataScanUpdate, { phase: 'started' | 'completed' }>
+    | (Extract<MetadataScanUpdate, { phase: 'completed' }> & { artworkOnly?: number })
     | { phase: 'started'; total: number; refreshTotal: number }
     | { phase: 'coverError'; path: string; error: string }
     | { phase: 'discovery'; discovered: number; new: number; changed: number; unchanged: number }

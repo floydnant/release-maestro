@@ -83,26 +83,36 @@ describe('library cover cache recovery', () => {
         return { service, readFiles }
     }
 
-    it.each(['entry', 'directory'])('restores a deleted cache %s for an unchanged song', async deletion => {
-        const coverPath = join(cacheDir, 'cover.png')
-        writeFileSync(coverPath, 'cover bytes')
-        const song = seedSong('/music/song.flac', coverPath)
-        expect(pendingCount()).toBe(0)
+    it.each(['entry', 'directory', 'file contents'])(
+        'repairs the cover cache for an unchanged song after losing the %s',
+        async deletion => {
+            const coverPath = join(cacheDir, 'cover.png')
+            writeFileSync(coverPath, 'cover bytes')
+            const song = seedSong('/music/song.flac', coverPath)
+            expect(pendingCount()).toBe(0)
 
-        rmSync(deletion === 'directory' ? cacheDir : coverPath, { recursive: true })
-        const { service, readFiles } = scanService([song])
+            if (deletion === 'file contents') writeFileSync(coverPath, '')
+            else rmSync(deletion === 'directory' ? cacheDir : coverPath, { recursive: true })
+            const { service, readFiles } = scanService([song])
 
-        const updates = await firstValueFrom(service.scan(['/music']).pipe(toArray()))
+            const updates = await firstValueFrom(service.scan(['/music']).pipe(toArray()))
 
-        expect(existsSync(coverPath)).toBe(true)
-        expect(readFiles).toHaveBeenCalledWith([song.fact.path], undefined)
-        expect(updates).toContainEqual({ phase: 'started', total: 1, refreshTotal: 0 })
-        expect(updates.at(-1)).toMatchObject({ phase: 'completed', unchanged: 1, changed: 0, count: 1 })
-        expect(pendingCount()).toBe(0)
+            expect(existsSync(coverPath)).toBe(true)
+            expect(readFiles).toHaveBeenCalledWith([song.fact.path], undefined)
+            expect(updates).toContainEqual({ phase: 'started', total: 1, refreshTotal: 0 })
+            expect(updates.at(-1)).toMatchObject({
+                phase: 'completed',
+                unchanged: 1,
+                changed: 0,
+                count: 1,
+                artworkOnly: 1,
+            })
+            expect(pendingCount()).toBe(0)
 
-        await firstValueFrom(service.scan(['/music']).pipe(toArray()))
-        expect(readFiles).toHaveBeenCalledTimes(1)
-    })
+            await firstValueFrom(service.scan(['/music']).pipe(toArray()))
+            expect(readFiles).toHaveBeenCalledTimes(1)
+        },
+    )
 
     it('repairs shared missing covers without re-reading intact covers or songs with no cover', async () => {
         const missingCover = join(cacheDir, 'missing.png')
@@ -120,7 +130,7 @@ describe('library cover cache recovery', () => {
 
         expect(readFiles).toHaveBeenCalledWith(['/music/1.flac', '/music/2.flac'], undefined)
         expect(existsSync(missingCover)).toBe(true)
-        expect(updates.at(-1)).toMatchObject({ unchanged: 4, count: 2 })
+        expect(updates.at(-1)).toMatchObject({ unchanged: 4, count: 2, artworkOnly: 2 })
     })
 
     it('leaves songs in an unreachable folder out of cover recovery', async () => {
@@ -287,7 +297,8 @@ describe('library cover cache recovery', () => {
         const song = seedSong('/music/song.flac', join(cacheDir, 'missing.png'))
         extractorVersion = 'next-extractor'
         const { service, readFiles } = scanService([song])
-        await firstValueFrom(service.scan(['/music']).pipe(toArray()))
+        const updates = await firstValueFrom(service.scan(['/music']).pipe(toArray()))
+        expect(updates.at(-1)).toMatchObject({ artworkOnly: 0 })
         await firstValueFrom(service.scan(['/music']).pipe(toArray()))
         expect(readFiles).toHaveBeenCalledTimes(1)
         expect(database.db.select().from(songsTable).get()?.extractorVersion).toBe(extractorVersion)

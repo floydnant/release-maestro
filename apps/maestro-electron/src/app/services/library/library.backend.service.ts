@@ -36,6 +36,7 @@ export class LibraryBackendService {
                 let readsComplete = false
                 let normalizationIssues = 0
                 let ingested = 0
+                let artworkOnly = 0
                 let missing = 0
                 const changedPaths = new Set<string>()
                 const failedReadPaths = new Set<string | null>()
@@ -139,6 +140,7 @@ export class LibraryBackendService {
                                         extractorVersion,
                                     )
                                     ingested += 1
+                                    if (fact.artworkOnly) artworkOnly += 1
                                     subscriber.next(update)
                                     if (update.metadata.coverError) {
                                         reportCoverError(
@@ -200,6 +202,7 @@ export class LibraryBackendService {
                 subscriber.next({
                     phase: 'completed',
                     count: ingested,
+                    artworkOnly,
                     total: prescanCount,
                     unchanged,
                     changed,
@@ -234,7 +237,8 @@ export class LibraryBackendService {
             await Promise.all(
                 coverPaths.map(async coverPath => {
                     try {
-                        needsRefresh.set(coverPath, !(await stat(coverPath)).isFile())
+                        const entry = await stat(coverPath)
+                        needsRefresh.set(coverPath, !entry.isFile() || entry.size === 0)
                     } catch (error) {
                         needsRefresh.set(coverPath, true)
                         if (!isAbsentPathError(error)) onError(coverPath, error)

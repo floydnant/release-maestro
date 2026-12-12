@@ -203,7 +203,9 @@ export class LibraryScanService {
                             break
                         case 'item':
                             status.imported += 1
-                            if (!update.metadata.coverError) this.collectAlbumPreview(update.metadata)
+                            if (update.metadata.coverPath !== update.metadata.coverError?.path) {
+                                this.collectAlbumPreview(update.metadata)
+                            }
                             break
                         case 'normalization':
                             status.normalizationIssues = update.normalizationIssues
@@ -237,6 +239,7 @@ export class LibraryScanService {
                                 discoveryFailureCount,
                                 readFailureCount,
                                 missing: update.missing ?? 0,
+                                artworkOnly: update.artworkOnly,
                                 error: null,
                             })
                             this.stateStore.set('lastScan', {
@@ -348,6 +351,7 @@ export class LibraryScanService {
             discoveryFailureCount: number
             readFailureCount: number
             missing: number
+            artworkOnly?: number
             error: LibraryScanTerminalError | null
         },
     ): void {
@@ -370,6 +374,7 @@ export class LibraryScanService {
             readsAttempted: status.readDone,
             refreshTotal: status.refreshTotal,
             imported: status.imported,
+            artworkOnly: details.artworkOnly,
             discoveryFailureCount: details.discoveryFailureCount,
             readFailureCount: details.readFailureCount,
             coverFailureCount: status.coverFailureCount,

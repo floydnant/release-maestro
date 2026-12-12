@@ -1,6 +1,6 @@
 import { Directive, ElementRef, inject } from '@angular/core'
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop'
-import { distinctUntilChanged, filter } from 'rxjs'
+import { EMPTY, distinctUntilChanged, filter, fromEvent, map, merge, of, switchMap, take } from 'rxjs'
 import { LibraryService } from '../../core/services/library.service'
 
 /** A repaired cache file keeps its URL. Retry failed images that are already on screen. */
@@ -17,12 +17,24 @@ export class RetryCoverAfterScanDirective {
                         status?.phase == 'cancelled',
                 ),
                 distinctUntilChanged((previous, current) => previous?.scanId == current?.scanId),
+                switchMap(() => {
+                    const source = image.getAttribute('src')
+                    if (!source) return EMPTY
+                    if (image.complete) return image.naturalWidth == 0 ? of(source) : EMPTY
+
+                    // The request may still be reading the old, missing file. Wait for
+                    // this load only. A second failure must not trigger a retry loop.
+                    return merge(fromEvent(image, 'load'), fromEvent(image, 'error')).pipe(
+                        take(1),
+                        filter(event => event.type == 'error' && image.getAttribute('src') == source),
+                        map(() => source),
+                    )
+                }),
                 takeUntilDestroyed(),
             )
             // This subscription performs a DOM effect; it does not copy stream values into state.
-            .subscribe(() => {
-                const source = image.getAttribute('src')
-                if (source && image.complete && image.naturalWidth == 0) image.src = source
+            .subscribe(source => {
+                image.src = source
             })
     }
 }

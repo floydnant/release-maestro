@@ -862,7 +862,7 @@ export class LibraryBackendRepository {
         afterPath: string | null,
         limit: number,
         extractorVersion: string,
-    ): PrescanFileFact[] {
+    ): (PrescanFileFact & { artworkOnly?: boolean })[] {
         const pendingCondition = and(
             eq(songsTable.lastSeenAt, seenAt),
             songsNeedingMetadata(extractorVersion),
@@ -883,6 +883,7 @@ export class LibraryBackendRepository {
                 size: songsTable.size,
                 modifiedAt: songsTable.modifiedAt,
                 createdAt: songsTable.createdAt,
+                artworkOnly: sql<number>`case when ${needsAudioRead(extractorVersion)} then 0 else 1 end`,
             })
             .from(songsTable)
             .where(where)
@@ -894,6 +895,7 @@ export class LibraryBackendRepository {
                 fileName: song.fileName,
                 size: song.size,
                 modifiedAt: song.modifiedAt.getTime(),
+                ...(song.artworkOnly ? { artworkOnly: true } : {}),
                 ...(song.createdAt ? { createdAt: song.createdAt.getTime() } : {}),
             }))
     }
@@ -1501,8 +1503,10 @@ export class LibraryBackendRepository {
  * happens on disk, so the fingerprint alone would skip them forever.
  */
 const songsNeedingMetadata = (extractorVersion: string) =>
+    or(eq(songsTable.coverNeedsRefresh, true), needsAudioRead(extractorVersion))
+
+const needsAudioRead = (extractorVersion: string) =>
     or(
-        eq(songsTable.coverNeedsRefresh, true),
         isNull(songsTable.contentHash),
         isNull(songsTable.scannedFileFingerprint),
         ne(songsTable.scannedFileFingerprint, songsTable.fileFingerprint),

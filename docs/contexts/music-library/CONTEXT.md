@@ -55,7 +55,8 @@ _Avoid_: crawl, walk, indexing
 **Deep read**:
 The second scan phase. Reads full tags and cover art for files seen by the current discovery that
 still need metadata. A changed fingerprint, missing content hash, changed metadata revision, or
-unavailable cached cover queues a read, including work left unfinished by an earlier scan.
+missing or empty cover queues a read, including work left unfinished by an earlier scan.
+A read selected solely for artwork repair counts as an import but leaves the startup track update count unchanged.
 Cover refresh state persists until a successful read and does not discard the song's audio identity.
 
 An artwork cache failure preserves successfully read tags and the content hash. The song keeps

@@ -284,7 +284,10 @@ export class AppComponent {
                     // A resumed deep read can update an unchanged file's metadata.
                     changedSongs: Math.max(
                         status.terminal.changed,
-                        status.terminal.imported - status.terminal.new - status.refreshTotal,
+                        status.terminal.imported -
+                            status.terminal.new -
+                            status.refreshTotal -
+                            (status.terminal.artworkOnly ?? 0),
                     ),
                     refreshedMetadata: status.refreshTotal > 0,
                     missingSongs: status.terminal.missing,

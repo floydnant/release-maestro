@@ -236,6 +236,23 @@ describe('LibraryScanService', () => {
         expect(backend.scan).toHaveBeenLastCalledWith(['/music'], expect.anything(), false, [])
     })
 
+    it('previews the folder image and counts an artwork-only read when caching embedded art fails', async () => {
+        const status = await service.startScan('startup', ['/music'])
+        updates$.next({ phase: 'started', total: 1, refreshTotal: 0 })
+        updates$.next({
+            phase: 'item',
+            metadata: fromPartial({
+                coverPath: '/music/front.jpg',
+                coverError: { path: '/cache/b.png', message: 'write blocked' },
+            }),
+        })
+        updates$.next({ phase: 'coverError', path: '/cache/b.png', error: 'write blocked' })
+        updates$.next({ phase: 'completed', count: 1, total: 1, errors: 0, artworkOnly: 1 })
+        updates$.complete()
+        expect(service.getSnapshot().albums).toMatchObject([{ coverPath: '/music/front.jpg' }])
+        expect(status.terminal).toMatchObject({ imported: 1, artworkOnly: 1, coverFailureCount: 1 })
+    })
+
     it('counts artwork failures separately before and after deep read and persists their aggregate', async () => {
         const status = await service.startScan('manual', ['/music'])
         updates$.next({ phase: 'coverError', path: '/cache/a.png', error: 'inspection blocked' })

@@ -144,6 +144,23 @@ test.describe('startup scan summary', () => {
         await expect(icon).toHaveAttribute('color', 'content.secondary')
     })
 
+    for (const [resumed, expected] of [
+        [0, 'Nothing new'],
+        [1, 'Updated 1 track'],
+    ] as const) {
+        test(`excludes shared artwork repairs with ${resumed} resumed reads`, async ({ page }) => {
+            const status = completedStatus(0, 0, 'startup', 0, 0, 2 + resumed, { artworkOnly: 2 })
+            const scenario = scenarioBuilder()
+                .handler('library:get-scan-status', {
+                    kind: 'resolve',
+                    value: { status, albums: [], lastScan: null },
+                })
+                .build()
+            await createRendererScenario(page, scenario, '/home')
+            await expect(page.getByRole('status', { name: 'Library scan' })).toHaveText(expected)
+        })
+    }
+
     test('counts a resumed metadata read as an update', async ({ page }) => {
         const scenario = scenarioBuilder()
             .handler('library:get-scan-status', {
