@@ -67,9 +67,9 @@ test.describe('release feed scenario states', () => {
                 fallback: { kind: 'resolve', value: [release] },
             },
         })
-        await page.getByRole('button', { name: 'Retry' }).click()
+        await page.getByRole('button', { name: 'Retry' }).press('Enter')
 
-        await expect(page.getByRole('link', { name: release.data.releaseName })).toBeVisible()
+        await expect(page.getByRole('link', { name: release.data.releaseName })).toBeFocused()
     })
 
     test('keeps a failed release unviewed and reloads it in place from its Retry button', async ({
@@ -125,7 +125,10 @@ test.describe('release feed scenario states', () => {
             payload: { ids: ['failed-release'] },
         })
 
+        const otherLink = page.getByRole('link', { name: 'Second release' })
+        await otherLink.focus()
         await controller.resolvePending('reload-feed-items', [release('failed-release', 'Failed release')])
+        await expect(otherLink).toBeFocused()
 
         await expect(page.getByText('Could not reach Bandcamp')).toBeHidden()
         await expect(page.getByRole('link', { name: 'Failed release' })).toBeVisible()
@@ -158,6 +161,7 @@ test.describe('release feed scenario states', () => {
         await expect.poll(async () => (await controller.calls('reload-feed-items')).length).toBe(2)
         await controller.resolvePending('reload-feed-items', [{ ...failed, error: null, data: base.data }])
         await expect(retry).toBeHidden()
+        await expect(page.getByRole('link', { name: base.data.releaseName })).toBeFocused()
     })
 
     test('renders a populated release feed from mocked IPC state', async ({ page }) => {

@@ -79,10 +79,16 @@ test.describe('release feed fan purchases', () => {
             'Bought by Adam Pits and River & Rain',
         )
 
-        const seekerEdges = await page
-            .getByRole('button', { name: /^Seek within / })
-            .evaluateAll(seekers => seekers.map(seeker => Math.round(seeker.getBoundingClientRect().right)))
-        expect(new Set(seekerEdges).size).toBe(1)
+        const seekers = page.getByRole('button', { name: /^Seek within / })
+        await expect
+            .poll(() =>
+                seekers.evaluateAll(elements => ({
+                    count: elements.length,
+                    edges: new Set(elements.map(element => Math.round(element.getBoundingClientRect().right)))
+                        .size,
+                })),
+            )
+            .toEqual({ count: 3, edges: 1 })
     })
 
     test('keeps playback and seeking on the track beside its buyers', async ({ page }) => {
@@ -104,8 +110,7 @@ test.describe('release feed fan purchases', () => {
         await openFeed(page, createPurchasedAlbum([[adam, maya], [maya], [river]]))
         const row = trackRow(page, 0)
 
-        await row.getByRole('button', { name: 'Seek within Karasu' }).focus()
-        await page.keyboard.press('Tab')
+        await row.getByRole('button', { name: 'Seek within Karasu' }).press('Tab')
         const trackStack = row.getByRole('img', { name: 'Bought by Adam Pits and Maya' })
         await expect(trackStack).toBeFocused()
         await expect(page.getByRole('tooltip')).toHaveText('Bought by Adam Pits and Maya')
@@ -118,19 +123,17 @@ test.describe('release feed fan purchases', () => {
         const release = createPurchasedAlbum([[adam, maya], [maya], [river]])
         await openFeed(page, release)
 
-        await fanLink(page, adam).focus()
-        await page.keyboard.press('Tab')
+        await fanLink(page, adam).press('Tab')
         await expect(fanLink(page, maya)).toBeFocused()
-        await page.keyboard.press('Tab')
+        await fanLink(page, maya).press('Tab')
         await expect(fanLink(page, river)).toBeFocused()
-        await page.keyboard.press('Tab')
+        await fanLink(page, river).press('Tab')
         await expect(page.getByRole('link', { name: release.data.releaseName })).toBeFocused()
 
-        await fanLink(page, river).focus()
         // `rel="noopener"` severs the opener, so the profile is watched for on the context.
         const [profile] = await Promise.all([
             page.context().waitForEvent('page'),
-            page.keyboard.press('Enter'),
+            fanLink(page, river).press('Enter'),
         ])
         await expect(profile).toHaveURL(river.profileUrl)
         await expect(page.getByRole('link', { name: release.data.releaseName })).toBeVisible()
@@ -182,22 +185,22 @@ test.describe('release feed fan purchases', () => {
             const summary = buyerSentence(page)
             await expect(summary).toHaveText(`Bought by ${longName}`)
             await expect(fanLink(page, longFan)).toBeVisible()
-            const fit = await summary.evaluate(element => {
-                const column = element.closest('.text-column')
-                if (!column) throw new Error('Text column is missing')
-                const link = element.querySelector('a')
-                if (!link) throw new Error('Fan link is missing')
-                const columnRight = column.getBoundingClientRect().right
-                return {
-                    summaryOverflow: element.getBoundingClientRect().right - columnRight,
-                    linkOverflow:
-                        Math.max(...[...link.getClientRects()].map(rect => rect.right)) - columnRight,
-                    clipped: element.scrollWidth > element.clientWidth,
-                }
-            })
-            expect(fit.summaryOverflow).toBeLessThanOrEqual(0)
-            expect(fit.linkOverflow).toBeLessThanOrEqual(0)
-            expect(fit.clipped).toBe(false)
+            await expect
+                .poll(() =>
+                    summary.evaluate(element => {
+                        const column = element.closest('.text-column')
+                        if (!column) throw new Error('Text column is missing')
+                        const link = element.querySelector('a')
+                        if (!link) throw new Error('Fan link is missing')
+                        const columnRight = column.getBoundingClientRect().right
+                        return {
+                            summaryFits: element.getBoundingClientRect().right <= columnRight,
+                            linkFits: [...link.getClientRects()].every(rect => rect.right <= columnRight),
+                            clipped: element.scrollWidth > element.clientWidth,
+                        }
+                    }),
+                )
+                .toEqual({ summaryFits: true, linkFits: true, clipped: false })
             await fanLink(page, longFan).focus()
             await expect(fanLink(page, longFan)).toBeFocused()
         })

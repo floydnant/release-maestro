@@ -19,6 +19,7 @@
                     type="button"
                     [attr.aria-disabled]="feedState.isRetryingPage"
                     [attr.aria-busy]="feedState.isRetryingPage"
+                    (focusin)="rememberRetryFocus($event, feedState.items.length)"
                     (click)="!feedState.isRetryingPage && pageRetry$.next()"
                 >
                     @if (feedState.isRetryingPage) {
@@ -53,7 +54,9 @@
                 <div
                     class="absolute inset-0 mx-auto flex max-w-64 -translate-y-22 flex-col items-center justify-center px-3 text-center"
                 >
-                    <p class="type-section-title text-content-primary">No new releases</p>
+                    <p #emptyTitle tabindex="-1" class="type-section-title text-content-primary">
+                        No new releases
+                    </p>
                     <p class="mt-2 type-body-sm text-content-muted">
                         You're all caught up! Check back later for new releases.
                     </p>
@@ -62,7 +65,9 @@
                 <div
                     class="absolute inset-0 mx-auto flex max-w-64 -translate-y-22 flex-col items-center justify-center px-3 text-center"
                 >
-                    <p class="type-section-title text-content-primary">No new releases</p>
+                    <p #emptyTitle tabindex="-1" class="type-section-title text-content-primary">
+                        No new releases
+                    </p>
                     <p class="mt-2 type-body-sm text-content-muted">
                         It looks like you haven't set up your feed yet. Go to
                         <a
@@ -236,6 +241,7 @@
                                         [error]="error"
                                         [recovery]="releaseRecovery(feedState, feedItem, $index)"
                                         [releaseName]="feedItem.data.releaseName"
+                                        (focusin)="rememberRetryFocus($event, $index)"
                                         (retry)="itemRetry$.next(feedItem)"
                                     />
                                 }
@@ -250,6 +256,7 @@
 
                                 <h1 class="tralbum-title | type-hero-title">
                                     <a
+                                        #releaseLink
                                         [href]="feedItem.data.releaseUrl"
                                         target="_blank"
                                         rel="noopener noreferrer"

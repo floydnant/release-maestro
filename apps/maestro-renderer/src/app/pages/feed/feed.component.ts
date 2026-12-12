@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common'
 import {
+    afterRenderEffect,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -8,6 +9,7 @@ import {
     inject,
     Signal,
     signal,
+    viewChild,
     viewChildren,
 } from '@angular/core'
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
@@ -206,6 +208,29 @@ export class FeedComponent {
         ),
         { initialValue: null },
     )
+
+    private readonly releaseLinks = viewChildren<ElementRef<HTMLAnchorElement>>('releaseLink')
+    private readonly emptyTitle = viewChild<ElementRef<HTMLElement>>('emptyTitle')
+    private focusedRetry?: { control: HTMLElement; index: number }
+
+    protected rememberRetryFocus(event: FocusEvent, index: number): void {
+        if (event.currentTarget instanceof HTMLElement)
+            this.focusedRetry = { control: event.currentTarget, index }
+    }
+
+    constructor() {
+        // When Retry disappears, continue at the recovered release unless focus has moved elsewhere.
+        afterRenderEffect(() => {
+            const state = this.feedState()
+            const retry = this.focusedRetry
+            if (!state || !retry || retry.control.isConnected) return
+            this.focusedRetry = undefined
+            if (document.activeElement !== document.body) return
+            const link = this.releaseLinks()[Math.min(retry.index, state.items.length - 1)]
+            const target = link ?? this.emptyTitle()
+            target?.nativeElement.focus()
+        })
+    }
 
     private applyFeedAction(state: FeedState | null, action: FeedAction): Observable<FeedState> {
         switch (action.kind) {
