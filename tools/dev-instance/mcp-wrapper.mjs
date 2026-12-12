@@ -15,6 +15,8 @@ import {
 import { constants as osConstants } from 'node:os'
 import { formatErrorMessage, useColor } from './presentation.mjs'
 
+/** @import {ManagedChild, ProcessHolder} from './core.mjs' */
+/** @param {string} message */
 const printError = message =>
     process.stderr.write(`${formatErrorMessage(message, { color: useColor(process.stderr) })}\n`)
 
@@ -24,21 +26,26 @@ if (!['chrome-devtools', 'playwright'].includes(server)) {
     process.exit(2)
 }
 
+/** @type {ProcessHolder | undefined} */
 let holder
+/** @type {ProcessHolder | undefined} */
 let childHolder
+/** @type {ManagedChild | undefined} */
 let child
 let stopHeartbeat = () => {}
+/** @type {NodeJS.Signals | null} */
 let pendingSignal = null
-let startupShutdownTimer = null
+/** @type {NodeJS.Timeout | undefined} */
+let startupShutdownTimer
 const signalListeners = new Map()
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) {
     const listener = () => {
         pendingSignal ??= signal
         if (child?.pid) {
             void stopProcessTree(child.pid, child.releaseMaestroStartIdentity, signal).catch(() => {})
         } else if (!startupShutdownTimer) {
             startupShutdownTimer = setTimeout(
-                () => process.exit(128 + (osConstants.signals[pendingSignal] ?? 0)),
+                () => process.exit(128 + (osConstants.signals[pendingSignal ?? signal] ?? 0)),
                 5_000,
             )
             startupShutdownTimer.unref()
@@ -65,12 +72,14 @@ try {
               ]
             : ['exec', 'playwright-mcp', '--cdp-endpoint', endpoint]
     const [binary, ...binaryArgs] = commandArgs.slice(1)
-    child = spawnPackageBinary(binary, binaryArgs, {
+    const launched = spawnPackageBinary(binary, binaryArgs, {
         env: { ...process.env, ...bundleEnvironment(allocation.bundle, allocation.appDataPath) },
     })
+    child = launched
+    /** @type {Promise<{code: number | null, signal: NodeJS.Signals | null, error?: Error}>} */
     const childExit = new Promise(resolve => {
-        child.once('exit', (code, signal) => resolve({ code, signal }))
-        child.once('error', error => resolve({ error }))
+        launched.once('exit', (code, signal) => resolve({ code, signal }))
+        launched.once('error', error => resolve({ code: null, signal: null, error }))
     })
     if (child.releaseMaestroIdentityError) throw child.releaseMaestroIdentityError
     if (child.pid && child.releaseMaestroStartIdentity) {
@@ -85,18 +94,18 @@ try {
             )
         ).holder
     }
-    if (pendingSignal) {
+    if (pendingSignal && child.pid) {
         clearTimeout(startupShutdownTimer)
-        startupShutdownTimer = null
+        startupShutdownTimer = undefined
         void stopProcessTree(child.pid, child.releaseMaestroStartIdentity, pendingSignal).catch(() => {})
     }
-    stopHeartbeat = startHeartbeat(() =>
-        heartbeatDevelopmentHolders([holder.id, childHolder?.id].filter(Boolean)),
-    )
+    const holderIds = [holder.id, childHolder?.id].filter(id => id !== undefined)
+    stopHeartbeat = startHeartbeat(() => heartbeatDevelopmentHolders(holderIds))
     const { code, signal, error } = await childExit
     if (error) throw error
-    if (pendingSignal || signal) {
-        const signalNumber = osConstants.signals[pendingSignal || signal] ?? 0
+    const exitSignal = pendingSignal ?? signal
+    if (exitSignal) {
+        const signalNumber = osConstants.signals[exitSignal] ?? 0
         process.exitCode = 128 + signalNumber
     } else {
         process.exitCode = code ?? 1
@@ -110,6 +119,7 @@ try {
     clearTimeout(startupShutdownTimer)
     stopHeartbeat()
     signalListeners.forEach((listener, signal) => process.off(signal, listener))
+    /** @type {unknown} */
     let stopError = null
     if (
         child?.pid &&

@@ -41,15 +41,26 @@ import {
     useColor,
 } from './presentation.mjs'
 
+/** @import {ManagedChild, ProcessHolder} from './core.mjs' */
+/** @param {unknown} value */
 const print = value => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`)
+/** @param {string} message */
 const printError = message =>
     process.stderr.write(`${formatErrorMessage(message, { color: useColor(process.stderr) })}\n`)
 
+/**
+ * @param {number | null} code
+ * @param {NodeJS.Signals | null} signal
+ */
 const exitForChild = (code, signal) => {
     if (signal) return 128 + (osConstants.signals[signal] ?? 0)
     return code ?? 1
 }
 
+/**
+ * @param {ManagedChild} child
+ * @returns {Promise<{child: ManagedChild, code: number | null, signal: NodeJS.Signals | null, error?: Error}>}
+ */
 const waitForExit = child =>
     new Promise(resolve => {
         if (child.exitCode !== null || child.signalCode !== null) {
@@ -57,9 +68,10 @@ const waitForExit = child =>
             return
         }
         child.once('exit', (code, signal) => resolve({ child, code, signal }))
-        child.once('error', () => resolve({ child, code: 1, signal: null }))
+        child.once('error', error => resolve({ child, code: 1, signal: null, error }))
     })
 
+/** @param {ManagedChild} child */
 const stopChild = async child => {
     if (!child?.pid) return
     if (child.exitCode === null && child.signalCode === null) {
@@ -91,15 +103,19 @@ const runDevelopment = async () => {
         ...bundleEnvironment(allocation.bundle, allocation.appDataPath),
         RELEASE_MAESTRO_DEV_APP_NAME: developmentAppName(instance),
     }
+    /** @type {ManagedChild[]} */
     const children = []
+    /** @type {ProcessHolder[]} */
     const childHolders = []
     const stopHeartbeat = startHeartbeat(() =>
         heartbeatDevelopmentHolders([supervisor.id, ...childHolders.map(holder => holder.id)]),
     )
     const cancellation = new AbortController()
+    /** @type {Promise<null>} */
     const cancelled = new Promise(resolve =>
         cancellation.signal.addEventListener('abort', () => resolve(null), { once: true }),
     )
+    /** @type {NodeJS.Signals | null} */
     let cancellationSignal = null
     const stopForwarding = forwardSignals(
         () => children,
@@ -113,6 +129,7 @@ const runDevelopment = async () => {
         process.exitCode = exitForChild(null, cancellationSignal)
         return true
     }
+    /** @param {number} deadline */
     const startupRemaining = deadline => Math.max(0, deadline - Date.now())
 
     try {
@@ -181,6 +198,7 @@ const runDevelopment = async () => {
         if (rendererListener) childHolders.push(rendererListener.holder)
         if (stopIfCancelled()) return
 
+        /** @type {NodeJS.ProcessEnv} */
         const electronEnvironment = { ...environment }
         delete electronEnvironment.ELECTRON_RUN_AS_NODE
         const electronDeadline = Date.now() + startupTimeoutMs
@@ -275,6 +293,7 @@ const runDevelopment = async () => {
     }
 }
 
+/** @param {string[]} args */
 const runWorkflow = async args => {
     const separator = args.indexOf('--')
     if (separator < 1 || separator === args.length - 1) {
@@ -284,11 +303,14 @@ const runWorkflow = async args => {
     }
     const workflow = args[0]
     const [command, ...commandArgs] = args.slice(separator + 1)
-    let child
+    /** @type {ManagedChild | null} */
+    let child = null
+    /** @type {NodeJS.Signals | null} */
     let cancellationSignal = null
-    let startupShutdownTimer = null
+    /** @type {NodeJS.Timeout | undefined} */
+    let startupShutdownTimer
     const signalListeners = new Map()
-    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) {
         const listener = () => {
             cancellationSignal ??= signal
             if (child?.pid) {
@@ -308,10 +330,12 @@ const runWorkflow = async args => {
         process.on(signal, listener)
         signalListeners.set(signal, listener)
     }
+    /** @type {Awaited<ReturnType<typeof allocateTransient>> | undefined} */
     let transient
     let stopHeartbeat = () => {}
     try {
-        transient = await allocateTransient(workflow)
+        const allocated = await allocateTransient(workflow)
+        transient = allocated
         const environment = {
             ...process.env,
             ...bundleEnvironment(transient.bundle, transient.appDataPath),
@@ -323,40 +347,49 @@ const runWorkflow = async args => {
         child = ['nx', 'playwright'].includes(command)
             ? spawnPackageBinary(command, commandArgs, { env: environment })
             : spawnManaged(command, commandArgs, { env: environment })
+        const childExit = waitForExit(child)
         clearTimeout(startupShutdownTimer)
-        startupShutdownTimer = null
+        startupShutdownTimer = undefined
         try {
             if (child.releaseMaestroIdentityError) throw child.releaseMaestroIdentityError
+            if (!child.pid) {
+                const result = await childExit
+                throw result.error ?? new InstanceError('The workflow command did not start.')
+            }
             // A short command can finish during synchronous inspection, before Node delivers its exit.
             // Leave its PID unclaimed and let waitForExit report the actual result.
             if (child.releaseMaestroStartIdentity) {
-                await setTransientChildHolder(transient.id, child.pid, child.releaseMaestroStartIdentity)
+                await setTransientChildHolder(allocated.id, child.pid, child.releaseMaestroStartIdentity)
             }
         } catch (error) {
             await stopChild(child)
             throw error
         }
-        stopHeartbeat = startHeartbeat(() => heartbeatTransient(transient.id))
-        let listenerHolder = null
+        stopHeartbeat = startHeartbeat(() => heartbeatTransient(allocated.id))
+        /** @type {{ holder: ProcessHolder | null }} */
+        const listener = { holder: null }
+        /** @type {Promise<void> | null} */
         let listenerCapture = null
+        /** @type {unknown} */
         let listenerCaptureError = null
         const captureListener = () => {
             if (
                 process.platform === 'win32' ||
-                (listenerHolder && holderIsLive(listenerHolder)) ||
+                (listener.holder && holderIsLive(listener.holder)) ||
                 listenerCapture ||
-                !child?.releaseMaestroStartIdentity
+                !child?.pid ||
+                !child.releaseMaestroStartIdentity
             ) {
                 return
             }
             listenerCapture = registerTransientListenerHolder(
-                transient.id,
+                allocated.id,
                 child.pid,
                 child.releaseMaestroStartIdentity,
-                transient.bundle.renderer,
+                allocated.bundle.renderer,
             )
                 .then(holder => {
-                    if (holder) listenerHolder = holder
+                    if (holder) listener.holder = holder
                     listenerCaptureError = null
                 })
                 .catch(error => {
@@ -369,12 +402,12 @@ const runWorkflow = async args => {
         const listenerTimer = setInterval(captureListener, 250)
         listenerTimer.unref()
         captureListener()
-        const result = await waitForExit(child)
+        const result = await childExit
         clearInterval(listenerTimer)
         if (listenerCapture) await listenerCapture
         await stopChild(child)
-        if (listenerHolder && holderIsLive(listenerHolder)) {
-            await stopProcessTree(listenerHolder.pid, listenerHolder.startIdentity)
+        if (listener.holder && holderIsLive(listener.holder)) {
+            await stopProcessTree(listener.holder.pid, listener.holder.startIdentity)
         }
         if (listenerCaptureError) throw listenerCaptureError
         child = null
