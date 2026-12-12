@@ -393,6 +393,26 @@ describe('checkRuntimes', () => {
         assert.match(readFileSync(join(directory, 'dist/security/runtimes.json'), 'utf8'), /offline/)
     })
 
+    test.each([null, { version: 45 }, { version: 'invalid' }])(
+        'a malformed Electron release makes coverage unknown even with a current release: %j',
+        async release => {
+            write('pnpm-lock.yaml', 'packages:\n  electron@44.9.4: {}\n  playwright-core@1.0.0: {}\n')
+            feeds[sources.electron] = [upstream.electron[1], release]
+            const report = await check()
+            assert.equal(report.status, 'review-required')
+            assert.match(report.errors[0], /Invalid Electron release feed/)
+            assert.equal(runtimeGateFailed(report, { inventoryOnly: true }), true)
+        },
+    )
+
+    test('valid Electron prereleases do not count as stable updates', async () => {
+        write('pnpm-lock.yaml', 'packages:\n  electron@44.9.4: {}\n  playwright-core@1.0.0: {}\n')
+        feeds[sources.electron] = [...upstream.electron, { version: '44.9.5-beta.1' }]
+        const report = await check()
+        assert.deepEqual(report.errors, [])
+        assert.equal(report.status, 'current')
+    })
+
     test('records unknown coverage when the Chrome feed is stale', async () => {
         feeds[sources.chrome] = {
             timestamp: '2026-10-01T00:00:00Z',

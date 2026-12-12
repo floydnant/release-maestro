@@ -202,7 +202,7 @@ export const remediate = async (
             version,
         })
         const parsed = z
-            .object({
+            .strictObject({
                 next_page_token: z.string().optional(),
                 vulns: z.array(z.object({ withdrawn: z.string().optional() })).optional(),
             })

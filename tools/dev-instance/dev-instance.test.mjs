@@ -536,6 +536,25 @@ require('node:net').createServer().listen(0, '127.0.0.1', function () {
     )
     const psBin = join(fixture.base, 'ps-bin')
     await mkdir(psBin)
+    const gitProbe = join(psBin, 'git')
+    await writeFile(
+        gitProbe,
+        `#!/bin/sh
+if [ "$3" = worktree ] && [ "$4" = list ]; then
+    echo "worktree $2"
+    kill -TERM $$
+fi
+PATH="$ORIGINAL_PATH" exec git "$@"
+`,
+        { mode: 0o755 },
+    )
+    const interrupted = runJson(fixture, fixture.main, ['dev-list', '--json'], {
+        PATH: `${psBin}:${process.env.PATH}`,
+        ORIGINAL_PATH: process.env.PATH,
+    })
+    assert.equal(interrupted.processDiscovery, 'unavailable')
+    assert.deepEqual(interrupted.unmanagedProcesses, [])
+    await rm(gitProbe)
     await writeFile(
         join(psBin, 'ps'),
         `#!/usr/bin/env node
@@ -843,19 +862,28 @@ test('loss of both registry copies cannot silently discard a live holder', async
     assert.ok(runJson(fixture, fixture.roots[1], ['dev-allocate']).worktreeId)
 })
 
-test.each(['missing', 'invalid'])('recovers a stale registry lock with a %s owner', async owner => {
-    const fixture = await createFixture()
-    const lock = join(fixture.state, 'registry.lock')
-    await mkdir(lock, { recursive: true })
-    if (owner === 'invalid') await writeFile(join(lock, 'owner.json'), '{}')
-    const staleAt = new Date(Date.now() - 20_000)
-    await utimes(lock, staleAt, staleAt)
+test.each(['missing', 'invalid', 'out-of-range PID'])(
+    'recovers a stale registry lock when the owner is %s',
+    async owner => {
+        const fixture = await createFixture()
+        const lock = join(fixture.state, 'registry.lock')
+        await mkdir(lock, { recursive: true })
+        if (owner === 'invalid') await writeFile(join(lock, 'owner.json'), '{}')
+        if (owner === 'out-of-range PID') {
+            await writeFile(
+                join(lock, 'owner.json'),
+                JSON.stringify({ token: 'stale', startIdentity: 'old', pid: 2_147_483_648 }),
+            )
+        }
+        const staleAt = new Date(Date.now() - 20_000)
+        await utimes(lock, staleAt, staleAt)
 
-    const allocation = runJson(fixture, fixture.main, ['dev-allocate'])
+        const allocation = runJson(fixture, fixture.main, ['dev-allocate'])
 
-    assert.ok(allocation.worktreeId)
-    assert.equal(existsSync(lock), false)
-})
+        assert.ok(allocation.worktreeId)
+        assert.equal(existsSync(lock), false)
+    },
+)
 
 test('invalid registry copies are quarantined without replacing allocation state', async () => {
     const fixture = await createFixture()

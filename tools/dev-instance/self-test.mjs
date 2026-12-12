@@ -28,19 +28,22 @@ const git = args => {
     if (result.status !== 0) throw new Error(result.stderr || `git ${args.join(' ')} failed`)
 }
 
-/**
- * @param {string} cwd
- * @param {string[]} args
- * @returns {import('./core.mjs').DevelopmentAllocation}
- */
-const runJson = (cwd, args) => {
-    const result = spawnSync(process.execPath, [join(cwd, 'tools/dev-instance/cli.mjs'), ...args], {
-        cwd,
-        env: environment,
-        encoding: 'utf8',
-    })
+/** @param {string} cwd */
+const readAllocatedStatus = cwd => {
+    const result = spawnSync(
+        process.execPath,
+        [join(cwd, 'tools/dev-instance/cli.mjs'), 'dev-status', '--json'],
+        {
+            cwd,
+            env: environment,
+            encoding: 'utf8',
+        },
+    )
     if (result.status !== 0) throw new Error(result.stderr)
-    return JSON.parse(result.stdout)
+    /** @type {Awaited<ReturnType<typeof import('./core.mjs').statusDevelopment>>} */
+    const status = JSON.parse(result.stdout)
+    if (!('bundle' in status)) throw new Error(`Expected an allocation in ${cwd}, got ${status.state}`)
+    return status
 }
 
 /**
@@ -133,7 +136,7 @@ try {
             }),
         ),
     )
-    const statuses = worktrees.map(worktree => runJson(worktree, ['dev-status', '--json']))
+    const statuses = worktrees.map(readAllocatedStatus)
     if (JSON.stringify(statuses[0].bundle) === JSON.stringify(statuses[1].bundle)) {
         throw new Error('The worktrees received the same endpoint bundle')
     }

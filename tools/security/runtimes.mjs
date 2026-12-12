@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseAllDocuments } from 'yaml'
 import { z } from 'zod'
 import { errorMessage } from './errors.mjs'
-import { lockVersions } from './remediation.mjs'
+import { isStableVersion, lockVersions } from './remediation.mjs'
 
 // Inventories the browser engines that locked npm packages bundle or download, and compares them with
 // upstream releases. The inventory describes package declarations, not shipped binaries, and
@@ -66,16 +66,17 @@ export const compareVersions = (left, right) => {
  * @returns {ElectronRelease[]}
  */
 const parseElectronReleases = feed => {
-    if (!Array.isArray(feed)) throw new Error('Invalid Electron release feed')
-    const stable = feed.filter(release => /^\d+\.\d+\.\d+$/.test(release?.version))
     const record = z.object({
-        version: z.string(),
+        version: z.string().regex(/^\d+\.\d+\.\d+(?:-[\w-]+(?:\.[\w-]+)*)?$/),
         chrome: z.string().nullish(),
         node: z.string().nullish(),
         fullDate: z.string().nullish(),
     })
+    const releases = z.array(record).safeParse(feed)
+    if (!releases.success) throw new Error('Invalid Electron release feed')
+    const stable = releases.data.filter(release => isStableVersion(release.version))
     if (!stable.length) throw new Error('Empty Electron stable release feed')
-    return z.array(record).parse(stable)
+    return stable
 }
 
 /**

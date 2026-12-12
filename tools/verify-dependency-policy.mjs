@@ -175,8 +175,11 @@ export const verifyDependencyPolicy = workspaceRoot => {
     ) {
         errors.push('pnpm-workspace.yaml: minimumReleaseAgeExclude may contain exact versions only')
     }
-    const trustExclusions = pnpmSettings.trustPolicyExclude ?? []
-    if (!Array.isArray(trustExclusions) || trustExclusions.length !== 0) {
+    const trustExclusions = pnpmSettings.trustPolicyExclude
+    if (
+        Object.hasOwn(pnpmSettings, 'trustPolicyExclude') &&
+        (!Array.isArray(trustExclusions) || trustExclusions.length !== 0)
+    ) {
         errors.push('pnpm-workspace.yaml: trustPolicyExclude must be empty')
     }
     const peerRules = pnpmSettings.peerDependencyRules

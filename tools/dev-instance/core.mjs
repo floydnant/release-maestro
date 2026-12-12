@@ -115,7 +115,7 @@ const runGit = (cwd, args) => {
         encoding: 'utf8',
         timeout: processInspectionTimeoutMs,
     })
-    if (result.status !== 0) {
+    if (result.error || result.status !== 0) {
         throw new InstanceError(`Not a Git worktree: ${cwd}`, 'NOT_A_WORKTREE')
     }
     return result.stdout.trim()
@@ -141,6 +141,14 @@ export const parseUnixProcessIdentity = output => {
     return started.join(' ')
 }
 
+// Node accepts signed 32-bit process IDs. Only positive IDs identify individual processes.
+/**
+ * @param {unknown} value
+ * @returns {value is number}
+ */
+const isProcessId = value =>
+    typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 2_147_483_647
+
 /** @param {number} pid */
 const processExists = pid => {
     try {
@@ -160,7 +168,7 @@ const processExists = pid => {
 
 /** @param {number} pid */
 const processStartIdentity = pid => {
-    if (!Number.isSafeInteger(pid) || pid <= 0) return null
+    if (!isProcessId(pid)) return null
     let started = ''
     if (process.platform === 'linux') {
         try {
@@ -506,8 +514,7 @@ const parseHolder = value => {
         !isRecord(value) ||
         typeof value.id !== 'string' ||
         typeof value.role !== 'string' ||
-        typeof value.pid !== 'number' ||
-        !Number.isSafeInteger(value.pid) ||
+        !isProcessId(value.pid) ||
         typeof value.startIdentity !== 'string' ||
         !isTimestamp(value.heartbeatAt) ||
         typeof value.worktreeId !== 'string' ||
@@ -676,9 +683,7 @@ const readLockOwner = async lock => {
     if (
         !isRecord(value) ||
         typeof value.token !== 'string' ||
-        typeof value.pid !== 'number' ||
-        !Number.isSafeInteger(value.pid) ||
-        value.pid <= 0 ||
+        !isProcessId(value.pid) ||
         typeof value.startIdentity !== 'string'
     )
         return null
@@ -1055,16 +1060,9 @@ const readUnmanagedProcesses = async (worktree, instances) => {
     })
     if (directories.error || (directories.status ?? 2) > 1)
         return { unmanagedProcesses: [], processDiscovery: 'unavailable' }
-    const roots = spawnSync(
-        'git',
-        ['-C', worktree?.root ?? process.cwd(), 'worktree', 'list', '--porcelain'],
-        {
-            encoding: 'utf8',
-            timeout: 3_000,
-        },
-    )
+    const roots = runGit(worktree?.root ?? process.cwd(), ['worktree', 'list', '--porcelain'])
     const paths = new Set([...(worktree ? [worktree.root] : []), ...instances.map(instance => instance.path)])
-    for (const line of (roots.stdout ?? '').split('\n')) {
+    for (const line of roots.split('\n')) {
         if (line.startsWith('worktree ')) paths.add(await canonicalizePath(line.slice(9)))
     }
     const unmanagedProcesses = []

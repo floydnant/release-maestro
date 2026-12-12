@@ -345,17 +345,32 @@ test('a finding that an earlier fix already removed is not attempted again', asy
     assert.equal(transitive.method, 'earlier fix in this run')
 })
 
-test('a malformed OSV query response cannot mark a candidate safe', async () => {
+test.each([
+    { response: [] },
+    { response: { error: 'unavailable' } },
+    { response: { error: 'failed', vulns: [] } },
+])('a malformed OSV query response cannot mark a candidate safe: $response', async ({ response }) => {
     const { options, assertInputsRestored } = checkout()
     const fetchJson = options.fetchJson
     const report = await remediate('apply', {
         ...options,
-        fetchJson: url => (url.endsWith('/v1/query') ? Promise.resolve([]) : fetchJson(url)),
+        fetchJson: url => (url.endsWith('/v1/query') ? Promise.resolve(response) : fetchJson(url)),
     })
     const { parser } = byName(report)
     assert.equal(parser.status, 'failed')
     assert.match(parser.reason ?? '', /Invalid OSV response/)
     assertInputsRestored()
+})
+
+test('an empty OSV result permits a candidate with no known advisories', async () => {
+    const { options } = checkout()
+    const { parser } = byName(
+        await remediate('plan', {
+            ...options,
+            fetchJson: url => (url.endsWith('/v1/query') ? Promise.resolve({}) : options.fetchJson(url)),
+        }),
+    )
+    assert.equal(parser.status, 'planned')
 })
 
 test('an unclassified pnpm failure stops the attempt and keeps its diagnostic', async () => {

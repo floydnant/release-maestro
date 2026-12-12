@@ -157,6 +157,16 @@ test('rejects Node ranges that admit unsupported releases', () => {
     )
 })
 
+test('a supplied trustPolicyExclude must be an empty array, including for a bare YAML key', () => {
+    const workspace = createWorkspace()
+    const path = join(workspace, 'pnpm-workspace.yaml')
+    const settings = readFileSync(path, 'utf8')
+    writeFileSync(path, `${settings}\ntrustPolicyExclude:\n`)
+    assert.match(verifyDependencyPolicy(workspace).join('\n'), /trustPolicyExclude must be empty/)
+    writeFileSync(path, `${settings}\ntrustPolicyExclude: []\n`)
+    assert.deepEqual(verifyDependencyPolicy(workspace), [])
+})
+
 test('rejects broad security exceptions and unreviewed build-script changes', () => {
     const workspace = createWorkspace()
     const settingsPath = join(workspace, 'pnpm-workspace.yaml')

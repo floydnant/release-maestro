@@ -145,11 +145,12 @@ diagnostics; keep one-off captures out of committed behavioral specs.
 
 ### Which CI jobs run
 
-Quality checks formatting and the agent harness on every PR and main push. Its
-[job selector](../tools/ci/select-checks.mjs) compares the checkout with the PR base or the previous
+On every PR and main push, the Quality workflow runs `make typecheck-js` and `make format-check`
+in the format job. The agents job checks the agent harness.
+The [job selector](../tools/ci/select-checks.mjs) compares the checkout with the PR base or the previous
 main commit. A new commit cancels the previous Quality run for that PR, including its installer builds.
 
-- Docs and skill edits can finish after the two initial checks.
+- Docs and skill edits can finish after the format and agents jobs.
 - Edits to Jest tests in the E2E project's renderer and support directories run lint, unit tests,
   and `make typecheck-e2e`. When a Playwright suite runs, its Nx target handles the type check.
 - Changes specific to the packaged Electron or renderer suite run that suite with lint and unit tests.
