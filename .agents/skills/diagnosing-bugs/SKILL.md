@@ -113,6 +113,10 @@ Tool preference:
 
 ## Phase 5: Fix + regression test
 
+Trace the confirmed cause to the module that owns the failing rule. Apply
+[codebase-design](../codebase-design/SKILL.md#during-implementation) before choosing where to fix it.
+Check whether other callers share the cause before adding a local special case.
+
 Write the regression test **before the fix**, but only if there is a **correct seam** for it.
 
 A correct seam is one where the test exercises the **real bug pattern** as it occurs at the call site. If the only available seam is too shallow (single-caller test when the bug needs multiple callers, unit test that can't replicate the chain that triggered the bug), a regression test there gives false confidence.

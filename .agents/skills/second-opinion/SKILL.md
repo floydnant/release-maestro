@@ -41,8 +41,8 @@ past the limit they named, stop and say so rather than quietly spending through 
 
 ## Paired with code-review
 
-If run alongside [code-review](../code-review/SKILL.md), this is a fourth axis. Give it its own heading
-and lead with the harness and model that produced it:
+When paired with [code-review](../code-review/SKILL.md), present the second opinion as an
+independent review. Give it its own heading and lead with the harness and model that produced it:
 
     ## Second opinion
     claude / claude-opus-5-5, medium effort
