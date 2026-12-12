@@ -211,11 +211,16 @@ export class FeedComponent {
 
     private readonly releaseLinks = viewChildren<ElementRef<HTMLAnchorElement>>('releaseLink')
     private readonly emptyTitle = viewChild<ElementRef<HTMLElement>>('emptyTitle')
-    private focusedRetry?: { control: HTMLElement; index: number; currentIndex: number }
+    private focusedRetry?: { control: HTMLElement; host: HTMLElement; index: number; currentIndex: number }
 
     protected rememberRetryFocus(event: FocusEvent, index: number): void {
-        if (event.currentTarget instanceof HTMLElement)
-            this.focusedRetry = { control: event.currentTarget, index, currentIndex: this.currentFeedIndex() }
+        if (event.currentTarget instanceof HTMLElement && event.target instanceof HTMLElement)
+            this.focusedRetry = {
+                control: event.target,
+                host: event.currentTarget,
+                index,
+                currentIndex: this.currentFeedIndex(),
+            }
     }
 
     constructor() {
@@ -228,6 +233,11 @@ export class FeedComponent {
             if (document.activeElement !== document.body) return
             // Scrolling can leave focus on Retry. Keep the release the user moved to in view.
             const current = this.currentFeedIndex()
+            // A rate limit replaces the active button with a waiting note in the same host.
+            if (retry.host.isConnected && current === retry.index) {
+                retry.host.focus()
+                return
+            }
             const index = current === retry.currentIndex ? retry.index : current
             const link = this.releaseLinks()[Math.min(index, state.items.length - 1)]
             const target = link ?? this.emptyTitle()
@@ -455,10 +465,10 @@ export class FeedComponent {
             .catch(err => console.error(`Failed to mark feed item ${feedItem.id} as viewed:`, err))
     }
     viewedFeedItems = new Set<string>()
-    private readonly snoozedEmails = new Map<string, string>()
+    private readonly snoozedEmails = signal<ReadonlyMap<string, string>>(new Map())
 
     isSnoozed(item: HydratedFeedItem): boolean {
-        return this.snoozedEmails.get(item.id) === item.data.emailId
+        return this.snoozedEmails().get(item.id) === item.data.emailId
     }
 
     @HostListener('document:keydown.S', ['$event'])
@@ -470,11 +480,10 @@ export class FeedComponent {
             return
         }
 
-        if (this.isSnoozed(currentFeedItem)) {
-            this.snoozedEmails.delete(currentFeedItem.id)
-            return
-        }
-        this.snoozedEmails.set(currentFeedItem.id, currentFeedItem.data.emailId)
+        const snoozed = new Map(this.snoozedEmails())
+        if (this.isSnoozed(currentFeedItem)) snoozed.delete(currentFeedItem.id)
+        else snoozed.set(currentFeedItem.id, currentFeedItem.data.emailId)
+        this.snoozedEmails.set(snoozed)
     }
 
     @HostListener('document:keydown.ArrowRight', ['$event'])
