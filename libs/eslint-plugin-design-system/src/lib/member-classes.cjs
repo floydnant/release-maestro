@@ -25,6 +25,8 @@
  * Whatever the tier, failing to enumerate is not the end of it: the resolver says *why*, so the
  * diagnostic can name the one edit that would fix it instead of asking for a suppression.
  */
+/** @import { AngularExpression } from '../types.js' */
+
 const ts = require('typescript')
 const { componentSourceFile, decoratedClasses } = require('./component-metadata.cjs')
 const { stringLiteralsOf } = require('./string-literal-types.cjs')

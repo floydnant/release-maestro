@@ -1,6 +1,7 @@
 import { EmailImportProgress, EmailImportProgressUpdate } from '@release-maestro/core'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { Subject } from 'rxjs'
+import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { InMemoryStore } from '../../utils/persistent-store.util'
 import {
     deserializeEmailImportState,
@@ -140,6 +141,29 @@ describe('EmailImportService', () => {
         ])
     })
 
+    it('keeps post-export processing cancellable when a manual request joins an auto import', async () => {
+        const service = createService()
+
+        const auto = service.start('auto')
+        await Promise.resolve()
+        progress$.next({ phase: 'finishing', current: 50, total: 100 })
+        const manual = service.start('manual')
+
+        expect(triggerEmailImport).toHaveBeenCalledTimes(1)
+        expect(updates.slice(-2)).toEqual([
+            { phase: 'finishing', current: 50, total: 100, trigger: 'auto' },
+            { phase: 'finishing', current: 50, total: 100, trigger: 'manual' },
+        ])
+
+        service.cancel()
+        expect(triggerEmailImport.mock.calls[0]?.[0].aborted).toBe(true)
+        progress$.next({ phase: 'cancelled' })
+        progress$.complete()
+        await Promise.all([auto, manual])
+
+        expect(updates.at(-1)).toEqual({ phase: 'cancelled', trigger: 'manual' })
+    })
+
     it('reports a failure to save the import state as an error', async () => {
         stateStore.set = () => {
             throw new Error('disk full')
@@ -213,7 +237,7 @@ describe('EmailImportService', () => {
         await Promise.resolve()
         const drained = jest.fn()
 
-        const stopping = service.stop().then(drained)
+        const stopping = service[PROVIDER_DESTROY]().then(drained)
         expect(triggerEmailImport.mock.calls[0]?.[0].aborted).toBe(true)
         await Promise.resolve()
         expect(drained).not.toHaveBeenCalled()

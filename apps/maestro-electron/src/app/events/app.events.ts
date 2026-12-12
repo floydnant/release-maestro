@@ -7,16 +7,43 @@ import { isAbsolute } from 'node:path'
 import { app, dialog, ipcMain, shell } from 'electron'
 import { diContainer } from '../di'
 // import { DatabaseClient } from '../database/database.client' // TODO: Use when needed
-import { mainOperations, type FeedLoadError } from '@release-maestro/core'
+import { Exception, mainOperations, type FeedLoadError } from '@release-maestro/core'
 import App from '../app'
 import { openUrlInNativeBrowser } from '../external-url'
+import { EmailImportService } from '../services/feed/email-import.service'
 import { LibraryBrowseRepository } from '../services/library/library-browse.repository'
 import { LibraryFoldersService } from '../services/library/library-folders.service'
 import { LibraryScanService } from '../services/library/library-scan.service'
 import { MetadataBackendService } from '../services/metadata/metadata.backend.service'
 import { SettingsBackendService } from '../services/settings.backend.service'
+import { WebScrapingService } from '../services/web-scraping/web-scraping.service'
+import type { InjectionToken } from '../utils/dependency-injection.util'
 
 import { handle, on } from './desktop-ipc'
+
+// Cancellation events have no reply channel and can arrive after a provider has stopped.
+async function cancelExisting(token: InjectionToken<{ cancel(): void }>): Promise<void> {
+    try {
+        const service = await diContainer.getExisting(token)
+        service?.cancel()
+    } catch (error) {
+        console.error(`Failed to cancel '${token.name}':`, error)
+    }
+}
+
+const feedLoadFailure = (error: unknown): FeedLoadError => {
+    console.error('Error loading feed:', error)
+    if (!(error instanceof Error)) throw error
+    return {
+        isError: true,
+        message: error.message,
+        name: error.name,
+        userFacingMessage:
+            error instanceof Exception
+                ? error.userFacingMessage
+                : 'Failed to load feed. Please try again later.',
+    }
+}
 
 export default class AppEvents {
     static bootstrapAppEvents(): Electron.IpcMain {
@@ -57,38 +84,30 @@ handle(mainOperations.patchSettings, async (_event, patch) => {
 // Email imports (lifecycle owned by EmailImportService; progress is streamed to all windows on
 // `email-import-progress`)
 handle(mainOperations.triggerEmailImport, async (_event, request) => {
-    const { EmailImportService } = await import('../services/feed/email-import.service')
     const importService = await diContainer.get(EmailImportService)
     await importService.start(request.trigger)
 })
 
-on(mainOperations.cancelEmailImport, async () => {
-    const { EmailImportService } = await import('../services/feed/email-import.service')
-    const importService = await diContainer.get(EmailImportService)
-    importService.cancel()
-})
+on(mainOperations.cancelEmailImport, () => cancelExisting(EmailImportService))
 
 // Handle feed loading
 handle(mainOperations.loadFeed, async (_event, { index, count, excludedIds }) => {
     const { FeedBackendService } = await import('../services/feed/feed.backend.service')
     const feedService = await diContainer.get(FeedBackendService)
 
-    return await feedService.loadFeed(index, count, excludedIds).catch(err => {
-        console.error('Error loading feed:', err)
+    return await feedService.loadFeed(index, count, excludedIds).catch(feedLoadFailure)
+})
 
-        if (err instanceof Error) {
-            return {
-                isError: true,
-                message: err.message,
-                name: err.name,
-                userFacingMessage:
-                    (err as FeedLoadError).userFacingMessage ??
-                    'Failed to load feed. Please try again later.',
-            } satisfies FeedLoadError
-        }
+handle(mainOperations.reloadFeedItems, async (_event, { ids }) => {
+    const { FeedBackendService } = await import('../services/feed/feed.backend.service')
+    const feedService = await diContainer.get(FeedBackendService)
+    return feedService.reloadFeedItems(ids).catch(feedLoadFailure)
+})
 
-        throw err
-    })
+// Link previews load independently so optional pages cannot delay release playback.
+handle(mainOperations.loadLinkPreviews, async (_event, { urls }) => {
+    const webScrapingService = await diContainer.get(WebScrapingService)
+    return webScrapingService.getLinkMetaDataBatch(urls)
 })
 
 // Check if feed has items
@@ -103,10 +122,10 @@ handle(mainOperations.hasFeed, async () => {
 })
 
 // Mark feed item as viewed
-handle(mainOperations.markFeedItemViewed, async (_event, { id, type, isSnoozed = false }) => {
+handle(mainOperations.markFeedItemViewed, async (_event, view) => {
     const { FeedBackendService } = await import('../services/feed/feed.backend.service')
     const feedService = await diContainer.get(FeedBackendService)
-    return await feedService.markFeedItemAsViewed(id, type, isSnoozed)
+    return await feedService.markFeedItemAsViewed(view)
 })
 
 // ---------------------------------------------------------------------------
@@ -162,10 +181,7 @@ handle(mainOperations.startScan, async (_event, request) => {
     return scanService.startScan(request.trigger, request.paths)
 })
 
-on(mainOperations.cancelScan, async () => {
-    const scanService = await diContainer.get(LibraryScanService)
-    scanService.cancel()
-})
+on(mainOperations.cancelScan, () => cancelExisting(LibraryScanService))
 
 handle(mainOperations.getScanStatus, async () => {
     const scanService = await diContainer.get(LibraryScanService)

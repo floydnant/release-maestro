@@ -10,6 +10,7 @@ const completedStatus = (
     missingSongs = 0,
     resumedReads = 0,
     terminalOverrides: Partial<LibraryScanTerminalResult> = {},
+    refreshTotal = 0,
 ): LibraryScanStatus => {
     const terminal: LibraryScanTerminalResult = {
         outcome: 'completed',
@@ -29,6 +30,7 @@ const completedStatus = (
         imported: newSongs + changedSongs + resumedReads - failedFiles,
         discoveryFailureCount: 0,
         readFailureCount: failedFiles,
+        coverFailureCount: 0,
         failures: [],
         failuresTruncated: false,
         normalizationIssues: 0,
@@ -41,12 +43,28 @@ const completedStatus = (
         phase: 'completed',
         finishedAt: terminal.finishedAt,
         readDone: terminal.readsAttempted,
+        refreshTotal,
         failedFiles,
         terminal,
     }
 }
 
 test.describe('startup scan summary', () => {
+    test('keeps successful startup imports separate from artwork failures', async ({ page }) => {
+        const status = completedStatus(1, 0, 'startup', 0, 0, 0, { coverFailureCount: 1 })
+        const scenario = scenarioBuilder()
+            .handler('library:get-scan-status', {
+                kind: 'resolve',
+                value: { status, albums: [], lastScan: null },
+            })
+            .build()
+        await createRendererScenario(page, scenario, '/home')
+        const summary = page.getByRole('status', { name: 'Library scan' })
+        await expect(summary).toContainText('Added 1 track')
+        await expect(summary).toContainText('1 artwork cache failure')
+        await expect(summary).not.toContainText('track failed')
+    })
+
     test('a startup scan can be cancelled from the title bar', async ({ page }) => {
         const reading: LibraryScanStatus = {
             ...completedStatus(0, 1),
@@ -126,6 +144,23 @@ test.describe('startup scan summary', () => {
         await expect(icon).toHaveAttribute('color', 'content.secondary')
     })
 
+    for (const [resumed, expected] of [
+        [0, 'Nothing new'],
+        [1, 'Updated 1 track'],
+    ] as const) {
+        test(`excludes shared artwork repairs with ${resumed} resumed reads`, async ({ page }) => {
+            const status = completedStatus(0, 0, 'startup', 0, 0, 2 + resumed, { artworkOnly: 2 })
+            const scenario = scenarioBuilder()
+                .handler('library:get-scan-status', {
+                    kind: 'resolve',
+                    value: { status, albums: [], lastScan: null },
+                })
+                .build()
+            await createRendererScenario(page, scenario, '/home')
+            await expect(page.getByRole('status', { name: 'Library scan' })).toHaveText(expected)
+        })
+    }
+
     test('counts a resumed metadata read as an update', async ({ page }) => {
         const scenario = scenarioBuilder()
             .handler('library:get-scan-status', {
@@ -136,6 +171,47 @@ test.describe('startup scan summary', () => {
         await createRendererScenario(page, scenario, '/home')
 
         await expect(page.getByRole('status', { name: 'Library scan' })).toHaveText('Updated 1 track')
+    })
+
+    test('reports a refresh-only scan while reading and after completion', async ({ page }) => {
+        const completed = completedStatus(0, 0, 'startup', 0, 0, 3, {}, 3)
+        const reading: LibraryScanStatus = {
+            ...completed,
+            phase: 'reading',
+            revision: 1,
+            terminal: null,
+            finishedAt: null,
+            readDone: 0,
+        }
+        const scenario = scenarioBuilder()
+            .handler('library:get-scan-status', {
+                kind: 'resolve',
+                value: { status: reading, albums: [], lastScan: null },
+            })
+            .build()
+        const controller = await createRendererScenario(page, scenario, '/home')
+        await expect(page.getByText('Refreshing metadata for 3 tracks after app update.')).toBeVisible()
+        await controller.emit('library:scan-status', { status: completed, newAlbums: [] })
+        const summary = page.getByRole('status', { name: 'Library scan' })
+        await expect(summary).toHaveText('Metadata refreshed')
+        await expect(summary.locator('app-icon')).toHaveAttribute('color', 'content.success')
+    })
+
+    test('excludes refreshes from updates while counting resumed reads', async ({ page }) => {
+        const scenario = scenarioBuilder()
+            .handler('library:get-scan-status', {
+                kind: 'resolve',
+                value: {
+                    status: completedStatus(1, 1, 'startup', 0, 0, 4, {}, 3),
+                    albums: [],
+                    lastScan: null,
+                },
+            })
+            .build()
+        await createRendererScenario(page, scenario, '/home')
+        await expect(page.getByRole('status', { name: 'Library scan' })).toHaveText(
+            'Added 1 track · Updated 2 tracks · Metadata refreshed',
+        )
     })
 
     test('keeps the completed icon aligned with the running indicator', async ({ page }) => {

@@ -101,9 +101,9 @@ Current track list presets:
 
 Track list builders:
 
-- `.songs(rows, { total?, offset? })` serves **one fixed window** whatever is asked for. The
+- `.songs(rows, { total?, offset?, metadata? })` serves **one fixed window** whatever is asked for. The
   `total` is what sizes the scrollbar, so passing one far larger than `rows` is how a test
-  asserts that scrolling asks for a _different_ window.
+  asserts that scrolling asks for a _different_ window. `metadata` carries disc boundaries for grouped albums.
 - `.songCatalog(page, total)` serves whatever window is asked for — see
   [Computed Answers](#computed-answers).
 
@@ -122,7 +122,7 @@ Supported behaviors:
 
 - `{ kind: 'resolve', value }` fulfills the preload method's promise.
 - `{ kind: 'reject', message }` rejects the preload method's promise.
-- `{ kind: 'pending' }` leaves the call unresolved until the test resolves it.
+- `{ kind: 'pending' }` leaves the call unresolved until the test resolves or rejects it.
 - `{ kind: 'sequence', steps, fallback }` consumes one behavior per call.
 - `{ kind: 'respond', responder }` calls back into the test — see below.
 
@@ -174,6 +174,12 @@ await controller.resolvePending('load-feed', [release])
 await expect(page.getByRole('link', { name: release.data.releaseName })).toBeVisible()
 ```
 
+To test a delayed failure, wait for the user action that should happen while the call is pending.
+For example, after the user picks a folder, call
+`await controller.rejectPending('library:get-scan-status', 'Database unavailable')` and check that
+the selection stays visible. Both `resolvePending` and `rejectPending` settle the oldest pending
+call on that channel.
+
 Use a sequence when a user action should retry a failed request:
 
 ```ts
@@ -202,6 +208,8 @@ Available helpers:
 - `setHandler(channel, behavior)`
 - `updateState({ [channel]: behavior })`
 - `resolvePending(channel, value?)`
+- `rejectPending(channel, message)`
+- `resolveAllPending(channel, value?)`
 - `emit(channel, payload?)`
 
 ## Event Streams

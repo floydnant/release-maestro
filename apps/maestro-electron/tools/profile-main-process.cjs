@@ -2,6 +2,7 @@
 
 const { spawnSync } = require('node:child_process')
 const { join } = require('node:path')
+const { z } = require('zod')
 
 const durationSeconds = Number(process.argv[2] ?? 10)
 
@@ -14,22 +15,44 @@ const status = spawnSync(
     [join(process.cwd(), 'tools/dev-instance/cli.mjs'), 'dev-status', '--json'],
     { encoding: 'utf8' },
 )
+if (status.error) throw status.error
 if (status.status !== 0) {
-    throw new Error(status.stderr.trim() || 'Could not resolve the development instance')
+    throw new Error(status.stderr?.trim() || 'Could not resolve the development instance')
 }
-const inspectorPort = JSON.parse(status.stdout).bundle?.inspector
+/** @type {Awaited<ReturnType<typeof import('../../../tools/dev-instance/core.mjs').statusDevelopment>>} */
+const developmentStatus = JSON.parse(status.stdout)
+const inspectorPort = 'bundle' in developmentStatus ? developmentStatus.bundle.inspector : undefined
 if (!Number.isSafeInteger(inspectorPort)) throw new Error('No development instance is allocated')
 const inspectorUrl = `http://127.0.0.1:${inspectorPort}/json/list`
 const requestTimeoutMs = 5_000
+
+const reply = z.object({
+    id: z.number().optional(),
+    error: z.object({ message: z.string().optional() }).optional(),
+    result: z.unknown().optional(),
+})
+const cpuProfile = z.object({
+    startTime: z.number(),
+    endTime: z.number(),
+    samples: z.array(z.int()).optional(),
+    nodes: z.array(
+        z.object({
+            id: z.int(),
+            callFrame: z.object({ functionName: z.string(), url: z.string(), lineNumber: z.int() }),
+        }),
+    ),
+})
 
 async function main() {
     const response = await fetch(inspectorUrl, { signal: AbortSignal.timeout(requestTimeoutMs) })
     if (!response.ok) throw new Error(`Node inspector returned ${response.status}`)
 
-    const [target] = await response.json()
-    if (!target?.webSocketDebuggerUrl) throw new Error(`No Node inspector target at ${inspectorUrl}`)
+    const targets = await response.json()
+    const target = Array.isArray(targets) ? targets[0] : undefined
+    const address = target?.webSocketDebuggerUrl
+    if (typeof address !== 'string' || !address) throw new Error(`No Node inspector target at ${inspectorUrl}`)
 
-    const socket = new WebSocket(target.webSocketDebuggerUrl)
+    const socket = new WebSocket(address)
     try {
         await new Promise((resolve, reject) => {
             const cleanup = () => {
@@ -40,7 +63,7 @@ async function main() {
             }
             const onOpen = () => {
                 cleanup()
-                resolve()
+                resolve(undefined)
             }
             const onDisconnect = () => {
                 cleanup()
@@ -58,8 +81,9 @@ async function main() {
 
         let nextId = 0
 
-        const send = (method, params = {}) =>
-            new Promise((resolve, reject) => {
+        /** @param {'Profiler.enable'|'Profiler.start'|'Profiler.stop'} method @returns {Promise<unknown>} */
+        function send(method) {
+            return new Promise((resolve, reject) => {
                 const id = ++nextId
                 const cleanup = () => {
                     clearTimeout(timeout)
@@ -67,20 +91,21 @@ async function main() {
                     socket.removeEventListener('error', onDisconnect)
                     socket.removeEventListener('close', onDisconnect)
                 }
+                /** @param {MessageEvent} event */
                 const onMessage = event => {
                     let message
                     try {
-                        message = JSON.parse(event.data)
+                        message = reply.parse(JSON.parse(event.data))
                     } catch {
                         cleanup()
-                        reject(new Error(`Node inspector sent invalid JSON during ${method}`))
+                        reject(new Error(`Node inspector sent an invalid reply during ${method}`))
                         return
                     }
                     if (message?.id !== id) return
 
                     cleanup()
                     if (message.error) reject(new Error(message.error.message ?? `${method} failed`))
-                    else resolve(message.result)
+                    else resolve(message.result ?? {})
                 }
                 const onDisconnect = () => {
                     cleanup()
@@ -95,21 +120,25 @@ async function main() {
                 socket.addEventListener('error', onDisconnect, { once: true })
                 socket.addEventListener('close', onDisconnect, { once: true })
                 try {
-                    socket.send(JSON.stringify({ id, method, params }))
+                    socket.send(JSON.stringify({ id, method, params: {} }))
                 } catch (error) {
                     cleanup()
                     reject(error)
                 }
             })
+        }
 
         await send('Profiler.enable')
         await send('Profiler.start')
         console.error(`Profiling the Electron main process for ${durationSeconds}s. Exercise it now.`)
         await new Promise(resolve => setTimeout(resolve, durationSeconds * 1000))
 
-        const { profile } = await send('Profiler.stop')
+        const stopped = z.object({ profile: cpuProfile }).safeParse(await send('Profiler.stop'))
+        if (!stopped.success) throw new Error('Node inspector returned no valid CPU profile')
+        const { profile } = stopped.data
 
         // Electron omits node.hitCount, so count sampled leaf-node IDs instead.
+        /** @type {Map<number, number>} */
         const hitsByNode = new Map()
         for (const nodeId of profile.samples ?? []) {
             hitsByNode.set(nodeId, (hitsByNode.get(nodeId) ?? 0) + 1)

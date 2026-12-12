@@ -19,13 +19,13 @@ empty library for a stale full one.
 
 - A scan can report a large `missing` count that is not the user's doing. Both scan UIs therefore show
   which folders were unreachable alongside the count — the number is misleading without it.
-- Reconciliation is still skipped when a scan is **cancelled**, because a cancelled discovery stopped
-  early and genuinely has not seen every file. Unreachable is knowledge; interrupted is not.
-- Reconciliation is also still skipped when discovery reported **per-file errors** inside a reachable
-  folder. That guard is deliberately left in place and is a narrower question than this ADR settles:
-  an
-  unreadable subtree is not the same signal as an absent volume, and one flaky read should not flip a
-  library to missing.
+- Absence marking and identity merges are still skipped when a scan is **cancelled**, because a
+  cancelled discovery stopped early and has not seen every file. Positive availability and
+  coexistence evidence may still be recorded; it proves presence without inferring absence.
+  Unreachable is knowledge; interrupted is not.
+- Absence marking and identity merges also stop when discovery reports **per-file errors** inside
+  a reachable folder. An unreadable subtree should not flip a library to missing. The scan can
+  retain evidence for a pending move and must recheck the paths before applying it.
 - **Nothing in the UI blocks on folder availability.** Both folder pickers still call
   `library:validate-folders`, but purely to display status — an unreachable folder is annotated, a
   nested one is marked as skipped, and neither disables saving or rescanning. Blocking would

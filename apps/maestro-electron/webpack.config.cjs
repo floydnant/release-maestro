@@ -1,14 +1,20 @@
 const { join } = require('node:path')
 const { readFileSync, writeFileSync } = require('node:fs')
 
+/**
+ * @param {ReturnType<typeof import('nx-electron/src/utils/electron.config').getElectronWebpackConfig>} config
+ * @param {{ normalizedOptions: import('nx-electron/src/executors/build/executor').NormalizedBuildElectronBuilderOptions }} context
+ */
 module.exports = (config, { normalizedOptions }) => {
     config.context = join(__dirname, '../..')
 
     // The sandboxed preload imports the IPC schemas and cannot require npm packages.
-    config.externals = config.externals?.map(
-        externalize => (data, callback) =>
-            data.request === 'zod' ? callback() : externalize(data, callback),
-    )
+    if (Array.isArray(config.externals)) {
+        config.externals = config.externals.map(externalize => {
+            if (typeof externalize !== 'function') return externalize
+            return (data, callback) => (data.request === 'zod' ? callback() : externalize(data, callback))
+        })
+    }
 
     if (normalizedOptions.generatePackageJson) {
         // Nx's generated manifest defaults to 0.0.1 in this integrated workspace.
@@ -20,7 +26,8 @@ module.exports = (config, { normalizedOptions }) => {
     }
 
     for (const rule of config.module?.rules ?? []) {
-        if (rule.loader?.includes('ts-loader')) {
+        if (rule && typeof rule === 'object' && rule.loader?.includes('ts-loader')) {
+            if (typeof rule.options === 'string') throw new Error('Expected ts-loader options as an object')
             rule.options = {
                 ...rule.options,
                 context: config.context,

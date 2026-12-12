@@ -4,6 +4,9 @@
  * component's own styles. Semantic descriptors left of the `|` are names, not styling, and are left
  * alone.
  */
+/** @import { ClassCheckerOptions } from '../lib/class-checker.cjs' */
+/** @import { AngularTextAttribute, AngularBoundAttribute } from '../types.js' */
+
 const { createClassChecker, sharedSchema } = require('../lib/class-checker.cjs')
 const { CLASS_MESSAGES, describeUnknownClass, TEMPLATE_MESSAGES } = require('../lib/diagnostics.cjs')
 const { designTokenVariables, themeReferences, tokenizeClassList } = require('../lib/class-list.cjs')
@@ -67,8 +70,8 @@ const malformedMessageIds = {
     multiplePipes: 'multiplePipes',
 }
 
-/** @type {import('eslint').Rule.RuleModule} */
-module.exports = {
+/** @satisfies {NonNullable<import('eslint').ESLint.Plugin['rules']>[string]} */
+const rule = {
     meta: {
         type: 'problem',
         docs: {
@@ -78,7 +81,9 @@ module.exports = {
         messages: { ...CLASS_MESSAGES, ...TEMPLATE_MESSAGES },
     },
 
+    /** @param {import('eslint').Rule.RuleContext} context */
     create(context) {
+        /** @type {ClassCheckerOptions} */
         const options = context.options[0] ?? {}
         const reportDynamic = options.reportDynamic ?? true
         /** @type {string[]} */
@@ -253,3 +258,5 @@ module.exports = {
         }
     },
 }
+
+module.exports = rule

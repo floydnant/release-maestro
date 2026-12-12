@@ -1,0 +1,5 @@
+interface:
+    display_name: 'Address Review'
+    short_description: 'Validate and address review findings'
+policy:
+    allow_implicit_invocation: true

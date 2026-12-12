@@ -12,16 +12,33 @@ const generatedElectronTsPath = path.resolve(
 )
 const sourceFiles = ['foundations.json', 'semantic.dark.json', 'contrast-pairs.json']
 const minimumContrastRatio = 3.5
+
+/** @typedef {Record<string, unknown>} TokenGroup */
+/**
+ * @typedef {{ foundations: TokenGroup, semantic: { color: TokenGroup, typography: TokenGroup },
+ *             contrastPairs: [string, string][] }} TokenSources
+ */
+
+/** @param {string} message */
 const red = message => `\u001B[31m${message}\u001B[39m`
 
+/** @param {string} file @returns {unknown} */
 const readJson = file => JSON.parse(fs.readFileSync(path.join(sourceDir, file), 'utf8'))
 
+/** @param {unknown} value @returns {value is TokenGroup} */
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
+/**
+ * @param {unknown} value
+ * @param {string[]} [prefix]
+ * @param {Record<string, string>} [result]
+ * @returns {Record<string, string>}
+ */
 const flatten = (value, prefix = [], result = {}) => {
     if (!isObject(value)) {
         const key = prefix.join('.')
         if (key in result) throw new Error(`Duplicate token: ${key}`)
+        if (typeof value !== 'string') throw new Error(`Token values must be strings: ${key}`)
         result[key] = value
         return result
     }
@@ -30,6 +47,7 @@ const flatten = (value, prefix = [], result = {}) => {
     return result
 }
 
+/** @param {unknown} value @param {string} tokenPath @returns {unknown} */
 const getPath = (value, tokenPath) =>
     tokenPath.split('.').reduce((current, segment) => {
         if (!isObject(current) || !(segment in current)) throw new Error(`Missing token: ${tokenPath}`)
@@ -38,6 +56,12 @@ const getPath = (value, tokenPath) =>
 
 const aliasPattern = /^\{([^}]+)\}$/
 
+/**
+ * @param {unknown} value
+ * @param {TokenGroup} foundations
+ * @param {string[]} [stack]
+ * @returns {string}
+ */
 const resolveValue = (value, foundations, stack = []) => {
     if (typeof value !== 'string') throw new Error(`Token values must be strings: ${String(value)}`)
     const match = value.match(aliasPattern)
@@ -49,19 +73,21 @@ const resolveValue = (value, foundations, stack = []) => {
     return resolveValue(getPath(foundations, tokenPath), foundations, [...stack, tokenPath])
 }
 
+/** @param {string} tokenPath */
 const cssName = tokenPath =>
     tokenPath
         .replace(/\./g, '-')
         .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
         .toLowerCase()
-const camelName = tokenPath => tokenPath.replace(/[.-]([a-z0-9])/g, (_, character) => character.toUpperCase())
 
+/** @param {string} value */
 const hexToRgb = value => {
     const match = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(value)
     if (!match) return null
     return match.slice(1).map(channel => Number.parseInt(channel, 16))
 }
 
+/** @param {number} p @param {number} q @param {number} hue */
 const hueToRgb = (p, q, hue) => {
     if (hue < 0) hue += 1
     if (hue > 1) hue -= 1
@@ -71,6 +97,7 @@ const hueToRgb = (p, q, hue) => {
     return p
 }
 
+/** @param {string} value */
 const hslToRgb = value => {
     const match = /^hsl\(\s*([\d.]+)(?:deg)?\s+([\d.]+)%\s+([\d.]+)%\s*\)$/i.exec(value)
     if (!match) return null
@@ -90,17 +117,20 @@ const hslToRgb = value => {
     return [hueToRgb(p, q, hue + 1 / 3) * 255, hueToRgb(p, q, hue) * 255, hueToRgb(p, q, hue - 1 / 3) * 255]
 }
 
+/** @param {string} value */
 const colorToRgb = value => {
     const rgb = hexToRgb(value) ?? hslToRgb(value)
     if (!rgb) throw new Error(`Contrast validation requires a hex or hsl color, received: ${value}`)
     return rgb
 }
 
+/** @param {string} value */
 const colorToHex = value =>
     `#${colorToRgb(value)
         .map(channel => Math.round(channel).toString(16).padStart(2, '0'))
         .join('')}`
 
+/** @param {string} value */
 const luminance = value => {
     const channels = colorToRgb(value).map(channel => {
         const normalized = channel / 255
@@ -109,11 +139,13 @@ const luminance = value => {
     return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
 }
 
+/** @param {string} foreground @param {string} background */
 const contrastRatio = (foreground, background) => {
     const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
     return (values[0] + 0.05) / (values[1] + 0.05)
 }
 
+/** @param {TokenSources} sources */
 const generate = ({ foundations, semantic, contrastPairs }) => {
     const flatFoundations = flatten(foundations)
     const flatSemanticColors = flatten(semantic.color)
@@ -183,7 +215,10 @@ const generate = ({ foundations, semantic, contrastPairs }) => {
         ['motion.duration', 'transition-duration'],
         ['motion.easing', 'ease'],
     ]) {
-        const values = group.split('.').reduce((current, segment) => current?.[segment], foundations) ?? {}
+        /** @type {unknown} */
+        let values = foundations
+        for (const segment of group.split('.')) values = isObject(values) ? values[segment] : undefined
+        if (!isObject(values)) continue
         for (const name of Object.keys(values)) {
             // Tailwind escapes decimal scale keys as underscores, independently of CSS token names.
             const themeName = name.replace(/\./g, '_')
@@ -227,6 +262,7 @@ ${typographySource}${typographyClasses}
 
     const colorIdentifiers = Object.keys(flatSemanticColors)
     const foundationIdentifiers = Object.keys(flatFoundations)
+    /** @param {string} prefix */
     const identifiersFor = prefix =>
         foundationIdentifiers.filter(identifier => identifier.startsWith(`${prefix}.`))
     const ts = `// Generated by tools/design-tokens.cjs. Do not edit.
@@ -263,11 +299,26 @@ export const nativeWindowBackgroundColor = '${colorToHex(resolvedSemanticColors[
     }
 }
 
+/** @param {unknown} pair @returns {pair is [string, string]} */
+const isContrastPair = pair =>
+    Array.isArray(pair) && pair.length === 2 && pair.every(token => typeof token === 'string')
+
 const generatedFiles = () => {
     const foundations = readJson(sourceFiles[0])
     const semantic = readJson(sourceFiles[1])
     const contrastPairs = readJson(sourceFiles[2])
-    const output = generate({ foundations, semantic, contrastPairs })
+    if (!isObject(foundations)) throw new Error('Expected a foundation token group')
+    if (!isObject(semantic) || !isObject(semantic.color) || !isObject(semantic.typography)) {
+        throw new Error('Expected semantic color and typography token groups')
+    }
+    if (!Array.isArray(contrastPairs) || !contrastPairs.every(isContrastPair)) {
+        throw new Error('Expected foreground and background token names in each contrast pair')
+    }
+    const output = generate({
+        foundations,
+        semantic: { color: semantic.color, typography: semantic.typography },
+        contrastPairs,
+    })
     return [
         [generatedCssPath, output.css],
         [generatedTsPath, output.ts],
@@ -275,6 +326,7 @@ const generatedFiles = () => {
     ]
 }
 
+/** @param {string} value */
 const normalizeLineEndings = value => value.replace(/\r\n/g, '\n')
 
 const writeGenerated = () => {
@@ -285,7 +337,9 @@ const writeGenerated = () => {
 }
 
 const watchGenerated = () => {
+    /** @type {NodeJS.Timeout | undefined} */
     let timeout
+    /** @param {string} reason */
     const run = reason => {
         clearTimeout(timeout)
         timeout = setTimeout(() => {
@@ -324,8 +378,10 @@ const checkRawColorUsage = () => {
     const sourceRoot = path.join(projectRoot, 'src/app')
     const rawPattern =
         /\b(?:bg|text|border|ring|accent|from|to)-(?:purple|green|neutral|danger|warning|tinted|primary|secondary|submit|blue)-\d+\b/
+    /** @type {string[]} */
     const violations = []
 
+    /** @param {string} directory */
     const visit = directory => {
         for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
             const file = path.join(directory, entry.name)
@@ -353,7 +409,9 @@ const checkRawColorUsage = () => {
 
 const checkStyles = () => {
     const policy = tokenPolicy(fs.readFileSync(generatedCssPath, 'utf8'))
+    /** @type {ReturnType<typeof scanStyleSource>} */
     const diagnostics = []
+    /** @param {string} directory */
     const visit = directory => {
         for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
             const file = path.join(directory, entry.name)

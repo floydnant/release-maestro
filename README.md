@@ -30,10 +30,11 @@ Download the latest installer from [GitHub releases](https://github.com/floydnan
 
 ## Prerequisites
 
-- Node.js (use the version in `.node-version`)
+- Node.js (use the version in [`.node-version`](.node-version))
 - pnpm (install it separately if the command is unavailable)
-- Rust 1.89 or newer (`cargo` and `rustc`) for the metadata-engine sidecar. Development builds only
-  the host architecture; `make dev` does not require `rustup`.
+- Rust (`cargo` and `rustc`) at or above the minimum in
+  [`rust-version`](apps/metadata-engine/Cargo.toml) for the metadata-engine sidecar.
+  Development builds only the host architecture. `make dev` does not require `rustup`.
 - `rustup` for macOS packaging, which builds the sidecar for both Apple Silicon and Intel
 - macOS (required for Apple Mail email import; the app itself builds on all platforms)
 
@@ -46,13 +47,18 @@ make dev
 
 Node.js, pnpm, and Rust are required. Electron downloads its binary on first use, so the first app
 launch or Electron test run needs network access or a populated Electron download cache.
-`.node-version` selects the development and CI Node.js
-version on the supported Node.js 24 LTS line. `package.json` declares the supported range and project
-pnpm release. Use `pnpm` normally; pnpm downloads and runs the project's declared release when necessary.
-If an older pnpm fails to switch versions with `ENOEXEC` on macOS, install the declared release
-with `npm install --global --allow-scripts=pnpm pnpm@12.23.0`, then retry. `make install`
-installs the root package from the lockfile, fetches the locked Rust crates, and installs Playwright
-Chromium with its system dependencies. Linux system dependencies may require sudo. Chromium
+
+[`package.json`](package.json) declares the supported Node.js ranges in `engines.node` and the
+pnpm release in `packageManager`. pnpm normally downloads and runs that release automatically.
+If an older pnpm fails to switch versions with `ENOEXEC` on macOS, run this command from the
+repository root and retry the install.
+
+```bash
+npm install --global --allow-scripts=pnpm "$(node -p 'require("./package.json").packageManager')"
+```
+
+`make install` installs the root package from the lockfile, fetches the locked Rust crates, and
+installs Playwright Chromium with its system dependencies. Linux system dependencies may require sudo. Chromium
 requires an OS supported by the installed Playwright version.
 
 `make dev` builds the host metadata-engine binary and starts the Angular dev server and Electron
@@ -101,6 +107,8 @@ make sbom-release # add an artifact inventory after make package
 its own build output, so it can also run alongside `make dev` in the same worktree.
 
 After installation, run `make agents-check` to validate the agent skills and harness adapters.
+`make typecheck-js` checks repository JavaScript. CI, `make lint`, `make test-tools`, and `make affected` run it.
+
 `make test-tools` runs the repository tools tests and is part of `make test` and `make sure`.
 
 For focused work, use Nx; see the [fast-iteration examples](docs/testing.md#fast-iteration) for file
@@ -141,14 +149,17 @@ For new controls and component updates, follow
 
 ## Projects
 
-Five Nx projects, whose names are not self-explanatory:
+Six Nx projects, each with a `runtime:*` tag:
 
-- **`maestro-electron`** — Electron main process: backend services, the IPC API, the database.
-- **`maestro-renderer`** — Angular frontend: feed UI, library import, audio player, settings.
-- **`maestro-core`** — shared Zod schemas and types. The contract for everything crossing the
-  main/renderer and metadata-engine boundaries.
-- **`metadata-engine`** — Rust sidecar that reads and writes audio file tags.
-- **`maestro-e2e`** — renderer and full-Electron E2E, including packaged-app coverage.
+- **`maestro-electron`**, `runtime:main` — Electron main process: backend services, the IPC API,
+  the database.
+- **`maestro-renderer`**, `runtime:renderer` — Angular frontend: feed UI, library import, audio
+  player, settings.
+- **`maestro-core`**, `runtime:shared` — shared Zod schemas and types. The contract for everything
+  crossing the main/renderer and metadata-engine boundaries.
+- **`metadata-engine`**, `runtime:sidecar` — Rust sidecar that reads and writes audio file tags.
+- **`maestro-e2e`**, `runtime:test` — renderer and full-Electron E2E, including packaged-app coverage.
+- **`eslint-plugin-design-system`**, `runtime:tooling` — renderer class validation and lint rules.
 
 `apple-scripts/` holds the AppleScript that exports mail out of Apple Mail; `drizzle/` holds
 migrations. A project's `project.json` declares its explicit configuration, but Nx can infer
@@ -158,6 +169,18 @@ target inventory.
 Note that the project layout is not the product layout: both product contexts (music library, release
 feed) cut across `maestro-electron`, `maestro-renderer`, and `maestro-core`. See
 [CONTEXT-MAP.md](CONTEXT-MAP.md).
+
+ESLint uses `runtime:*` tags to check imports between workspace projects. The renderer, main process,
+shared contracts and tests can import only shared libraries. Tooling can import only tooling libraries.
+An untagged project cannot import another workspace project. The sidecar tag limits imports to other
+sidecars in ESLint, but the Rust project's lint target runs Clippy alone.
+
+The renderer and main process share contracts through `maestro-core`. Neither imports the other's
+implementation. Shared contracts can use `import type` for Node and Electron but cannot load them
+at runtime. Use quoted paths with standard imports, `import type`, `import()` or `require()` for
+workspace paths and aliases so Nx can check the target. Renderer-local Spartan aliases remain
+supported. Violations fail ESLint.
+Project declarations are lint cache inputs, so changing a runtime tag invalidates cached checks.
 
 ## Building for Distribution
 
@@ -177,9 +200,9 @@ Produces platform-specific distributables in `dist/executables/`:
 | Windows  | NSIS installer (x64) |
 | Linux    | AppImage             |
 
-Merge the release-please PR to publish a version. The release workflow tests and
-builds this commit on all three platforms, then attaches the installers to its
-GitHub release. Dependency changes produce patch bumps.
+Merge the release-please PR to publish a version. Quality runs the packaged Electron and renderer
+E2E suites on the release PR. The release workflow builds the tagged commit on all three platforms
+and attaches the installers to its GitHub release. Dependency changes produce patch bumps.
 See [the release guide](docs/releasing.md) for App setup, commit types,
 and retrying a failed publication.
 

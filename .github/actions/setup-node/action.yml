@@ -2,16 +2,16 @@ name: 'Setup Node dependencies'
 description: 'Set up Node.js and install dependencies with the declared pnpm version.'
 
 inputs:
-    install-command:
-        description: 'Command used to install dependencies.'
+    ignore-scripts:
+        description: 'Stop after the script-free install and dependency policy check.'
         required: false
-        default: 'pnpm install --frozen-lockfile'
+        default: 'false'
 
 runs:
     using: 'composite'
     steps:
         - name: Setup node
-          uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
           with:
               node-version-file: '.node-version'
 
@@ -19,7 +19,7 @@ runs:
           uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
         # Resolve without executing dependency code, then validate the repository policy before the
-        # requested install is allowed to run lifecycle scripts.
+        # full install is allowed to run lifecycle scripts.
         - name: Install policy dependencies
           shell: bash
           run: pnpm install --frozen-lockfile --ignore-scripts
@@ -28,6 +28,7 @@ runs:
           shell: bash
           run: make dependency-policy-check
 
-        - name: Install dependencies
+        - name: Install dependencies with lifecycle scripts
+          if: inputs.ignore-scripts == 'false'
           shell: bash
-          run: ${{ inputs.install-command }}
+          run: pnpm install --frozen-lockfile

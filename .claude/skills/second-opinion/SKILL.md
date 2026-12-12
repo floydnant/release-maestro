@@ -31,8 +31,8 @@ Codex prints its reasoning and a token count around the answer. Report the answe
 
 ## Paired with code-review
 
-If run alongside [code-review](../code-review/SKILL.md), this is a fourth axis. Give it its own heading
-and lead with the harness and model that produced it:
+When paired with [code-review](../code-review/SKILL.md), present the second opinion as an
+independent review. Give it its own heading and lead with the harness and model that produced it:
 
     ## Second opinion
     codex / gpt-6-sol, medium reasoning

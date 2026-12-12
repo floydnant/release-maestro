@@ -71,14 +71,28 @@ describe('MetadataBackendService', () => {
                 type: 'response',
                 id: 'fake',
                 ok: true,
-                result: { protocolVersion: 1, engineVersion: '0.1.0' },
+                result: { protocolVersion: 1, engineVersion: '0.1.0', extractorVersion: '1111111111111111' },
             })
 
             await expect(service.ping()).resolves.toEqual({
                 protocolVersion: 1,
                 engineVersion: '0.1.0',
+                extractorVersion: '1111111111111111',
             })
             expect(sidecar.sendCalls[0]).toEqual({ method: 'ping', params: {} })
+        })
+
+        it('rejects a ping response without a usable extractor version', async () => {
+            sidecar.sendQueue.push({
+                type: 'response',
+                id: 'fake',
+                ok: true,
+                result: { protocolVersion: 1, engineVersion: '0.1.0', extractorVersion: 'invalid' },
+            })
+
+            await expect(service.ping()).rejects.toThrow(
+                'metadata-engine returned an invalid extractor version',
+            )
         })
     })
 
@@ -223,6 +237,27 @@ describe('MetadataBackendService', () => {
     })
 
     describe('prescan', () => {
+        it('reports a lost cancellation acknowledgement when the worker exits', async () => {
+            const controller = new AbortController()
+            const failure = new Error('worker exited')
+            const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+            jest.spyOn(sidecar, 'send').mockRejectedValueOnce(failure)
+            try {
+                const result = firstValueFrom(service.prescan(['/music'], controller.signal))
+                controller.abort()
+                sidecar.finishScan({
+                    type: 'response',
+                    id: 'scan-1',
+                    ok: true,
+                    result: { count: 0, errors: 0 },
+                })
+                await result
+                expect(report).toHaveBeenCalledWith(expect.stringContaining('cancel'), failure)
+            } finally {
+                report.mockRestore()
+            }
+        })
+
         it('streams filesystem fact batches without injecting the artwork cache', async () => {
             const collected = firstValueFrom(service.prescan(['/music'], undefined, 150).pipe(toArray()))
 

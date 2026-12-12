@@ -1,28 +1,44 @@
+/** @typedef {{number: number; isCrossRepository?: boolean; author: {login: string}}} PullRequest */
+/** @typedef {{mode: string; packages: {status: string; name?: string}[]; removedFiles?: string[]}} PublishReport */
+
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { errorMessage } from './errors.mjs'
 import { dependencyInputs } from './remediation.mjs'
 // The Release Maestro CI App appears under one name in commits and another as a PR author.
 const botName = 'release-maestro-ci[bot]'
 const botLogin = 'app/release-maestro-ci'
+/**
+ * @param {string} command
+ * @param {string[]} args
+ */
 const run = (command, args) =>
     execFileSync(command, args, { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 }).trim()
 
 // Publishes the verified remediation in the working tree as a single bot commit on `branch`, and opens or
 // updates its PR. Never overwrites commits a human pushed to the branch.
 // Keep the deps: prefix so release-please lists these fixes under Dependencies.
+/**
+ * @param {string} repo
+ * @param {PublishReport} report
+ * @param {typeof run} runCommand
+ */
 export const publishRemediation = (repo, report, runCommand = run) => {
     if (report.mode !== 'apply') throw new Error('Only applied remediation can be published')
     const branch = 'security/automated-remediation'
     // Besides dependency inputs, a fix may remove the allowance, patch file and tests of a replaced version.
     const inputs = [...dependencyInputs, 'tools/security/exceptions.json', ...(report.removedFiles ?? [])]
+    /** @param {string[]} change */
     const allowed = ([status, path]) =>
         [...dependencyInputs, 'tools/security/exceptions.json'].includes(path) ||
         (status === 'D' && /^(patches|tools\/security-patches)\/[^/]+$/.test(path ?? ''))
     const commitSubject = 'deps: remediate verified security vulnerabilities'
     const legacySubject = 'deps: remediate verified npm vulnerabilities'
     const bodyFile = 'dist/security/remediation-pr.md'
+    /** @param {string[]} args */
     const gh = args => runCommand('gh', args)
+    /** @param {string[]} args */
     const git = args => runCommand('git', args)
 
     // The checkout must still be the main revision that remediation scanned.
@@ -30,6 +46,7 @@ export const publishRemediation = (repo, report, runCommand = run) => {
     if (main !== git(['rev-parse', 'HEAD']))
         throw new Error('main changed during remediation; retry on current main')
 
+    /** @type {PullRequest[]} */
     const prs = JSON.parse(
         gh([
             'pr',
@@ -53,6 +70,7 @@ export const publishRemediation = (repo, report, runCommand = run) => {
 
     // Every commit the branch adds on top of main must be a bot remediation commit that touches only
     // dependency inputs or removes patch files. Anything else is a human edit that a force-push would destroy.
+    /** @param {string} remote */
     const assertOnlyBotCommits = remote => {
         const commits = git(['log', `${main}..${remote}`, '--format=%H\t%an\t%cn\t%s'])
         for (const line of commits.split('\n').filter(Boolean)) {
@@ -74,7 +92,9 @@ export const publishRemediation = (repo, report, runCommand = run) => {
     }
 
     const refs = gh(['api', `repos/${repo}/git/matching-refs/heads/${branch}`])
-    const remote = JSON.parse(refs).find(ref => ref.ref === `refs/heads/${branch}`)?.object.sha
+    /** @type {{ref: string; object: {sha: string}}[]} */
+    const matchingRefs = JSON.parse(refs)
+    const remote = matchingRefs.find(ref => ref.ref === `refs/heads/${branch}`)?.object.sha
     if (remote) {
         git(['fetch', 'origin', branch])
         assertOnlyBotCommits(remote)
@@ -128,7 +148,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
             JSON.parse(readFileSync('dist/security/remediation.json', 'utf8')),
         )
     } catch (error) {
-        console.error(error.message)
+        console.error(errorMessage(error))
         process.exitCode = 1
     }
 }

@@ -52,6 +52,7 @@ intentional convenience summaries.
 - `make sure` formats, lints, builds, unit-tests, and runs development Electron and renderer E2E. It
   also runs `make test-tools` and mutates formatting. Use `make e2e` or `make e2e-renderer` when only
   one E2E layer is relevant.
+- `make typecheck-js` checks repository JavaScript. CI, `make lint`, `make test-tools`, and `make affected` run it.
 - `make test-tools` runs the repository tools suite. `make test` includes it; `make agents-check`
   checks only agent skills and harness adapters.
 - `make security` scans npm and Rust lockfiles against current advisories. `make sbom` generates
@@ -70,6 +71,13 @@ intentional convenience summaries.
 - Never use package scripts directly. Use the Make or Nx commands documented here.
 
 Details in [.agents/skills/verification-loop/SKILL.md](.agents/skills/verification-loop/SKILL.md).
+
+Before placing a bug fix or changing module responsibilities or interfaces, use
+[codebase-design](.agents/skills/codebase-design/SKILL.md#during-implementation).
+For a review with fixes, use [review-loop](.agents/skills/review-loop/SKILL.md).
+
+Extend the suite that owns the behavior and test observable contracts or regressions.
+Keep temporary verification probes in ignored `tmp/`; avoid duplicate coverage and tests that mirror implementation.
 
 ## Code patterns
 
@@ -94,7 +102,10 @@ Details in [.agents/skills/verification-loop/SKILL.md](.agents/skills/verificati
 - Tests: prefer shared fixture files for reusable fixtures; keep fixtures inline only when clearly
   one-off to that spec
 - Pull requests follow [.github/pull_request_template.md](.github/pull_request_template.md).
-  `gh pr create --body` skips the template, so read it and match it by hand
+  Read it before creating or editing a PR body, fill its required parts, and remove placeholders
+  and instructional comments. Supplying a body bypasses automatic template insertion.
+- Attach screenshots and recordings directly to the GitHub PR. Follow
+  [PR evidence](.agents/skills/file-pr/SKILL.md#pr-evidence) to upload them and replace outdated captures.
 - Draft pull requests are only for work that is knowingly not mergeable. When the task is ready to
   hand to a reviewer, open the pull request as ready for review
 
@@ -111,6 +122,9 @@ honor an explicitly requested file destination. Dates in ADRs or maintained refe
 These documents are only worth loading if they still describe the repository. Update them as part of
 the change that invalidates them, not afterwards.
 
+- **Dependency and tool versions** — link to the manifest, lockfile, or configuration that sets
+  the version. Include a number in prose only when it matters to the explanation, such as a
+  compatibility boundary or evidence about a specific release.
 - **A domain concept the glossary doesn't have** — add it to the relevant
   `docs/contexts/*/CONTEXT.md` in the same change that introduces it. A term you had to invent to
   name your work is exactly what the glossary is for. Renaming or retiring a concept means editing

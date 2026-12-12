@@ -29,9 +29,15 @@ Anything a template reads, anything derived synchronously, anything a user actio
 `toObservable()` to enter a pipeline from signal state; `toSignal()` to land the result back where the
 template can read it. State in, stream in the middle, signal out.
 
-The worked example is `pages/feed/feed.component.ts`: paginated infinite scroll as
-`toSignal(toObservable(furthestScrolledIndex).pipe(combineLatestWith(...), mergeScan(...)))`. Read it
-before writing a new pipeline in a component.
+The plain shape is `linkPreviews` in `pages/feed/feed.component.ts`: one source enters with
+`toObservable`, the pipeline fetches and accumulates, and `toSignal` lands the result.
+
+Reach for actions only when several sources change one state. The same component's `feedState` turns
+scrolling, retries and timers into typed actions, merged into
+`toSignal(merge(...actions).pipe(mergeScan(..., 1)))` so one action changes the state at a time. Its
+pure transitions live in `pages/feed/feed-state.ts` and take the clock as an argument. An action
+source that reads that state back (`automaticReload`) needs a stopping rule: here a deadline counts as
+tried once its reload starts, so the loop settles.
 
 **Do not subscribe in order to `set()` a signal.** That is the anti-pattern this rule exists to
 prevent, and it is the most common way the convention gets broken — it reintroduces the imperative

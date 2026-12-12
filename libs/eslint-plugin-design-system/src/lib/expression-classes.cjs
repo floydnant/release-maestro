@@ -2,6 +2,7 @@
  * Pulls the statically knowable class lists out of an Angular expression — `[ngClass]` maps,
  * `[class]` strings, concatenations, conditionals — and flags the parts that only exist at runtime.
  */
+/** @import { AngularExpression } from '../types.js' */
 
 /** @param {AngularExpression|undefined} node */
 function isStringLiteral(node) {

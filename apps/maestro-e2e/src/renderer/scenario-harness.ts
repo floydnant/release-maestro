@@ -5,6 +5,7 @@ import {
     AlbumRow,
     AlbumWindowResult,
     AppSettings,
+    BandcampFan,
     type DesktopApi,
     desktopRequests,
     desktopDebugRequests,
@@ -90,6 +91,7 @@ type ScenarioState = {
             callId: number
             channel: string
             resolve: (value?: unknown) => void
+            reject: (error: Error) => void
         }[]
     >
 }
@@ -111,6 +113,7 @@ declare global {
             lastCall: (channel: string) => IpcCall | undefined
             setHandler: (channel: string, behavior: ScenarioBehavior) => void
             resolvePending: (channel: string, value?: IpcPayload) => void
+            rejectPending: (channel: string, message: string) => void
             resolveAllPending: (channel: string, value?: IpcPayload) => void
             emit: (channel: string, payload?: IpcPayload) => void
             deserialize: (value: ScenarioSerializedValue) => unknown
@@ -155,8 +158,11 @@ const defaultScenario = (): RendererScenario => ({
         'patch-settings': { kind: 'patch-settings' },
         'trigger-email-import': { kind: 'resolve' },
         'load-feed': { kind: 'resolve', value: [] },
+        // No previews: links show their URLs.
+        'load-link-previews': { kind: 'resolve', value: {} },
         'has-feed': { kind: 'resolve', value: false },
         'mark-feed-item-viewed': { kind: 'resolve' },
+        'reload-feed-items': { kind: 'resolve', value: [] },
         'metadata:ping': { kind: 'resolve', value: { ok: true } },
         'metadata:read': { kind: 'resolve', value: null },
         'metadata:write': { kind: 'resolve' },
@@ -168,7 +174,7 @@ const defaultScenario = (): RendererScenario => ({
         'library:pick-folders': { kind: 'resolve', value: null },
         'library:query-songs': {
             kind: 'resolve',
-            value: { rows: [], offset: 0, total: 0 } satisfies SongWindowResult,
+            value: { rows: [], offset: 0, total: 0, metadata: { discGroups: [] } } satisfies SongWindowResult,
         },
         'library:describe-song-filter': {
             kind: 'resolve',
@@ -242,13 +248,17 @@ export const scenarioBuilder = (scenario: Partial<RendererScenario> = {}) => {
          * library far larger than the rows it hands over, and assert that scrolling
          * asks for a *different* window rather than that the fake windowed correctly.
          */
-        songs(rows: SongRow[], options: { total?: number; offset?: number } = {}) {
+        songs(
+            rows: SongRow[],
+            options: Partial<Pick<SongWindowResult, 'total' | 'offset' | 'metadata'>> = {},
+        ) {
             current.handlers['library:query-songs'] = {
                 kind: 'resolve',
                 value: {
                     rows,
                     offset: options.offset ?? 0,
                     total: options.total ?? rows.length,
+                    metadata: options.metadata ?? { discGroups: [] },
                 } satisfies SongWindowResult,
             }
             return this
@@ -322,6 +332,7 @@ export const scenarioBuilder = (scenario: Partial<RendererScenario> = {}) => {
 export const createHydratedRelease = (overrides: Partial<HydratedFeedItem> = {}): HydratedFeedItem => ({
     id: 'release-1',
     type: 'BANDCAMP.TRALBUM',
+    sourceType: 'EMAIL.BANDCAMP_NEW_RELEASE',
     error: null,
     data: {
         releaseUrl: 'https://example.bandcamp.com/album/gecko',
@@ -329,6 +340,7 @@ export const createHydratedRelease = (overrides: Partial<HydratedFeedItem> = {})
         emailReceivedAt: new Date('2026-06-20T10:00:00.000Z'),
         isEmailRead: false,
         emailId: 'email-1',
+        fans: [],
         releaseName: 'Gecko',
         band: {
             name: 'Shiva Chandra',
@@ -343,6 +355,7 @@ export const createHydratedRelease = (overrides: Partial<HydratedFeedItem> = {})
         links: [],
         unsubscribeUrl: null,
         unsubscribeText: '',
+        announcedTrackIndex: null,
         imageUrl: coverArtDataUrl('gecko'),
         iframeUrl: null,
         tracks: [
@@ -354,9 +367,21 @@ export const createHydratedRelease = (overrides: Partial<HydratedFeedItem> = {})
                 titleLink: null,
                 albumPreorder: false,
                 streamUrl: audioFixtureUrl,
+                fans: [],
             },
         ],
     },
+    ...overrides,
+})
+
+/**
+ * A Bandcamp fan with a stand-in profile photo. Pass `imageUrl: null` for a fan without one, or a URL
+ * that fails to load to exercise the initials fallback.
+ */
+export const createBandcampFan = (name: string, overrides: Partial<BandcampFan> = {}): BandcampFan => ({
+    name,
+    profileUrl: `https://bandcamp.com/${name.toLowerCase().replace(/[^a-z0-9]+/g, '')}`,
+    imageUrl: coverArtDataUrl(`fan ${name}`),
     ...overrides,
 })
 
@@ -379,6 +404,7 @@ export const createSongRow = (overrides: Partial<SongRow> = {}): SongRow => {
         albumId: 'album-1',
         albumTitle: 'Daybreak',
         trackNumber: 1,
+        discNumber: null,
         genreText: 'Ambient',
         genres: [{ id: 'genre-1', name: 'Ambient' }],
         recordLabelId: 'label-1',
@@ -494,6 +520,7 @@ export const createAlbumDetail = (overrides: Partial<AlbumDetail> = {}): AlbumDe
     recordLabelId: 'label-1',
     recordLabelText: 'Kosmische',
     songCount: 2,
+    trackTotal: null,
     totalDuration: 617,
     genres: [{ id: 'genre-1', name: 'Ambient' }],
     ...overrides,
@@ -645,6 +672,13 @@ export class RendererScenarioController {
         )
     }
 
+    rejectPending(channel: MainIpcChannel, message: string): Promise<void> {
+        return this.page.evaluate(
+            args => window.__maestroScenario.rejectPending(args.channel, args.message),
+            { channel, message },
+        )
+    }
+
     /**
      * Resolve every outstanding call on a channel with the same value.
      *
@@ -734,6 +768,7 @@ export const songCatalogResponder =
             }),
             offset,
             total,
+            metadata: { discGroups: [] },
         }
     }
 
@@ -840,8 +875,8 @@ export const createRendererScenario = async (
                     .then(parseScenarioValue)
             }
 
-            return new Promise(resolve => {
-                const pendingCall = { callId: call.id, channel, resolve }
+            return new Promise((resolve, reject) => {
+                const pendingCall = { callId: call.id, channel, resolve, reject }
                 state.pending[channel] = [...(state.pending[channel] ?? []), pendingCall]
             })
         }
@@ -896,6 +931,9 @@ export const createRendererScenario = async (
             },
             resolvePending: (channel, value) => {
                 settlePending(channel, pendingCall => pendingCall.resolve(value))
+            },
+            rejectPending: (channel, message) => {
+                settlePending(channel, pendingCall => pendingCall.reject(new Error(message)))
             },
             resolveAllPending: (channel, value) => {
                 const pending = state.pending[channel] ?? []

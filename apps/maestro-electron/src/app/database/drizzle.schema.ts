@@ -1,4 +1,5 @@
 import { EmailVendor, type ExternalRefs } from '@release-maestro/core'
+import { sql } from 'drizzle-orm'
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 export type { ExternalRefs } from '@release-maestro/core'
@@ -52,6 +53,8 @@ export const feedItemsTable = sqliteTable(
         id: text('id').primaryKey(),
         ingestedAt: integer('ingested_at', { mode: 'timestamp' }).notNull(),
         eventDate: integer('event_date', { mode: 'timestamp' }).notNull(),
+        /** The newest event covered by a merge may be later than the email the item still shows. */
+        latestMergedEventAt: integer('latest_merged_event_at', { mode: 'timestamp' }),
         isSnoozed: integer('is_snoozed', { mode: 'boolean' }).notNull(),
         lastViewedAt: integer('last_viewed_at', { mode: 'timestamp' }),
         type: text('type').notNull(),
@@ -60,6 +63,61 @@ export const feedItemsTable = sqliteTable(
         source: text('source', { mode: 'json' }).notNull(),
     },
     table => [uniqueIndex('feed_item_type_dedupe_identifier_key').on(table.type, table.dedupeIdentifier)],
+)
+
+/**
+ * The normalized release URLs each feed item answers to: its own release, its announcement, and
+ * every URL bought through it. Each URL belongs to one item. Import finds an existing item through
+ * these rows, and purchases reach their item through them.
+ */
+export const feedReleaseUrlsTable = sqliteTable(
+    'feed_release_urls',
+    {
+        url: text('url').primaryKey(),
+        /** The Bandcamp page a custom address redirected to, which may have a different track slug. */
+        bandcampUrl: text('bandcamp_url'),
+        feedItemId: text('feed_item_id')
+            .notNull()
+            .references(() => feedItemsTable.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+    },
+    table => [index('feed_release_urls_feed_item_id_idx').on(table.feedItemId)],
+)
+
+/** A Bandcamp listener named in a purchase notification, identified by their profile URL. */
+export const feedFansTable = sqliteTable(
+    'feed_fans',
+    {
+        id: text('id').primaryKey(),
+        profileUrl: text('profile_url').notNull(),
+        name: text('name').notNull(),
+        imageUrl: text('image_url'),
+        /** Photos can be absent, so the latest photo and name may come from different emails. */
+        imageReportedAt: integer('image_reported_at', { mode: 'timestamp' }),
+        reportedAt: integer('reported_at', { mode: 'timestamp' })
+            .notNull()
+            .default(sql`0`),
+    },
+    table => [uniqueIndex('feed_fans_profile_url_key').on(table.profileUrl)],
+)
+
+/** A fan bought an album or a track. Each pair is stored once, however many notifications report it. */
+export const feedPurchasesTable = sqliteTable(
+    'feed_purchases',
+    {
+        fanId: text('fan_id')
+            .notNull()
+            .references(() => feedFansTable.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+        /** The normalized URL that was bought; `feed_release_urls` names its feed item. */
+        boughtUrl: text('bought_url').notNull(),
+        /** The title the notification gave the purchase, kept for listings without the release page. */
+        boughtTitle: text('bought_title'),
+        /** When the first notification reporting this purchase was received. */
+        firstReportedAt: integer('first_reported_at', { mode: 'timestamp' }).notNull(),
+    },
+    table => [
+        primaryKey({ columns: [table.fanId, table.boughtUrl] }),
+        index('feed_purchases_bought_url_idx').on(table.boughtUrl),
+    ],
 )
 
 export const feedItemHistoryEntriesTable = sqliteTable('feed_item_history_entries', {
@@ -173,8 +231,19 @@ export const songsTable = sqliteTable(
         modifiedAt: integer('modified_at', { mode: 'timestamp_ms' }).notNull(),
         createdAt: integer('created_at', { mode: 'timestamp_ms' }),
         addedAt: integer('added_at', { mode: 'timestamp_ms' }),
+        /** First observation of the path, independent of Added. Null means unknown. */
+        firstSeenAt: integer('first_seen_at', { mode: 'timestamp_ms' }),
+        /** First observation of this fingerprint since the last successful read. */
+        fingerprintSeenAt: integer('fingerprint_seen_at', { mode: 'timestamp_ms' }),
+        /** Discovery time of replacement bytes, confirmed by a later successful read. */
+        replacedAt: integer('replaced_at', { mode: 'timestamp_ms' }),
+        /** Includes successful probes of originals outside the configured folders. */
+        lastAvailableAt: integer('last_available_at', { mode: 'timestamp_ms' })
+            .notNull()
+            .default(sql`0`),
         fileFingerprint: text('file_fingerprint').notNull(),
         scannedFileFingerprint: text('scanned_file_fingerprint'),
+        coverNeedsRefresh: integer('cover_retry_pending', { mode: 'boolean' }).notNull().default(false),
         present: integer('present', { mode: 'boolean' }).notNull().default(true),
         lastSeenAt: integer('last_seen_at', { mode: 'timestamp_ms' }).notNull(),
         lastScannedAt: integer('last_scanned_at', { mode: 'timestamp_ms' }),
@@ -195,6 +264,9 @@ export const songsTable = sqliteTable(
         catalogNumber: text('catalog_number'),
         year: integer('year'),
         trackNumber: integer('track_number'),
+        discNumber: integer('disc_number'),
+        discTotal: integer('disc_total'),
+        trackTotal: integer('track_total'),
         comment: text('comment'),
         musicalKey: text('musical_key'),
         bpm: real('bpm'),
@@ -213,12 +285,21 @@ export const songsTable = sqliteTable(
         codec: text('codec'),
 
         metadataHash: text('metadata_hash'),
+        contentHash: text('content_hash'),
+        // A proven rename whose identity merge is waiting for a complete scan.
+        moveOriginId: text('move_origin_id'),
+        /** A cancelled scan left possible coexistence with a copy unchecked. */
+        lastUnverifiedAt: integer('last_unverified_at', { mode: 'timestamp_ms' }),
+        /** Last extracted values, separate from references retained through a move. */
+        tagExternalRefs: text('tag_external_refs', { mode: 'json' }).$type<ExternalRefs>(),
         /**
          * Which revision of the normaliser produced this row's derived columns. Null
          * for rows written before the column existed, which is why a version mismatch
          * and a null both mean "re-read this file" — see `NORMALIZER_VERSION`.
          */
         normalizerVersion: integer('normalizer_version'),
+        /** Revision of the Rust tag extractor that produced this row. Null means re-read. */
+        extractorVersion: text('extractor_version'),
         externalRefs: text('external_refs', { mode: 'json' }).$type<ExternalRefs>().notNull().default({}),
         albumId: text('album_id').references(() => albumsTable.id, {
             onDelete: 'set null',
@@ -229,6 +310,9 @@ export const songsTable = sqliteTable(
         uniqueIndex('songs_path_key').on(table.path),
         index('songs_present_idx').on(table.present),
         index('songs_file_fingerprint_idx').on(table.fileFingerprint),
+        index('songs_content_hash_size_idx').on(table.contentHash, table.size),
+        index('songs_size_idx').on(table.size),
+        index('songs_move_origin_idx').on(table.moveOriginId),
         index('songs_album_id_idx').on(table.albumId),
 
         // One index per sortable browse column. Browse queries move windows through an
@@ -252,11 +336,9 @@ export const songsTable = sqliteTable(
         index('songs_added_at_idx').on(table.addedAt, table.id),
         index('songs_track_number_idx').on(table.trackNumber, table.id),
 
-        // The album detail page's track list: `WHERE album_id = ? ORDER BY
-        // track_number, id`. `songs_track_number_idx` alone cannot serve it — the
-        // equality on `album_id` has to be the index's leading column, or SQLite
-        // filters by album and then sorts what is left in a temp B-tree.
+        // Album detail uses disc order only when the tags establish multiple discs.
         index('songs_album_id_track_number_idx').on(table.albumId, table.trackNumber, table.id),
+        index('songs_album_disc_track_idx').on(table.albumId, table.discNumber, table.trackNumber, table.id),
     ],
 )
 

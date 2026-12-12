@@ -85,8 +85,8 @@ export const fileFingerprint = (fact: PrescanFileFact): string =>
  * Deliberately hashes the *raw* year, and must keep doing so.
  *
  * This key is stored under a unique index and is how an album is found again on the
- * next scan. Changing what goes into it re-keys every album already in the database,
- * orphaning their songs instead of updating them. Swapping in the derived year would
+ * next scan. Changing what goes into it moves songs between album identities and
+ * invalidates links to albums left empty by those moves. Swapping in the derived year would
  * also gain nothing: `date` is already part of the key and the derived year is read
  * out of `date`, so it adds no way to tell two albums apart.
  */
@@ -101,12 +101,12 @@ export const albumIdentityKey = (metadata: SongMetadata): string =>
     })
 
 /**
- * A digest of the tag as it was read. Written to `songs.metadata_hash` and, today,
- * never read back — nothing branches on it.
+ * A digest of the tag as it was read, including the resolved artwork location.
+ * Move matching uses content hashes or persisted tag fields instead.
  *
  * In particular it is **not** what decides whether a file is re-read. That is the file
- * fingerprint, plus {@link NORMALIZER_VERSION} for changes on our side. Adding derived
- * values here would not change that, and would not tell two tags apart either: every
+ * fingerprint, plus {@link NORMALIZER_VERSION} and the Rust extractor revision for
+ * changes on our side. Adding derived values here would not change that. Every
  * derivation in this module is a pure function of fields already hashed below.
  */
 export const metadataHash = (metadata: SongMetadata): string =>
@@ -128,6 +128,9 @@ export const metadataHash = (metadata: SongMetadata): string =>
         energy: normalizeDisplayText(metadata.energy),
         title: normalizeDisplayText(metadata.title),
         track: metadata.track,
+        discNumber: metadata.discNumber,
+        discTotal: metadata.discTotal,
+        trackTotal: metadata.trackTotal,
         year: metadata.year,
         externalRefs: extractExternalRefs(metadata.extraMetadata, metadata.comment),
     })
@@ -176,6 +179,16 @@ export const mergeExternalRefs = (refsList: (ExternalRefs | undefined)[]): Exter
         }
     }
     return merged
+}
+
+// Refresh file tags without losing stored-only references, even when both share a key.
+export const storedExternalRefs = (refs: ExternalRefs, tags: ExternalRefs): ExternalRefs => {
+    const stored: ExternalRefs = {}
+    for (const key of Object.values(ExternalRefKeys)) {
+        const values = refs[key]?.filter(value => !tags[key]?.includes(value))
+        if (values?.length) stored[key] = values
+    }
+    return stored
 }
 
 export const relevantExternalRefsMap = {

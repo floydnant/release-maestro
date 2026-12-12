@@ -52,11 +52,18 @@ export class SidecarProcessService {
             if (text) console.error(`[metadata-engine] ${text}`)
         })
 
+        // A write to a closed pipe also emits an error on stdin, independently of its callback.
+        child.stdin.on('error', error => {
+            if (this.process !== child) return
+            this.handleExit(child, error)
+            child.kill()
+        })
         child.on('error', error =>
-            this.handleExit(new Error(`metadata-engine failed to start: ${error.message}`)),
+            this.handleExit(child, new Error(`metadata-engine failed to start: ${error.message}`)),
         )
         child.on('exit', (code, signal) => {
             this.handleExit(
+                child,
                 new Error(`metadata-engine exited (code=${code ?? 'null'}, signal=${signal ?? 'null'})`),
             )
         })
@@ -89,7 +96,8 @@ export class SidecarProcessService {
         }
     }
 
-    private handleExit(error: Error): void {
+    private handleExit(child: ChildProcessWithoutNullStreams, error: Error): void {
+        if (this.process !== child) return
         this.readline?.close()
         this.readline = null
         this.process = null
@@ -143,17 +151,13 @@ export class SidecarProcessService {
     }
 
     stop(): void {
-        this.readline?.close()
-        this.readline = null
-        for (const [, pending] of this.pending) {
-            pending.reject(new Error('metadata-engine is shutting down'))
-        }
-        this.pending.clear()
+        const child = this.process
+        if (!child) return
+        this.handleExit(child, new Error('metadata-engine is shutting down'))
 
         // Closing stdin lets the worker drain and exit cleanly.
-        this.process?.stdin.end()
-        this.process?.kill()
-        this.process = null
+        child.stdin.end()
+        child.kill()
     }
 
     [PROVIDER_DESTROY](): void {

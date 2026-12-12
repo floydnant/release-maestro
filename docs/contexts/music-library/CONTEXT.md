@@ -53,20 +53,95 @@ new, changed, or unchanged. Called _prescan_ at the metadata-engine boundary.
 _Avoid_: crawl, walk, indexing
 
 **Deep read**:
-The second scan phase. Reads full tags and cover art for the files that need it. Its queue comes from
-a fingerprint mismatch in the database, not from the discovery tallies — which is what makes an
-interrupted scan resumable.
+The second scan phase. Reads full tags and cover art for files seen by the current discovery that
+still need metadata. A changed fingerprint, missing content hash, changed metadata revision, or
+missing or empty cover queues a read, including work left unfinished by an earlier scan.
+A read selected solely for artwork repair counts as an import but leaves the startup track update count unchanged.
+Cover refresh state persists until a successful read and does not discard the song's audio identity.
+
+An artwork cache failure preserves successfully read tags and the content hash. The song keeps
+its cover retry pending; the scan reports the failed cache path separately from audio read failures.
 _Avoid_: full scan, tag scan
 
+**Metadata revision**:
+The version of the extractor and normalizer rules that last read a song. A changed revision means
+unchanged audio may contain information the app could not previously extract or normalize.
+
+**Metadata refresh**:
+A deep read of unchanged audio after the metadata revision changes. It updates the song's metadata
+while preserving its identity and Added date. Failed reads remain pending for the next scan that sees
+the file. The scan reports refreshes separately from files changed on disk.
+
+**Unused catalog entity**:
+An album, artist, genre, record label, or raw name with no remaining catalog references. Completed
+scans remove these entities after metadata updates. Missing songs retain their references, and
+user-confirmed raw-name resolutions remain even without songs.
+
 **Reconciliation**:
-Marking songs absent (`present = false`) when discovery did not see them. Skipped when the scan was
-cancelled, since a cancelled discovery has not seen every file — see ADR 0003.
+Matching moved songs to their existing identity, then marking songs absent (`present = false`) when
+discovery did not see them. Runs after deep read. Move application and absence marking stop when the scan was cancelled or discovery
+reported errors, see ADR 0003. Read failures defer moves when they could hide another matching file.
+A different discovered size or a valid different content hash can prove a read failure unrelated. Successful
+probes still retain proof that excluded originals coexist with copies, even on failed or cancelled scans.
+An absent file beneath a dangling directory symlink does not prove a move, even when its library
+folder is no longer configured. Ancestor availability must be established before transferring identity.
 _Avoid_: pruning, cleanup, deletion
 
+**Moved song**:
+A previously imported file discovered at a different path, including a renamed file. A unique match
+keeps the original song ID, Added date, stored external references, and dismissed normalization issues.
+Each read records which references came from tags so a later refresh can replace those values and
+keep the other references, including distinct values under the same key.
+It is reported as changed, including moves repaired on retry. Unchanged rescans can also repair a
+unique missing/present pair left by an earlier interrupted scan with known discovery history.
+Unavailable source volumes do not prove a move, even after their folders leave settings. The app
+recognizes standard external-volume roots; custom Unix mount locations need additional volume
+evidence to distinguish disconnection from path removal.
+
+**Content hash**:
+A SHA-256 digest of all file bytes, read by the metadata engine during deep read. It identifies
+byte-identical files independently of their paths and filesystem timestamps. It differs from the
+file fingerprint, which includes the path and decides whether another deep read is needed.
+Existing reachable songs receive a content hash on their next scan. Older missing songs can match
+unique stored tags, audio properties, and size. Fields their historical extraction could not populate
+do not supply identity evidence. Artwork paths and user-added external references are excluded.
+This fallback is an inference, not proof of equal audio bytes. Untagged legacy songs need a scan at
+their original location before content matching is possible. Competing legacy and hash matches
+leave the songs separate. Matching tags cannot override conflicting hashes or narrow a group of copies.
+
+Move matching requires one original identity and exactly one seen path with the matching identity. The
+destination must have first appeared after the original was last confirmed available. These scan
+timestamps are separate from the Added date. When a hash confirms a replacement at a known path,
+the scan uses the first observation of this fingerprint since the last successful read. This covers
+failed reads and replacements that keep the same size and modification time. If both paths were
+observed with those same facts between reads, a copy could already have existed. The scan keeps
+the rows separate in that case. A replacement still counts as an existing path. A move onto it keeps
+the original recording’s references and dismissals separate from the displaced recording’s.
+
+First discovery is unknown for pre-upgrade rows, so those rows cannot act as destinations in
+automatic matching until the app observes a change of content. Their future moves still match
+newly discovered destinations. Existing legacy duplicates remain separate because past coexistence
+cannot be reconstructed.
+Availability includes discovery and successful probes
+of excluded originals, so known copies stay distinct after either disappears. The original directory
+entry must no longer exist. Originals under known unavailable folders retain their identity, since
+absence there cannot distinguish a move from a backup copy. Case-only renames resolve to the destination and also count as moves. Known copies, ambiguous matches, changed bytes with known hashes, and inconclusive
+filesystem errors retain separate rows. Moving and editing tags together is not a byte-identical move.
+
+**Pending move**:
+A unique rename confirmed by an absent original directory entry, waiting for a complete scan before
+identity merging. The destination stores the original song ID. Later renames and returns to the
+original path can reuse that evidence after a failed scan. All intermediate paths must be absent
+before merging. Observed coexistence or changed bytes discard the pending relationship. Cancellation
+stops new probes. If cancellation prevents a coexistence check, a later absence cannot prove that
+the unchecked original was already gone when the destination appeared.
+A discovered path that never completes a metadata read has no identity evidence. Its missing
+discovery row remains separate if the file moves again before a successful read.
+
 **Missing**:
-A song in the database whose file was not seen by the last complete discovery. `present` means "the
-app can reach this file now", not "this file exists somewhere" — so tracks on an unplugged drive are
-missing. Missing songs are retained, not deleted, and come back on the next scan that reaches them.
+A song marked absent during reconciliation because the scan did not see its file. Cancelling
+after discovery still skips absence marking. Tracks on an unplugged drive become missing after
+a completed scan and return when a later scan reaches them. The app keeps their catalog rows.
 
 **Unavailable folder**:
 A configured folder the scan could not reach. Dropped from the walk; its tracks go missing. Reported
@@ -77,8 +152,9 @@ The one-shot summary produced when a scan ends, carrying the outcome (`completed
 `failed`) and the final tallies. Every non-idle scan produces exactly one.
 
 **Failure stage**:
-Whether a per-file failure happened in `discovery` or `read`. Kept distinct because the two mean
-different things — an unreadable folder is not a broken tag.
+Whether a failure happened in `discovery`, an audio `read`, or the artwork `cover` cache. Discovery
+and read counts refer to files. Cover counts refer to distinct cache paths shared by songs, and do
+not count as failed audio imports.
 
 **Normalization issue**:
 A suspicious or malformed tag value found on a song during ingest (wrong-looking field, embedded
@@ -87,8 +163,10 @@ reports the number of _distinct songs_ with open issues, not the number of issue
 _Avoid_: tag error, validation error — those mean read failures
 
 **Album preview**:
-A deduped album cover streamed to the renderer during a scan for the import mosaic. The scanner
-dedupes by cover path. The renderer dedupes by the URL issued for that path during the app launch.
+An album cover streamed to the renderer during a scan for the import mosaic. The scanner dedupes by
+display path. Identical embedded artwork shares a cache path. Folder images at different paths
+produce separate previews, even if they have the same bytes. The renderer dedupes by the URL issued
+for each display path during the app launch.
 
 ### Catalog
 
@@ -102,12 +180,13 @@ match".
 "song" universally names one thing. So code takes the unambiguous word and the UI takes the one users
 actually say. The same register split as _record label_ and as _discovery_, which is _prescan_ at the
 metadata-engine boundary.
-_Avoid_: `track` in any identifier; file, item, entry as synonyms for song
+_Avoid_: `track` in identifiers except the tagged `trackNumber` and `trackTotal`; file, item, entry as synonyms for song
 
-**Track number** is the deliberate exception and stays `trackNumber` in code: it names a position on an
-album, not a song. Do not "correct" it to `songNumber`.
+**Track number** and **track total** are deliberate exceptions: `trackNumber` names a tagged position,
+and a file's `trackTotal` names its tagged total for one disc; an album's total is derived. Counts of library rows use `songCount`.
+Do not rename the tag fields to `songNumber` or `songTotal`.
 
-It is **always the tag and never a position in a list**. A file with no track number is `null`, and
+The track number is **always the tag and never a position in a list**. A file with no track number is `null`, and
 stays `null`.
 
 **External reference**:
@@ -116,6 +195,22 @@ in an external catalog. A song retains every recognized reference found on its f
 also retain references relevant to their entity type. Artist references come from the song
 and album credits that resolve to that artist.
 _Avoid_: fingerprint, external match, verified identity
+
+**Disc number**:
+The tagged disc position of a song within an album. When an album has disc sections, track-number order groups tracks by disc first. Other
+track lists sort by track number alone. A missing disc number stays `null`; the app does not infer one from file order.
+
+**Disc total** / **track total**:
+A file's tagged disc count and track count on one disc. Zero values mean unknown. An album's track
+total is derived from these tags. A single disc uses the largest tagged total; multiple discs sum
+known per-disc totals only when every declared disc has one, including any gaps below the highest
+numbered disc. Unassigned songs make that sum unknown, since they may belong to a numbered disc.
+A declared disc with no imported songs keeps the album total unknown.
+
+**Disc section**:
+A contiguous group of tracks from one tagged disc in an album track list. Multidisc evidence is a
+numbered disc beyond one or a tagged disc total beyond one. Untagged tracks remain an unknown group;
+untagged tracks mixed with disc one alone do not establish a second disc.
 
 **Album**:
 A group of songs issued together. **One word in code and in copy alike** — `albums`, `albumId`,
@@ -131,6 +226,27 @@ The cost, stated so it is not rediscovered as a bug: an album is not always an a
 be an EP, a single or a compilation, and "release" covered those where "album" strains. The library
 does not distinguish them yet; when a `releaseType` attribute lands, the copy can say _EP_ or _single_
 where it knows, which is a better answer than a vaguer word everywhere.
+
+Album fields come from the songs' normalized tags. The identity key groups songs by album title,
+album artist, record label, catalog number, date, and the explicit year tag. The displayed year falls
+back to the leading year in the date. Different identity values mean different albums, even when
+only one song was retagged. A rescan moves that song alone, keeps its song ID, and deletes its old
+album at scan completion if no members remain. Temporary gaps during a swap preserve the album ID. Missing songs remain members. Links to deleted albums
+resolve to no album; the scanner does not guess that similarly named albums should merge.
+
+An album retains the union of its members' resolved album-artist credits, including missing members.
+Whitespace-equivalent raw aliases can carry different confirmed resolutions; each resolved artist
+is linked once, in stable credit order. Rereading another member does not overwrite those links.
+
+Cover art is per song. An album prefers artwork from reachable members, choosing the most common
+stored cover path and breaking ties by path. Identical folder images at distinct paths count separately. If no reachable member has artwork, it uses
+retained artwork from missing members by the same rule. The choice is independent of read order.
+Artwork differences are valid and produce no normalization issue. An album's date added is
+recomputed when a song joins or leaves it.
+
+Track browsing displays, sorts, and filters the song's record label. Its linked record-label entity
+is resolved from that same text, including for songs without an album. Album browsing uses the
+album's record label. Neither view replaces the stored song tags with a majority or last-read value.
 
 **Release** now belongs to the [release feed](../release-feed/CONTEXT.md) and to nothing here. The two
 were the same real-world concept modelled twice — the library's _inferred_ from tags on files the user
@@ -168,8 +284,8 @@ songs on albums credited to the artist through `album_artists`. Track and album 
 separate credit rules. A range does not claim the artist worked in every intervening year. With no
 tagged year, the UI says "Years unknown".
 
-A record label's years active are the earliest and latest non-null year among its albums and the
-songs on them.
+A record label's years active are the earliest and latest non-null year among its albums and songs
+carrying its record-label tag.
 
 **Released on record labels**:
 The distinct record labels of albums credited to an artist through `album_artists`. An album where
@@ -191,9 +307,11 @@ Nothing in the triage or Linear sense of "label" belongs to this context.
 
 **Record label membership**:
 An album belongs to a record label through `albums.recordLabelId`, never through `recordLabelText`.
-A song belongs through its album. The record label's artists are the album artists of its albums
-plus the artists credited on songs of those albums, each counted once, including through missing
-songs. An album artist with no song credit there opens their albums on that record label rather than
+A song belongs through its own `recordLabelText`, matched to the record label's name. This includes
+songs without albums and songs whose tags disagree with their album. Song counts and song years
+use that same membership. The record label's artists are the album artists of its albums plus the
+artists credited on its songs, each counted once, including through missing songs.
+An album artist with no song credit there opens their albums on that record label rather than
 its tracks.
 _Avoid_: label roster, signed artists
 
@@ -212,7 +330,8 @@ _Avoid_: genre substring, genre tag match
 
 **Related to a genre**:
 Artists credited on songs with that genre membership, albums containing those songs, and record labels
-of those albums. Each entity is counted once, including relationships through missing songs.
+resolved from those songs' record-label tags. Each entity is counted once, including relationships
+through missing songs and record labels on songs without an album.
 _Avoid_: similar genres, recommendations, album-artist membership
 
 ## Browsing

@@ -33,14 +33,21 @@ export interface FileInfo {
  * sub-objects would be a follow-up improvement, not part of this migration.
  */
 export interface SongMetadata {
+    /** SHA-256 of the complete file bytes, independent of its path and timestamps. */
+    contentHash: string
     title: string
     artist: string | null
     albumTitle: string | null
     albumArtist: string | null
     /** Absolute filesystem path to cached/extracted cover art, or null. */
     coverPath: string | null
+    /** Cache write failed; tags and contentHash remain valid. The cover needs retry. */
+    coverError?: { path: string; message: string }
     year: number | null
     track: number | null
+    discNumber: number | null
+    discTotal: number | null
+    trackTotal: number | null
     genre: string | null
     label: string | null
     catalogNumber: string | null
@@ -167,6 +174,7 @@ export type MetadataWorkerMessage = MetadataResponse | MetadataEvent
 export interface PingResult {
     protocolVersion: number
     engineVersion: string
+    extractorVersion: string
 }
 
 export interface ReadFileParams {

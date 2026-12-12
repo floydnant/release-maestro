@@ -46,9 +46,10 @@ attestations when available. Keep the installer compatible with the selected rel
 
 Run `make security` against the updated lockfiles. Fix findings within the requested scope and remove
 exceptions for findings no longer present. Review dependency overrides and remove them when upstream
-versions include the fixes. Keep the exception count and tooling instructions in `docs/security.md`
-current. Report remaining blocking findings and expired exceptions with their package versions,
-advisory IDs, and available fixes. Risk acceptance and exception extensions require an explicit
+versions include the fixes. In `docs/security.md`, document tooling changes and patch limitations.
+Link to the manifests and [exception file](../../../tools/security/exceptions.json) for current
+versions and allowances. Report remaining blocking findings and expired exceptions with their
+package versions, advisory IDs, and available fixes. Risk acceptance and exception extensions require an explicit
 maintainer decision, except patch-bound allowance renewals under the
 [security-automation](../security-automation/SKILL.md) lifecycle. Do not regenerate the baseline or
 extend expiry dates to make the scan pass.

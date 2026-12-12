@@ -18,8 +18,9 @@ the pushed stream and the pulled `library:get-scan-status` seed can race freely 
 never regresses to stale state.
 
 Only the mosaic album covers are delta-shaped (`newAlbums`), because they accumulate without bound;
-the scanner dedupes by cover path, and the renderer dedupes by the URL issued for that path during
-the app launch. Both sides retain
+the scanner dedupes by display path. Embedded artwork uses a content-addressed cache path and folder
+artwork keeps its original path. The renderer dedupes by the URL issued for that path during the app
+launch, so replaying a preview is idempotent. Both sides retain
 just a bounded tail of the previews — the mosaic samples the recent window near the scan cursor
 anyway, so a whole library's worth of covers would be dead weight in memory.
 
@@ -30,3 +31,9 @@ anyway, so a whole library's worth of covers would be dead weight in memory.
 - Scan state persists to its own `conf` file under the _data_ dir, not the config dir: it is derived
   state that belongs with the database, and its own file keeps it out of reach of a renderer
   `set-settings` that replaces the whole settings store.
+- `LibraryBackendService` reports discovery and read outcomes to
+  `LibraryBackendRepository.reconcileScan`. That operation owns availability evidence, pending moves,
+  filesystem proof, identity merges, and absence marking, and returns classification adjustments.
+  Candidate rows and merge ordering stay private. Filesystem comparison is replaceable for tests;
+  production and tests use the same reconciliation operation. Scan serialization also keeps another
+  scan from changing these rows while filesystem probes await.

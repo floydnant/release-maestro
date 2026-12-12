@@ -2,7 +2,12 @@ import type { WebContents } from 'electron'
 import { z } from 'zod'
 import { appSettingsPatchSchema, appSettingsSchema, type AppSettings } from '../schemas/app-settings.schema'
 import { emailImportTriggerSchema, type EmailImportProgressUpdate } from '../schemas/email.schema'
-import { bandcampTralbumFeedItem, MAX_FEED_PAGE_SIZE, type HydratedFeedItem } from '../schemas/feed.schema'
+import {
+    feedItemViewSchema,
+    MAX_FEED_PAGE_SIZE,
+    reloadFeedItemsRequestSchema,
+    type HydratedFeedItem,
+} from '../schemas/feed.schema'
 import {
     albumFilterSchema,
     albumQuerySchema,
@@ -33,6 +38,7 @@ import {
     type LibraryScanStatus,
     type LibraryScanStatusEvent,
 } from '../schemas/library.schema'
+import { loadLinkPreviewsRequestSchema, type ScrapedLinkMetadata } from '../schemas/web-scraping.schema'
 import { songMetadataUpdateSchema, type PingResult, type SongMetadata } from '../schemas/metadata.schema'
 import {
     defineIpcEvent,
@@ -100,14 +106,18 @@ export const mainOperations = {
             excludedIds: z.array(text).optional(),
         }),
     }),
+    reloadFeedItems: defineIpcRequest<HydratedFeedItem[] | FeedLoadError>()({
+        channel: 'reload-feed-items',
+        input: reloadFeedItemsRequestSchema,
+    }),
+    loadLinkPreviews: defineIpcRequest<Record<string, ScrapedLinkMetadata>>()({
+        channel: 'load-link-previews',
+        input: loadLinkPreviewsRequestSchema,
+    }),
     hasFeed: defineIpcRequest<boolean>()({ channel: 'has-feed' }),
     markFeedItemViewed: defineIpcRequest()({
         channel: 'mark-feed-item-viewed',
-        input: z.object({
-            id: text,
-            type: bandcampTralbumFeedItem.shape.type,
-            isSnoozed: z.boolean().optional(),
-        }),
+        input: feedItemViewSchema,
     }),
 
     // Library scans

@@ -20,7 +20,7 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - uses: ./.github/actions/setup-node
               with:
-                  install-command: pnpm install --frozen-lockfile --ignore-scripts
+                  ignore-scripts: 'true'
             - name: Inventory bundled runtimes and check upstream freshness
               env:
                   INVENTORY_ONLY: ${{ github.event_name == 'pull_request' && '1' || '0' }}

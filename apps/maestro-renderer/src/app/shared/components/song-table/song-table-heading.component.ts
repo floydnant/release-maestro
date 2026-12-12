@@ -30,15 +30,20 @@ import { IconComponent } from '../icon/icon.component'
             variant="plain"
             size="none"
             type="button"
-            class="flex w-full items-center justify-start gap-1 p-2 type-label-sm text-content-muted"
-            [class.justify-end]="numeric()"
+            class="flex w-full items-center gap-1 p-2 type-label-sm text-content-muted"
+            [class.justify-start]="align() === 'start'"
+            [class.justify-end]="align() === 'end'"
+            [class.pr-0]="inset()"
+            [class.pl-4]="inset()"
             [class.text-content-primary]="isActive()"
             [attr.aria-label]="'Sort by ' + (sortLabel() ?? label())"
             (click)="sortChange.emit(field())"
         >
             <span class="truncate">{{ label() }}</span>
             @if (isActive()) {
+                <!-- Keep a numeric heading flush with the values below when sorted. -->
                 <app-icon
+                    [class.order-first]="align() === 'end'"
                     [name]="sort().direction === 'asc' ? 'sortAscending' : 'sortDescending'"
                     size="14"
                     color="content.primary"
@@ -57,8 +62,9 @@ export class SongTableHeadingComponent {
      */
     sortLabel = input<string>()
     sort = input.required<SongSort>()
-    /** Right-align the label, so it sits over the digits it describes. */
-    numeric = input(false)
+    align = input<'start' | 'end'>('start')
+    /** Align the leading heading with the table gutter shared by track numbers and disc labels. */
+    inset = input(false)
 
     sortChange = output<SongSortField>()
 

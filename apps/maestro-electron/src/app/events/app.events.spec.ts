@@ -1,4 +1,8 @@
 import { mainOperations } from '@release-maestro/core'
+import { DiContainer } from '../utils/dependency-injection.util'
+import { EmailImportService } from '../services/feed/email-import.service'
+import { LibraryFoldersService } from '../services/library/library-folders.service'
+import { LibraryScanService } from '../services/library/library-scan.service'
 
 const openExternal = jest.fn().mockResolvedValue(undefined)
 const frame = { origin: 'http://localhost:4200', url: 'http://localhost:4200/' }
@@ -7,25 +11,66 @@ const trustedEvent = { senderFrame: frame, sender }
 const handle = jest.fn<void, [string, (event: unknown, url: unknown) => Promise<void>]>()
 const on = jest.fn<void, [string, (...args: unknown[]) => void]>()
 const mockApp = { isPackaged: false }
-const mockGet = jest.fn()
+const diContainer = new DiContainer({ providers: [] })
 
 jest.mock('electron', () => ({
     app: mockApp,
     ipcMain: { handle, on },
     shell: { openExternal },
 }))
-// app.events registers every handler on import; stub its service dependencies so only the
-// `open-url` wiring is exercised.
+// app.events registers every handler on import.
 jest.mock('../app', () => ({ __esModule: true, default: { mainWindow: { webContents: sender } } }))
 jest.mock('../../environments/environment', () => ({ environment: { production: false } }))
-jest.mock('../di', () => ({ diContainer: { get: mockGet } }))
+jest.mock('../di', () => ({ diContainer }))
+jest.mock('../services/feed/email-import.service', () => ({
+    EmailImportService: class EmailImportService {},
+}))
 jest.mock('../services/library/library-browse.repository', () => ({}))
-jest.mock('../services/library/library-folders.service', () => ({}))
-jest.mock('../services/library/library-scan.service', () => ({}))
+jest.mock('../services/library/library-folders.service', () => ({
+    LibraryFoldersService: class LibraryFoldersService {},
+}))
+jest.mock('../services/library/library-scan.service', () => ({
+    LibraryScanService: class LibraryScanService {},
+}))
 jest.mock('../services/metadata/metadata.backend.service', () => ({}))
 jest.mock('../services/settings.backend.service', () => ({}))
 
 import './app.events'
+
+describe.each([
+    [mainOperations.cancelEmailImport.channel, EmailImportService],
+    [mainOperations.cancelScan.channel, LibraryScanService],
+] as const)('%s', (channel, provide) => {
+    const handler = on.mock.calls.find(([name]) => name === channel)?.[1]
+    if (!handler) throw new Error(`${channel} IPC handler was not registered`)
+
+    it('cancels existing work and ignores cancellation after disposal', async () => {
+        const cancel = jest.fn()
+        const useFactory = jest.fn(() => ({ cancel }))
+        diContainer.overrideProvider({ provide, useFactory })
+        const starting = diContainer.get<object>(provide)
+        await handler(trustedEvent)
+        await starting
+        await diContainer.destroy(provide)
+        await handler(trustedEvent)
+        expect(cancel).toHaveBeenCalledTimes(1)
+        expect(useFactory).toHaveBeenCalledTimes(1)
+    })
+
+    it('handles rejection when initialization failed before cancellation', async () => {
+        const failure = new Error('initialization failed')
+        diContainer.overrideProvider({ provide, useFactory: () => Promise.reject(failure) })
+        const starting = expect(diContainer.get<object>(provide)).rejects.toBe(failure)
+        const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        try {
+            await handler(trustedEvent)
+            await starting
+            expect(report).toHaveBeenCalledWith(expect.any(String), failure)
+        } finally {
+            report.mockRestore()
+        }
+    })
+})
 
 const openUrlHandler = (() => {
     const registration = handle.mock.calls.find(([channel]) => channel === 'open-url')
@@ -114,7 +159,7 @@ it('lets the folder service validate relative paths from existing settings', asy
     const registration = handle.mock.calls.find(([channel]) => channel === 'library:validate-folders')
     if (!registration) throw new Error('Folder validation handler was not registered')
     const validate = jest.fn().mockResolvedValue([])
-    mockGet.mockResolvedValueOnce({ validate })
+    diContainer.overrideProvider({ provide: LibraryFoldersService, useValue: { validate } })
 
     await registration[1](trustedEvent, { paths: ['Music', '/Volumes/Library'] })
 

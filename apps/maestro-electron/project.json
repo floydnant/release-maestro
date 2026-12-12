@@ -3,6 +3,7 @@
     "$schema": "../../node_modules/nx/schemas/project-schema.json",
     "sourceRoot": "apps/maestro-electron/src",
     "projectType": "application",
+    "tags": ["runtime:main"],
     "targets": {
         "build": {
             "executor": "nx:noop",

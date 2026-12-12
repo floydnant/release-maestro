@@ -91,6 +91,7 @@
                                     >
                                         @if (album.coverUrl) {
                                             <img
+                                                appRetryCoverAfterScan
                                                 class="size-full object-cover opacity-0 transition-opacity duration-moderate ease-standard"
                                                 alt=""
                                                 [src]="album.coverUrl"

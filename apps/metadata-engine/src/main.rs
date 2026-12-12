@@ -21,8 +21,8 @@ mod native_tags;
 mod protocol;
 
 use metadata::{
-    is_supported_audio_file_extension, read_song_metadata_v2, update_song_metadata,
-    ReadSongMetadataError, SongMetadataUpdateable,
+    is_supported_audio_file_extension, read_song_metadata_cancellable, read_song_metadata_v2,
+    update_song_metadata, ReadSongMetadataError, SongMetadataUpdateable,
 };
 use protocol::{classify_engine_error, ErrorCode, Event, Request, Response, PROTOCOL_VERSION};
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,7 @@ use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+const EXTRACTOR_VERSION: &str = env!("EXTRACTOR_VERSION");
 const DEFAULT_PRESCAN_BATCH_SIZE: usize = 200;
 
 fn main() {
@@ -256,7 +257,7 @@ fn run_loop() {
 fn handle_ping(emitter: &Emitter, request: &Request) {
     emitter.response(Response::ok(
         request.id.clone(),
-        json!({ "protocolVersion": PROTOCOL_VERSION, "engineVersion": ENGINE_VERSION }),
+        json!({ "protocolVersion": PROTOCOL_VERSION, "engineVersion": ENGINE_VERSION, "extractorVersion": EXTRACTOR_VERSION }),
     ));
 }
 
@@ -519,7 +520,19 @@ fn run_read_files(
             ));
         }
 
-        match read_song_metadata_v2(Path::new(&path), params.cover_art_cache_dir.clone()) {
+        let result = read_song_metadata_cancellable(
+            Path::new(&path),
+            params.cover_art_cache_dir.clone(),
+            &cancel,
+        );
+        if cancel.load(Ordering::SeqCst) {
+            finished.store(true, Ordering::SeqCst);
+            return emitter.response(Response::err(
+                id,
+                ErrorCode::Cancelled.error("Metadata read cancelled"),
+            ));
+        }
+        match result {
             Ok(song) => match serde_json::to_value(&song) {
                 Ok(value) => {
                     count += 1;
@@ -610,7 +623,16 @@ fn run_scan(
         }
 
         done += 1;
-        match read_song_metadata_v2(&file, params.cover_art_cache_dir.clone()) {
+        let result =
+            read_song_metadata_cancellable(&file, params.cover_art_cache_dir.clone(), &cancel);
+        if cancel.load(Ordering::SeqCst) {
+            finished.store(true, Ordering::SeqCst);
+            return emitter.response(Response::err(
+                id,
+                ErrorCode::Cancelled.error("Scan cancelled"),
+            ));
+        }
+        match result {
             Ok(song) => match serde_json::to_value(&song) {
                 Ok(value) => {
                     count += 1;

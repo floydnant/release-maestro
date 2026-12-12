@@ -4,14 +4,24 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { basename, join, win32 } from 'node:path'
 
+/** @param {string | Uint8Array} bytes */
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
 // The digest is committed with the version, rather than downloaded beside the executable.
+/**
+ * @param {string | Uint8Array} bytes
+ * @param {string} digest
+ */
 export const verifyDownload = (bytes, digest) => {
     if (sha256(bytes) !== digest) throw new Error('Security tool checksum mismatch')
 }
 
+/**
+ * @param {string} name
+ * @param {string} root
+ */
 export const installTool = async (name, root) => {
+    /** @type {Record<string, { repository: string; version: string; platforms: Record<string, { asset: string; sha256: string }> }>} */
     const manifest = JSON.parse(readFileSync(join(root, 'tools/security/tools.json'), 'utf8'))
     const tool = manifest[name]
     const platform = `${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch === 'x64' ? 'amd64' : process.arch}`

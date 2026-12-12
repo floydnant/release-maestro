@@ -32,6 +32,7 @@ import {
     type CatalogEntityRef,
     type QueryAlbumsRequest,
     type QuerySongsRequest,
+    type SongDiscGroup,
     type SongFilter,
     type SongFilterDescription,
     type SongQuery,
@@ -47,6 +48,9 @@ import {
     exists,
     inArray,
     isNotNull,
+    isNull,
+    or,
+    max,
     not,
     sql,
     sum,
@@ -57,6 +61,8 @@ import { DatabaseClient } from '../../database/database.client'
 import {
     albumArtistsTable,
     albumsTable,
+    artistRawNameArtistsTable,
+    artistRawNamesTable,
     artistsTable,
     genresTable,
     recordLabelsTable,
@@ -71,7 +77,7 @@ import {
     recordLabelSearchCondition,
     songSearchCondition,
 } from './catalog-search'
-import { mergeExternalRefs, relevantExternalRefsMap } from './library-normalization'
+import { mergeExternalRefs, relevantExternalRefsMap, stableHash } from './library-normalization'
 
 /**
  * The library read side: windowed catalog queries (ADR 0004).
@@ -187,6 +193,17 @@ export class LibraryBrowseRepository {
     }
 
     private albumArtistRefsQuery(artistId: string) {
+        // An album may combine multiple independently resolved aliases. Only a
+        // split of this song's own alias makes its reference ambiguous.
+        const otherResolution = this.database.db
+            .select({ id: artistRawNameArtistsTable.artistId })
+            .from(artistRawNameArtistsTable)
+            .where(
+                and(
+                    eq(artistRawNameArtistsTable.artistRawNameId, artistRawNamesTable.id),
+                    not(eq(artistRawNameArtistsTable.artistId, artistId)),
+                ),
+            )
         const otherArtist = this.database.db
             .select({ id: albumArtistsTable.artistId })
             .from(albumArtistsTable)
@@ -202,13 +219,25 @@ export class LibraryBrowseRepository {
                 sql`${albumArtistsTable} as credited_album indexed by ${sql.identifier('album_artists_artist_id_idx')}`,
             )
             .innerJoin(songsTable, eq(songsTable.albumId, sql<string>`credited_album.album_id`))
+            .leftJoin(artistRawNamesTable, eq(artistRawNamesTable.rawText, songsTable.rawAlbumArtist))
+            .leftJoin(
+                sql`${artistRawNameArtistsTable} as resolution`,
+                and(
+                    eq(sql<string>`resolution.artist_raw_name_id`, artistRawNamesTable.id),
+                    eq(sql<string>`resolution.artist_id`, artistId),
+                ),
+            )
             .innerJoin(sql`json_each(${songsTable.externalRefs}) as ref_key`, sql`true`)
             .innerJoin(sql`json_each(ref_key.value) as ref_value`, sql`true`)
             .where(
                 and(
                     eq(sql<string>`credited_album.artist_id`, artistId),
                     inArray(sql<string>`ref_key.key`, relevantExternalRefsMap.albumArtists),
-                    not(exists(otherArtist)),
+                    or(
+                        and(isNotNull(sql`resolution.artist_id`), not(exists(otherResolution))),
+                        // Older imports may have album credits but no raw name.
+                        and(isNull(artistRawNamesTable.id), not(exists(otherArtist))),
+                    ),
                 ),
             )
     }
@@ -381,15 +410,15 @@ export class LibraryBrowseRepository {
             .all()
         const songs = this.database.db
             .select({
-                recordLabelId: albumsTable.recordLabelId,
+                recordLabelId: recordLabelsTable.id,
                 songCount: countDistinct(songsTable.id),
                 firstYear: sql<number | null>`min(${songsTable.year})`,
                 lastYear: sql<number | null>`max(${songsTable.year})`,
             })
-            .from(albumsTable)
-            .innerJoin(songsTable, eq(songsTable.albumId, albumsTable.id))
-            .where(inArray(albumsTable.recordLabelId, ids))
-            .groupBy(albumsTable.recordLabelId)
+            .from(recordLabelsTable)
+            .innerJoin(songsTable, eq(songsTable.recordLabelText, recordLabelsTable.name))
+            .where(inArray(recordLabelsTable.id, ids))
+            .groupBy(recordLabelsTable.id)
             .all()
         const albumArtists = this.database.db
             .select({ recordLabelId: albumsTable.recordLabelId, artistId: albumArtistsTable.artistId })
@@ -397,11 +426,11 @@ export class LibraryBrowseRepository {
             .innerJoin(albumArtistsTable, eq(albumArtistsTable.albumId, albumsTable.id))
             .where(inArray(albumsTable.recordLabelId, ids))
         const songArtists = this.database.db
-            .select({ recordLabelId: albumsTable.recordLabelId, artistId: songArtistsTable.artistId })
-            .from(albumsTable)
-            .innerJoin(songsTable, eq(songsTable.albumId, albumsTable.id))
+            .select({ recordLabelId: recordLabelsTable.id, artistId: songArtistsTable.artistId })
+            .from(recordLabelsTable)
+            .innerJoin(songsTable, eq(songsTable.recordLabelText, recordLabelsTable.name))
             .innerJoin(songArtistsTable, eq(songArtistsTable.songId, songsTable.id))
-            .where(inArray(albumsTable.recordLabelId, ids))
+            .where(inArray(recordLabelsTable.id, ids))
         // UNION ALL plus a distinct count: a plain UNION makes SQLite merge both branches in artist
         // order, which it gets by scanning all of album_artists instead of seeking the albums.
         const members = unionAll(albumArtists, songArtists).as('record_label_artist_members')
@@ -414,7 +443,7 @@ export class LibraryBrowseRepository {
         const bySong = new Map(songs.map(row => [row.recordLabelId, row]))
         const byArtist = new Map(artistCounts.map(row => [row.recordLabelId, row.artistCount]))
         return (id: string) => {
-            // Years span the albums and the songs on them, since either can carry the only tagged year.
+            // Years span the label’s albums and songs; either can carry the only tagged year.
             const years = [byAlbum.get(id), bySong.get(id)]
                 .flatMap(row => [row?.firstYear, row?.lastYear])
                 .filter((year): year is number => year != null)
@@ -429,7 +458,7 @@ export class LibraryBrowseRepository {
     }
 
     /**
-     * Album artists of the record label's albums plus artists credited on songs of those albums.
+     * Album artists of the record label's albums plus artists credited on songs tagged with the label.
      * UNION ALL, so it can repeat an artist: `IN` ignores repeats, and counts go through `countDistinct`.
      */
     private recordLabelArtistIds(recordLabelId: string) {
@@ -440,10 +469,10 @@ export class LibraryBrowseRepository {
             .where(eq(albumsTable.recordLabelId, recordLabelId))
         const songArtists = this.database.db
             .select({ artistId: songArtistsTable.artistId })
-            .from(albumsTable)
-            .innerJoin(songsTable, eq(songsTable.albumId, albumsTable.id))
+            .from(recordLabelsTable)
+            .innerJoin(songsTable, eq(songsTable.recordLabelText, recordLabelsTable.name))
             .innerJoin(songArtistsTable, eq(songArtistsTable.songId, songsTable.id))
-            .where(eq(albumsTable.recordLabelId, recordLabelId))
+            .where(eq(recordLabelsTable.id, recordLabelId))
         return unionAll(albumArtists, songArtists)
     }
 
@@ -477,12 +506,12 @@ export class LibraryBrowseRepository {
                 ? []
                 : this.database.db
                       .selectDistinct({ artistId: songArtistsTable.artistId })
-                      .from(albumsTable)
-                      .innerJoin(songsTable, eq(songsTable.albumId, albumsTable.id))
+                      .from(recordLabelsTable)
+                      .innerJoin(songsTable, eq(songsTable.recordLabelText, recordLabelsTable.name))
                       .innerJoin(songArtistsTable, eq(songArtistsTable.songId, songsTable.id))
                       .where(
                           and(
-                              eq(albumsTable.recordLabelId, recordLabelId),
+                              eq(recordLabelsTable.id, recordLabelId),
                               inArray(
                                   songArtistsTable.artistId,
                                   rows.map(row => row.id),
@@ -575,11 +604,11 @@ export class LibraryBrowseRepository {
                 genreId: songGenresTable.genreId,
                 songCount: count(),
                 albumCount: countDistinct(songsTable.albumId),
-                recordLabelCount: countDistinct(albumsTable.recordLabelId),
+                recordLabelCount: countDistinct(recordLabelsTable.id),
             })
             .from(songGenresTable)
             .innerJoin(songsTable, eq(songGenresTable.songId, songsTable.id))
-            .leftJoin(albumsTable, eq(songsTable.albumId, albumsTable.id))
+            .leftJoin(recordLabelsTable, eq(songsTable.recordLabelText, recordLabelsTable.name))
             .where(inArray(songGenresTable.genreId, genreIds))
             .groupBy(songGenresTable.genreId)
             .all()
@@ -645,8 +674,7 @@ export class LibraryBrowseRepository {
                     .selectDistinct({ id: recordLabelsTable.id })
                     .from(songGenresTable)
                     .innerJoin(songsTable, eq(songGenresTable.songId, songsTable.id))
-                    .innerJoin(albumsTable, eq(songsTable.albumId, albumsTable.id))
-                    .innerJoin(recordLabelsTable, eq(albumsTable.recordLabelId, recordLabelsTable.id))
+                    .innerJoin(recordLabelsTable, eq(songsTable.recordLabelText, recordLabelsTable.name))
                     .where(eq(songGenresTable.genreId, query.genreId))
             default: {
                 const unhandled: never = query.kind
@@ -656,48 +684,97 @@ export class LibraryBrowseRepository {
     }
 
     querySongs({ query, window }: QuerySongsRequest): SongWindowResult {
-        const where = this.songConditions(query)
-        const { offset, limit } = normalizeWindow(window)
+        // One read transaction keeps boundaries, count and rows on the same snapshot,
+        // including when another SQLite connection commits during this request.
+        return this.database.db.transaction(() => {
+            const where = this.songConditions(query)
+            const { offset } = normalizeWindow(window)
 
-        const total =
-            this.database.db.select({ value: count() }).from(songsTable).where(where).get()?.value ?? 0
+            const groups = this.songDiscGroups(query)
+            const metadata = discWindowMetadata(groups, offset)
+            const total =
+                this.database.db.select({ value: count() }).from(songsTable).where(where).get()?.value ?? 0
 
-        // Skip the row query entirely when the window starts past the end — a stale
-        // viewport request after a filter narrows the result set is routine, not an error.
-        if (offset >= total) return { rows: [], offset, total }
+            // Skip the row query entirely when the window starts past the end — a stale
+            // viewport request after a filter narrows the result set is routine, not an error.
+            if (offset >= total) return { rows: [], offset, total, metadata }
 
-        const rows = this.songWindowQuery({ query, window }).all()
+            const rows = this.songWindowQuery({ query, window }, groups).all()
 
-        const songIds = rows.map(row => row.id)
-        const creditsBySong = this.artistCredits(songIds)
-        const genresBySong = this.genres(songIds)
+            const songIds = rows.map(row => row.id)
+            const creditsBySong = this.artistCredits(songIds)
+            const genresBySong = this.genres(songIds)
+            const coversByAlbum = this.albumCovers(
+                rows.flatMap(row => (row.coverPath == null && row.albumId != null ? [row.albumId] : [])),
+            )
 
-        return {
-            rows: rows.map(row => ({
-                id: row.id,
-                path: row.path,
-                present: row.present,
-                title: row.title,
-                // A track without embedded art still belongs to an album that has some.
-                coverUrl: coverArtUrl(row.coverPath ?? row.albumCoverPath),
-                artistText: row.artistText,
-                artistCredit: creditsBySong.get(row.id) ?? [],
-                albumId: row.albumId,
-                albumTitle: row.albumTitle,
-                trackNumber: row.trackNumber,
-                genreText: row.genreText,
-                genres: genresBySong.get(row.id) ?? [],
-                recordLabelId: row.recordLabelId,
-                recordLabelText: row.recordLabelText,
-                year: row.year,
-                bpm: row.bpm,
-                musicalKey: row.musicalKey,
-                duration: row.duration,
-                dateAdded: row.addedAt?.getTime() ?? null,
-            })),
-            offset,
-            total,
-        }
+            return {
+                rows: rows.map(row => ({
+                    id: row.id,
+                    path: row.path,
+                    present: row.present,
+                    title: row.title,
+                    // A track without embedded art still belongs to an album that has some.
+                    coverUrl: coverArtUrl(
+                        row.coverPath ??
+                            (row.albumId == null ? null : (coversByAlbum.get(row.albumId) ?? null)),
+                    ),
+                    artistText: row.artistText,
+                    artistCredit: creditsBySong.get(row.id) ?? [],
+                    albumId: row.albumId,
+                    albumTitle: row.albumTitle,
+                    trackNumber: row.trackNumber,
+                    discNumber: row.discNumber,
+                    genreText: row.genreText,
+                    genres: genresBySong.get(row.id) ?? [],
+                    recordLabelId: row.recordLabelId,
+                    recordLabelText: row.recordLabelText,
+                    year: row.year,
+                    bpm: row.bpm,
+                    musicalKey: row.musicalKey,
+                    duration: row.duration,
+                    dateAdded: row.addedAt?.getTime() ?? null,
+                })),
+                offset,
+                total,
+                metadata,
+            }
+        })
+    }
+
+    private discStats(where: SQL | undefined) {
+        return this.database.db
+            .select({
+                discNumber: songsTable.discNumber,
+                songCount: count(),
+                trackTotal: max(songsTable.trackTotal),
+                discTotal: max(songsTable.discTotal),
+            })
+            .from(songsTable)
+            .where(where)
+            .groupBy(songsTable.discNumber)
+            .orderBy(asc(songsTable.discNumber))
+            .all()
+    }
+
+    private songDiscGroups(query: SongQuery): SongDiscGroup[] {
+        if (query.sort.field != SongSortField.trackNumber || query.filter.albumIds?.length != 1) return []
+        const discs = this.discStats(this.songConditions(query))
+        const multiDisc = discs.some(row => (row.discTotal ?? 0) > 1 || (row.discNumber ?? 0) > 1)
+        if (!multiDisc) return []
+        if (query.sort.direction == 'desc') discs.reverse()
+        let startIndex = 0
+        return discs.map(row => {
+            const group = {
+                discNumber: row.discNumber,
+                songCount: row.songCount,
+                // Unassigned songs may belong to any numbered disc.
+                trackTotal: row.discNumber == null ? null : row.trackTotal,
+                startIndex,
+            }
+            startIndex += row.songCount
+            return group
+        })
     }
 
     /**
@@ -709,17 +786,17 @@ export class LibraryBrowseRepository {
      * precisely the failure the check exists to catch.
      */
     songWindowSql(request: QuerySongsRequest): { sql: string; params: unknown[] } {
-        return this.songWindowQuery(request).toSQL()
+        return this.songWindowQuery(request, this.songDiscGroups(request.query)).toSQL()
     }
 
     /**
-     * The window's rows: 17 columns, the album left-join behind cover art and the
-     * record label, and the filter's `WHERE`.
+     * The window's rows, with album cover fallback and the song's record label.
+     * Resolve the record label from the same text used for display and ordering.
      *
      * The album join is `LEFT` on purpose — a song need not belong to one, and an
      * inner join would silently drop every album-less song out of the library.
      */
-    private songWindowQuery({ query, window }: QuerySongsRequest) {
+    private songWindowQuery({ query, window }: QuerySongsRequest, discGroups: SongDiscGroup[]) {
         const { offset, limit } = normalizeWindow(window)
 
         return this.database.db
@@ -729,13 +806,13 @@ export class LibraryBrowseRepository {
                 present: songsTable.present,
                 title: songsTable.title,
                 coverPath: songsTable.coverPath,
-                albumCoverPath: albumsTable.coverPath,
                 artistText: songsTable.artistText,
                 albumId: songsTable.albumId,
                 albumTitle: songsTable.albumTitle,
                 trackNumber: songsTable.trackNumber,
+                discNumber: songsTable.discNumber,
                 genreText: songsTable.genreText,
-                recordLabelId: albumsTable.recordLabelId,
+                recordLabelId: recordLabelsTable.id,
                 recordLabelText: songsTable.recordLabelText,
                 year: songsTable.year,
                 bpm: songsTable.bpm,
@@ -745,8 +822,9 @@ export class LibraryBrowseRepository {
             })
             .from(songsTable)
             .leftJoin(albumsTable, eq(songsTable.albumId, albumsTable.id))
+            .leftJoin(recordLabelsTable, eq(songsTable.recordLabelText, recordLabelsTable.name))
             .where(this.songConditions(query))
-            .orderBy(...this.songOrdering(query.sort))
+            .orderBy(...this.songOrdering(query.sort, discGroups))
             .limit(limit)
             .offset(offset)
     }
@@ -815,22 +893,17 @@ export class LibraryBrowseRepository {
         const albumIds = nonEmpty(query.filter.albumIds)
         if (albumIds) conditions.push(inArray(songsTable.albumId, albumIds))
 
-        // A song reaches its record label through its album — `songs` carries the
-        // record label only as denormalized text, and text is never what a filter
-        // addresses.
+        // Entity IDs still address the filter, but membership follows the song's
+        // own tag, including album-less songs and older rows with album drift.
         const recordLabelIds = nonEmpty(query.filter.recordLabelIds)
         if (recordLabelIds) {
             conditions.push(
-                exists(
+                inArray(
+                    songsTable.recordLabelText,
                     this.database.db
-                        .select({ value: albumsTable.id })
-                        .from(albumsTable)
-                        .where(
-                            and(
-                                eq(albumsTable.id, songsTable.albumId),
-                                inArray(albumsTable.recordLabelId, recordLabelIds),
-                            ),
-                        ),
+                        .select({ name: recordLabelsTable.name })
+                        .from(recordLabelsTable)
+                        .where(inArray(recordLabelsTable.id, recordLabelIds)),
                 ),
             )
         }
@@ -849,8 +922,13 @@ export class LibraryBrowseRepository {
      * that SQLite can walk in one direction — `title DESC, id ASC` is not the reverse
      * of any single index, and would cost a temp B-tree on every window.
      */
-    private songOrdering(sort: SongQuery['sort']): SQL[] {
-        return songOrdering(sort)
+    private songOrdering(sort: SongQuery['sort'], discGroups: SongDiscGroup[]): SQL[] {
+        const direction = sort.direction == 'desc' ? desc : asc
+        // Only a grouped album window orders by disc. Mixed NULL and disc-one tags
+        // on a single disc must not split an otherwise continuous track order.
+        const order = [direction(sortColumns[sort.field]), direction(songsTable.id)]
+        if (discGroups.length > 0) order.unshift(direction(songsTable.discNumber))
+        return order
     }
 
     /**
@@ -962,12 +1040,13 @@ export class LibraryBrowseRepository {
         const albumIds = rows.map(row => row.id)
         const artistsByAlbum = this.albumArtists(albumIds)
         const songCountByAlbum = this.albumSongCounts(albumIds)
+        const coversByAlbum = this.albumCovers(albumIds)
 
         return {
             rows: rows.map(row => ({
                 id: row.id,
                 title: row.title,
-                coverUrl: coverArtUrl(row.coverPath),
+                coverUrl: coverArtUrl(coversByAlbum.get(row.id) ?? null),
                 albumArtistText: row.artistText,
                 albumArtists: artistsByAlbum.get(row.id) ?? [],
                 year: row.year,
@@ -997,7 +1076,6 @@ export class LibraryBrowseRepository {
             .select({
                 id: albumsTable.id,
                 title: albumsTable.title,
-                coverPath: albumsTable.coverPath,
                 artistText: albumsTable.artistText,
                 year: albumsTable.year,
                 recordLabelId: albumsTable.recordLabelId,
@@ -1008,6 +1086,24 @@ export class LibraryBrowseRepository {
             .orderBy(...albumOrdering(query.sort))
             .limit(limit)
             .offset(offset)
+    }
+
+    /** Choose artwork after the window, over index-backed album membership, per ADR 0005. */
+    private albumCovers(albumIds: string[]): Map<string, string> {
+        const covers = new Map<string, string>()
+        if (albumIds.length == 0) return covers
+        const rows = this.database.db
+            .select({ albumId: songsTable.albumId, coverPath: songsTable.coverPath })
+            .from(songsTable)
+            .where(and(inArray(songsTable.albumId, [...new Set(albumIds)]), isNotNull(songsTable.coverPath)))
+            .groupBy(songsTable.albumId, songsTable.present, songsTable.coverPath)
+            .orderBy(desc(songsTable.present), desc(count()), asc(songsTable.coverPath))
+            .all()
+        for (const row of rows) {
+            if (row.albumId != null && row.coverPath != null && !covers.has(row.albumId))
+                covers.set(row.albumId, row.coverPath)
+        }
+        return covers
     }
 
     /**
@@ -1141,7 +1237,6 @@ export class LibraryBrowseRepository {
             .select({
                 id: albumsTable.id,
                 title: albumsTable.title,
-                coverPath: albumsTable.coverPath,
                 artistText: albumsTable.artistText,
                 year: albumsTable.year,
                 date: albumsTable.date,
@@ -1164,6 +1259,22 @@ export class LibraryBrowseRepository {
             .where(eq(songsTable.albumId, albumId))
             .get()
 
+        const discRows = this.discStats(eq(songsTable.albumId, albumId))
+        const discCount = discRows.reduce(
+            (total, row) => Math.max(total, row.discTotal ?? 1, row.discNumber ?? 1),
+            1,
+        )
+        const trackTotal =
+            discCount == 1
+                ? discRows.reduce<number | null>(
+                      (total, row) => (row.trackTotal == null ? total : Math.max(total ?? 0, row.trackTotal)),
+                      null,
+                  )
+                : discRows.length == discCount &&
+                    discRows.every((row, index) => row.discNumber == index + 1 && row.trackTotal != null)
+                  ? discRows.reduce((total, row) => total + (row.trackTotal ?? 0), 0)
+                  : null
+
         const genres = this.database.db
             .selectDistinct({ id: genresTable.id, name: genresTable.name })
             .from(songsTable)
@@ -1176,7 +1287,7 @@ export class LibraryBrowseRepository {
         return {
             id: album.id,
             title: album.title,
-            coverUrl: coverArtUrl(album.coverPath),
+            coverUrl: coverArtUrl(this.albumCovers([albumId]).get(albumId) ?? null),
             albumArtistText: album.artistText,
             albumArtists: this.albumArtists([albumId]).get(albumId) ?? [],
             year: album.year,
@@ -1185,6 +1296,7 @@ export class LibraryBrowseRepository {
             recordLabelId: album.recordLabelId,
             recordLabelText: album.recordLabelText,
             songCount: totals?.songCount ?? 0,
+            trackTotal,
             // `sum` returns a string from SQLite's numeric affinity, and null when no
             // song on the album carries a duration at all.
             totalDuration: totals?.totalDuration == null ? null : Number(totals.totalDuration),
@@ -1251,17 +1363,20 @@ export class LibraryBrowseRepository {
 type CatalogEntityTable =
     typeof artistsTable | typeof genresTable | typeof recordLabelsTable | typeof albumsTable
 
-/**
- * The exact ordering a browse window is served in, id tiebreaker included.
- *
- * Exported so the scale check can ask SQLite to explain *this* ordering rather than
- * re-deriving it from a second field-to-column table of its own. That duplicate is
- * how a check like this goes quietly stale: add a sortable column and it covers
- * everything except the one you added.
- */
-export const songOrdering = (sort: SongQuery['sort']): SQL[] => {
-    const direction = sort.direction == 'desc' ? desc : asc
-    return [direction(sortColumns[sort.field]), direction(songsTable.id)]
+// A malformed album can have a distinct disc number on every song. A window of N
+// songs intersects at most N groups, including the group already in progress.
+const discWindowMetadata = (groups: SongDiscGroup[], offset: number): SongWindowResult['metadata'] => {
+    if (groups.length <= BROWSE_WINDOW_MAX_LIMIT) return { discGroups: groups }
+    const next = groups.findIndex(group => group.startIndex > offset)
+    const first = (next < 0 ? groups.length : next) - 1
+    return {
+        discGroups: groups.slice(first, first + BROWSE_WINDOW_MAX_LIMIT),
+        discWindow: {
+            offset: first,
+            total: groups.length,
+            revision: stableHash(groups.map(group => [group.discNumber, group.startIndex])),
+        },
+    }
 }
 
 const sortColumns: Record<SongSortField, AnySQLiteColumn> = {

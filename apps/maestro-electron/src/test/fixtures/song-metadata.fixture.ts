@@ -1,6 +1,7 @@
 import { SongMetadata } from '@release-maestro/core'
 
 export const newSongFixture = (overrides: Partial<SongMetadata> = {}): SongMetadata => ({
+    contentHash: 'a'.repeat(64),
     title: 'Song',
     artist: null,
     albumTitle: null,
@@ -8,6 +9,9 @@ export const newSongFixture = (overrides: Partial<SongMetadata> = {}): SongMetad
     coverPath: null,
     year: null,
     track: null,
+    discNumber: null,
+    discTotal: null,
+    trackTotal: null,
     genre: 'Psytrance',
     label: null,
     catalogNumber: null,

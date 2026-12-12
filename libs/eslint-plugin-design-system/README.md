@@ -222,7 +222,8 @@ run and to the editor's language server immediately. Publishing later means emit
 from the same JSDoc (`tsc --emitDeclarationOnly`), which is a packaging step rather than a
 development one.
 
-[`src/types.d.ts`](src/types.d.ts) covers the Angular AST surface that cannot simply be imported.
+[`src/types.ts`](src/types.ts) models the Angular AST that ESLint receives. The rules import these
+types through JSDoc. TypeScript checks this file even when it skips dependency declarations.
 The types exist and are derived rather than restated. What cannot be imported is
 the shape ESLint actually sees: `@angular-eslint/template-parser` rewrites the AST in
 `preprocessNode` before walking it, stamping `type = node.constructor.name` on every node and

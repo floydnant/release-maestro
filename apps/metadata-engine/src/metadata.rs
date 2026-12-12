@@ -8,7 +8,14 @@ use lofty::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
-use std::{error::Error, fmt, fs, io, path::Path, time::SystemTime};
+use std::{
+    error::Error,
+    fmt, fs,
+    io::{self, Read},
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::SystemTime,
+};
 
 type NullableField<T> = Option<Option<T>>;
 
@@ -89,15 +96,27 @@ pub struct FileInfo {
 }
 
 #[derive(Serialize, Clone, Debug)]
+pub struct CoverError {
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct SongMetadata {
+    pub content_hash: String,
     pub title: String,
     pub artist: Option<String>,
     pub album_title: Option<String>,
     pub album_artist: Option<String>,
     pub cover_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover_error: Option<CoverError>,
     pub year: Option<i32>,
     pub track: Option<u16>,
+    pub disc_number: Option<u16>,
+    pub disc_total: Option<u16>,
+    pub track_total: Option<u16>,
     pub genre: Option<String>,
     pub label: Option<String>,
     pub catalog_number: Option<String>,
@@ -615,6 +634,14 @@ pub fn read_song_metadata_v2(
     file_path: &Path,
     cover_art_cache_dir: String,
 ) -> Result<SongMetadata, ReadSongMetadataError> {
+    read_song_metadata_cancellable(file_path, cover_art_cache_dir, &AtomicBool::new(false))
+}
+
+pub fn read_song_metadata_cancellable(
+    file_path: &Path,
+    cover_art_cache_dir: String,
+    cancel: &AtomicBool,
+) -> Result<SongMetadata, ReadSongMetadataError> {
     let path = file_path.to_string_lossy().into_owned();
     let metadata = fs::metadata(file_path).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => ReadSongMetadataError::FileNotFound { path: path.clone() },
@@ -684,6 +711,9 @@ pub fn read_song_metadata_v2(
     let mut album_title = None;
     let mut album_artist = None;
     let mut track_number = None;
+    let mut disc_number = None;
+    let mut disc_total = None;
+    let mut track_total = None;
     let mut comment = None;
     let mut year = None;
     let mut date = None;
@@ -764,7 +794,38 @@ pub fn read_song_metadata_v2(
                         .value()
                         .to_owned()
                         .into_string()
-                        .and_then(|s| s.parse::<u16>().ok());
+                        .and_then(|s| s.parse::<u16>().ok())
+                        .filter(|number| *number > 0);
+                }
+            }
+            ItemKey::DiscNumber => {
+                if allow_overwrite || (!has_primary_tag && disc_number.is_none()) {
+                    disc_number = item
+                        .value()
+                        .to_owned()
+                        .into_string()
+                        .and_then(|s| s.parse::<u16>().ok())
+                        .filter(|number| *number > 0);
+                }
+            }
+            ItemKey::DiscTotal => {
+                if allow_overwrite || (!has_primary_tag && disc_total.is_none()) {
+                    disc_total = item
+                        .value()
+                        .to_owned()
+                        .into_string()
+                        .and_then(|s| s.parse::<u16>().ok())
+                        .filter(|number| *number > 0);
+                }
+            }
+            ItemKey::TrackTotal => {
+                if allow_overwrite || (!has_primary_tag && track_total.is_none()) {
+                    track_total = item
+                        .value()
+                        .to_owned()
+                        .into_string()
+                        .and_then(|s| s.parse::<u16>().ok())
+                        .filter(|number| *number > 0);
                 }
             }
             ItemKey::CatalogNumber => {
@@ -870,49 +931,52 @@ pub fn read_song_metadata_v2(
         apply_tag(tag, false);
     }
 
+    let mut cover_error = None;
     let cover_path = tagged_file
         .primary_tag()
-        .and_then(|tag| {
-            tag.pictures().first().and_then(|cover| {
-                let file_ext: Option<&str> = cover.mime_type().and_then(|mime| {
-                    ImageFormat::from_lofty_mimetype(mime.clone()).map(|format| format.extension())
-                });
-                if file_ext.is_none() {
-                    eprintln!(
-                        "Unsupported or missing MIME type for cover art: {:?}",
-                        cover.mime_type()
-                    );
-                    return None;
-                }
-
-                // Content-addressed filename: derived from the image bytes
-                // rather than the song's file name. This avoids collisions
-                // between same-named files in different folders and lets
-                // identical artwork dedupe to a single cache entry.
-                let digest = hex_digest(cover.data());
-                let cover_path = format!(
-                    "{}{}{}.{}",
-                    cover_art_cache_dir,
-                    separator(),
-                    digest,
-                    file_ext.unwrap()
+        .and_then(|tag| tag.pictures().first())
+        .map(|cover| {
+            let file_ext: Option<&str> = cover.mime_type().and_then(|mime| {
+                ImageFormat::from_lofty_mimetype(mime.clone()).map(|format| format.extension())
+            });
+            if file_ext.is_none() {
+                eprintln!(
+                    "Unsupported or missing MIME type for cover art: {:?}",
+                    cover.mime_type()
                 );
+                return None;
+            }
 
-                // Identical bytes always hash to the same path, so an
-                // existing file is guaranteed to hold the same artwork.
-                if Path::new(&cover_path).exists() {
-                    return Some(cover_path);
-                }
+            // Content-addressed filename: derived from the image bytes
+            // rather than the song's file name. This avoids collisions
+            // between same-named files in different folders and lets
+            // identical artwork dedupe to a single cache entry.
+            let digest = hex_digest(cover.data());
+            let cover_path = format!(
+                "{}{}{}.{}",
+                cover_art_cache_dir,
+                separator(),
+                digest,
+                file_ext.unwrap()
+            );
 
-                match fs::write(cover_path.clone(), cover.data()) {
-                    Ok(_) => Some(cover_path),
-                    Err(err) => {
-                        eprintln!("Failed to write cover art: {:?}", err);
-                        None
-                    }
-                }
-            })
+            // A failed write can leave a truncated file. Reuse only complete covers.
+            if fs::metadata(&cover_path).is_ok_and(|metadata| {
+                metadata.is_file() && metadata.len() == cover.data().len() as u64
+            }) {
+                return Some(cover_path);
+            }
+
+            if let Err(error) = fs::write(&cover_path, cover.data()) {
+                cover_error = Some(CoverError {
+                    path: cover_path,
+                    message: error.to_string(),
+                });
+                return None;
+            }
+            Some(cover_path)
         })
+        .flatten()
         .or_else(|| {
             Path::new(&path)
                 .parent()
@@ -920,7 +984,27 @@ pub fn read_song_metadata_v2(
                 .and_then(get_first_image_in_folder)
         });
 
+    let content_hash = file_content_hash(file_path, cancel).map_err(|error| {
+        ReadSongMetadataError::FileMetadataReadFailed {
+            path: path.clone(),
+            message: error.to_string(),
+        }
+    })?;
+    let after_read =
+        fs::metadata(file_path).map_err(|error| ReadSongMetadataError::FileMetadataReadFailed {
+            path: path.clone(),
+            message: error.to_string(),
+        })?;
+    if metadata.len() != after_read.len() || metadata.modified().ok() != after_read.modified().ok()
+    {
+        return Err(ReadSongMetadataError::FileMetadataReadFailed {
+            path,
+            message: "File changed while reading metadata and content".to_string(),
+        });
+    }
+
     Ok(SongMetadata {
+        content_hash,
         path,
         file_name: file_name.clone(),
         title: title.unwrap_or(file_name),
@@ -932,9 +1016,13 @@ pub fn read_song_metadata_v2(
         label,
         catalog_number,
         track: track_number,
+        disc_number,
+        disc_total,
+        track_total,
         duration: Some(file_info.duration),
         file_info: Some(file_info),
         cover_path,
+        cover_error,
         comment,
         musical_key: key,
         bpm,
@@ -946,12 +1034,34 @@ pub fn read_song_metadata_v2(
     })
 }
 
+fn file_content_hash(path: &Path, cancel: &AtomicBool) -> io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0_u8; 65_536];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::from(io::ErrorKind::Interrupted));
+        }
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+    }
+    Ok(hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_energy_update, apply_item_key_update_with_alias_removal, hex_digest,
-        is_audio_file_extension, is_supported_audio_file_extension, read_song_metadata_v2,
-        FileInfo, ReadSongMetadataError, SongMetadata, SongMetadataUpdateable,
+        apply_energy_update, apply_item_key_update_with_alias_removal, file_content_hash,
+        hex_digest, is_audio_file_extension, is_supported_audio_file_extension,
+        read_song_metadata_v2, FileInfo, ReadSongMetadataError, SongMetadata,
+        SongMetadataUpdateable,
     };
     use crate::custom_tags::LegacyField;
     use crate::native_tags::NativeTags;
@@ -1074,13 +1184,18 @@ mod tests {
     #[test]
     fn serializes_and_deserializes_musical_key_wire_name() {
         let metadata = SongMetadata {
+            content_hash: "a".repeat(64),
             title: "Song".to_string(),
             artist: None,
             album_title: None,
             album_artist: None,
             cover_path: None,
+            cover_error: None,
             year: None,
             track: None,
+            disc_number: Some(2),
+            disc_total: Some(3),
+            track_total: Some(8),
             genre: None,
             label: None,
             catalog_number: None,
@@ -1109,11 +1224,44 @@ mod tests {
 
         let serialized = serde_json::to_value(metadata).expect("should serialize metadata");
         assert_eq!(serialized["musicalKey"], "Am");
+        assert_eq!(serialized["discNumber"], 2);
+        assert_eq!(serialized["discTotal"], 3);
+        assert_eq!(serialized["trackTotal"], 8);
         assert!(serialized.get("key").is_none());
 
         let update: SongMetadataUpdateable =
             serde_json::from_str(r#"{"musicalKey":"Gm"}"#).expect("should deserialize update");
         assert_eq!(update.musical_key, Some(Some("Gm".to_string())));
+    }
+
+    #[test]
+    fn content_identity_survives_copy_and_rename_but_detects_different_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = super::AtomicBool::new(false);
+        let old = dir.path().join("old.wav");
+        let new = dir.path().join("renamed.wav");
+        std::fs::write(&old, b"same audio bytes").unwrap();
+        std::fs::copy(&old, &new).unwrap();
+        assert_eq!(
+            file_content_hash(&old, &super::AtomicBool::new(true))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::Interrupted
+        );
+        assert_eq!(
+            file_content_hash(&old, &cancel).unwrap(),
+            file_content_hash(&new, &cancel).unwrap()
+        );
+        std::fs::remove_file(&old).unwrap();
+        assert_eq!(
+            file_content_hash(&new, &cancel).unwrap(),
+            hex_digest(b"same audio bytes")
+        );
+        std::fs::write(&new, b"some other bytes").unwrap();
+        assert_ne!(
+            file_content_hash(&new, &cancel).unwrap(),
+            hex_digest(b"same audio bytes")
+        );
     }
 
     #[test]

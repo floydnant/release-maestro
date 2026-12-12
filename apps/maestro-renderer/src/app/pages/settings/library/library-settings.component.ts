@@ -1,4 +1,5 @@
 import {
+    afterRenderEffect,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -17,7 +18,11 @@ import { LibraryService } from '../../../core/services/library.service'
 import { FolderListComponent } from '../../../shared/components/folder-list/folder-list.component'
 import { IconComponent } from '../../../shared/components/icon/icon.component'
 import { ProgressRingComponent } from '../../../shared/components/progress-ring/progress-ring.component'
-import { formatDateRelative, splitPathBaseName } from '../../../shared/utils/formatting.utils'
+import {
+    formatDateRelative,
+    formatTrackCount,
+    splitPathBaseName,
+} from '../../../shared/utils/formatting.utils'
 
 const OUTCOME_LABELS: Record<LibraryScanTerminalResult['outcome'], string> = {
     completed: 'Completed',
@@ -49,10 +54,12 @@ export class LibrarySettingsComponent {
     private readonly electronService = inject(ElectronService)
     readonly library = inject(LibraryService)
     private readonly addFoldersButton = viewChild.required<ElementRef<HTMLButtonElement>>('addFoldersButton')
+    private readonly saveButton = viewChild.required<ElementRef<HTMLButtonElement>>('saveButton')
 
     readonly folders = signal<string[]>([])
     private readonly savedFolders = signal<string[]>([])
     readonly saveInFlight = signal(false)
+    readonly actionError = signal<string | null>(null)
     readonly folderValidations = signal<LibraryFolderValidation[]>([])
     private validationToken = 0
     /** Scan whose completion already refreshed the last-scan panel. */
@@ -83,11 +90,19 @@ export class LibrarySettingsComponent {
         const terminal = this.terminal()
         if (!terminal) return null
         const failed = terminal.discoveryFailureCount + terminal.readFailureCount
-        const parts = [`${terminal.discovered} files discovered`, `${terminal.imported} imported`]
+        const parts = [
+            `${terminal.discovered} file${terminal.discovered === 1 ? '' : 's'} found`,
+            `${terminal.imported} imported`,
+        ]
+        if (terminal.refreshTotal) parts.push(`${terminal.refreshTotal} selected for metadata refresh`)
         if (terminal.missing) parts.push(`${terminal.missing} missing`)
         if (failed) parts.push(`${failed} failed`)
+        if (terminal.coverFailureCount)
+            parts.push(
+                `${terminal.coverFailureCount} artwork cache failure${terminal.coverFailureCount === 1 ? '' : 's'}`,
+            )
         if (terminal.normalizationIssues) {
-            parts.push(`${terminal.normalizationIssues} with tag issues`)
+            parts.push(`${formatTrackCount(terminal.normalizationIssues, null)} with tag issues`)
         }
         return `${OUTCOME_LABELS[terminal.outcome]} ${formatDateRelative(
             new Date(terminal.finishedAt),
@@ -99,17 +114,30 @@ export class LibrarySettingsComponent {
         if (!lastScan) return null
         // `total` is the number of files seen by the scan; `count` would only be
         // the tracks (re-)ingested, which is 0 on a no-op rescan.
-        const parts = [`${lastScan.total} tracks`]
+        const parts = [formatTrackCount(lastScan.total, null)]
+        if (lastScan.refreshTotal) parts.push(`${lastScan.refreshTotal} selected for metadata refresh`)
         if (lastScan.new) parts.push(`${lastScan.new} new`)
         if (lastScan.changed) parts.push(`${lastScan.changed} changed`)
         if (lastScan.missing) parts.push(`${lastScan.missing} missing`)
         if (lastScan.errors) parts.push(`${lastScan.errors} failed`)
-        if (lastScan.normalizationIssues) parts.push(`${lastScan.normalizationIssues} tag issues`)
+        if (lastScan.coverFailureCount)
+            parts.push(
+                `${lastScan.coverFailureCount} artwork cache failure${lastScan.coverFailureCount === 1 ? '' : 's'}`,
+            )
+        if (lastScan.normalizationIssues) {
+            parts.push(`${formatTrackCount(lastScan.normalizationIssues, null)} with tag issues`)
+        }
         return `${formatDateRelative(new Date(lastScan.finishedAt))} · ${parts.join(', ')}`
     })
 
     constructor() {
         void this.loadFolders()
+
+        afterRenderEffect(() => {
+            if (this.actionError() && document.activeElement === document.body) {
+                this.saveButton().nativeElement.focus()
+            }
+        })
 
         // Refresh the last-scan panel when a scan finishes — once per scan, since the
         // refresh itself feeds the signal this effect reads.
@@ -187,12 +215,21 @@ export class LibrarySettingsComponent {
     async saveAndRescan(): Promise<void> {
         if (this.saveInFlight() || this.library.isScanning()) return
         this.saveInFlight.set(true)
+        this.actionError.set(null)
+        const folders = this.folders()
+        let saving = this.isDirty()
         try {
-            if (this.isDirty()) {
-                await this.library.saveFolders(this.folders())
-                this.savedFolders.set(this.folders())
+            if (saving) {
+                await this.library.saveFolders(folders)
+                this.savedFolders.set(folders)
+                saving = false
             }
-            if (this.folders().length > 0) await this.library.startScan('manual')
+            if (folders.length > 0) await this.library.startScan('manual')
+        } catch (error) {
+            console.error('Failed to save library folders or start a scan:', error)
+            this.actionError.set(
+                saving ? 'Could not save your library folders.' : 'Could not start the library scan.',
+            )
         } finally {
             this.saveInFlight.set(false)
         }

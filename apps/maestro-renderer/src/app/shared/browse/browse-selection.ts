@@ -246,10 +246,11 @@ export const selectionAfterRefetch = <TQuery>(
     state: BrowseSelectionState<TQuery>,
     previousTotal: number,
     nextTotal: number,
+    orderChanged = false,
 ): BrowseSelectionState<TQuery> => {
-    if (previousTotal == nextTotal) return state
+    if (previousTotal == nextTotal && !orderChanged) return state
 
-    // Ranges are indices into an ordering whose length just changed, and so is the
+    // Ranges are indices into an ordering that just changed, and so is the
     // anchor — which additionally carries the selection it would re-apply, so leaving
     // it behind lets the next shift-click rebuild what this just cleared.
     if (state.ranges.length > 0) {

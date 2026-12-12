@@ -1,11 +1,12 @@
 import { HlmBadge } from '@spartan-ng/helm/badge'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { HlmOverflowTooltip } from '@spartan-ng/helm/tooltip'
+import { RetryCoverAfterScanDirective } from '../../shared/directives/retry-cover-after-scan.directive'
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import type { AlbumDetail } from '@release-maestro/core'
 import { IconComponent } from '../../shared/components/icon/icon.component'
-import { formatTotalDuration } from '../../shared/utils/formatting.utils'
+import { formatTotalDuration, formatTrackCount } from '../../shared/utils/formatting.utils'
 
 /**
  * The album detail header: cover, title, and the album's own attributes.
@@ -19,7 +20,14 @@ import { formatTotalDuration } from '../../shared/utils/formatting.utils'
     selector: 'app-album-detail-header',
     templateUrl: './album-detail-header.component.html',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [HlmBadge, HlmOverflowTooltip, HlmButton, IconComponent, RouterLink],
+    imports: [
+        RetryCoverAfterScanDirective,
+        HlmBadge,
+        HlmOverflowTooltip,
+        HlmButton,
+        IconComponent,
+        RouterLink,
+    ],
     host: { class: 'flex shrink-0 gap-5 px-4 pb-4 pt-3' },
 })
 export class AlbumDetailHeaderComponent {
@@ -31,7 +39,7 @@ export class AlbumDetailHeaderComponent {
      * honest about what is actually below it.
      */
     songCount = input.required<number>()
-    songCountLabel = input.required<string>()
+    protected songCountText = computed(() => formatTrackCount(this.songCount(), this.album().trackTotal))
 
     /**
      * The album's running time, in words rather than as a timecode — this is a sum, and

@@ -19,19 +19,27 @@ const manifestPath = join(repoRoot, '.agents', 'harness-overrides.json')
 let checks = 0
 let failures = 0
 
+/** @param {string} path */
 const rel = path => relative(repoRoot, path)
 
+/** @param {string} message */
 function pass(message) {
     checks += 1
     process.stdout.write(`ok - ${message}\n`)
 }
 
+/** @param {string} message */
 function fail(message) {
     checks += 1
     failures += 1
     process.stderr.write(`not ok - ${message}\n`)
 }
 
+/**
+ * @param {unknown} condition
+ * @param {string} okMessage
+ * @param {string} failMessage
+ */
 function assert(condition, okMessage, failMessage) {
     if (condition) pass(okMessage)
     else fail(failMessage)
@@ -39,8 +47,17 @@ function assert(condition, okMessage, failMessage) {
 }
 
 // YAML 1.2 treats yes/no as strings. Reject them for boolean policy fields.
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
+/**
+ * @param {string} text
+ * @param {string} file
+ * @returns {Record<string, unknown> | null}
+ */
 function readYaml(text, file) {
     try {
         const document = parseDocument(text)
@@ -50,11 +67,15 @@ function readYaml(text, file) {
         if (!isRecord(data)) throw new Error('expected a YAML mapping')
         return data
     } catch (error) {
-        fail(`${rel(file)} has invalid YAML: ${error.message}`)
+        fail(`${rel(file)} has invalid YAML: ${error instanceof Error ? error.message : String(error)}`)
         return null
     }
 }
 
+/**
+ * @param {string} skillFile
+ * @param {string} name
+ */
 function validateSkill(skillFile, name) {
     const label = rel(skillFile)
     if (
@@ -100,43 +121,44 @@ function validateSkill(skillFile, name) {
 
 // --- Manifest --------------------------------------------------------------------------------
 
-let manifest = { harnesses: {} }
+/** @type {unknown} */
+let manifest
 if (assert(existsSync(manifestPath), `${rel(manifestPath)} exists`, `${rel(manifestPath)} is missing`)) {
     try {
         manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
         pass(`${rel(manifestPath)} is valid JSON`)
     } catch (error) {
-        fail(`${rel(manifestPath)} is not valid JSON: ${error.message}`)
+        fail(
+            `${rel(manifestPath)} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+        )
     }
 }
 
 const harnesses = []
-if (
-    assert(
-        isRecord(manifest) && isRecord(manifest.harnesses) && Object.keys(manifest.harnesses).length > 0,
-        'manifest declares harnesses',
-        `${rel(manifestPath)} needs a non-empty harnesses object`,
-    )
-) {
-    for (const [id, config] of Object.entries(manifest.harnesses)) {
-        const valid =
+const configs = isRecord(manifest) ? manifest.harnesses : undefined
+if (isRecord(configs) && Object.keys(configs).length > 0) {
+    pass('manifest declares harnesses')
+    for (const [id, config] of Object.entries(configs)) {
+        const diverge = isRecord(config) ? config.diverge : undefined
+        if (
             isRecord(config) &&
             typeof config.skillsDir === 'string' &&
             config.skillsDir.trim().length > 0 &&
             !isAbsolute(config.skillsDir) &&
             !relative(repoRoot, resolve(repoRoot, config.skillsDir)).startsWith('..') &&
-            (config.diverge === undefined ||
-                (Array.isArray(config.diverge) && config.diverge.every(name => typeof name === 'string')))
-        if (
-            assert(
-                valid,
-                `${id} has valid configuration`,
+            (diverge === undefined ||
+                (Array.isArray(diverge) && diverge.every(name => typeof name === 'string')))
+        ) {
+            pass(`${id} has valid configuration`)
+            harnesses.push({ id, skillsDir: config.skillsDir, diverge: new Set(diverge ?? []) })
+        } else {
+            fail(
                 `${rel(manifestPath)} harness '${id}' needs a repository-relative skillsDir and an optional array of divergence names`,
             )
-        ) {
-            harnesses.push({ id, skillsDir: config.skillsDir, diverge: new Set(config.diverge ?? []) })
         }
     }
+} else {
+    fail(`${rel(manifestPath)} needs a non-empty harnesses object`)
 }
 
 // --- Canonical skills ------------------------------------------------------------------------
@@ -180,7 +202,7 @@ for (const name of skillNames) {
 
     const sidecarData = readYaml(readFileSync(sidecar, 'utf8'), sidecar)
     if (!sidecarData) continue
-    const iface = sidecarData.interface ?? {}
+    const iface = isRecord(sidecarData.interface) ? sidecarData.interface : {}
     assert(
         typeof iface.display_name === 'string' && iface.display_name.length > 0,
         `${sidecarLabel} declares a display_name`,
@@ -192,7 +214,7 @@ for (const name of skillNames) {
         `${sidecarLabel} needs interface.short_description`,
     )
 
-    const declared = (sidecarData.policy ?? {}).allow_implicit_invocation
+    const declared = isRecord(sidecarData.policy) ? sidecarData.policy.allow_implicit_invocation : undefined
     if (
         assert(
             typeof declared === 'boolean',
@@ -301,6 +323,10 @@ for (const harness of harnesses) {
 // subdirectory that already exists beside the file (`references/reviewer.md`). Globs and
 // `<placeholder>` segments are patterns, not paths.
 
+/**
+ * @param {string} dir
+ * @returns {string[]}
+ */
 function markdownFiles(dir) {
     return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
         const path = join(dir, entry.name)

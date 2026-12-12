@@ -51,6 +51,6 @@ export function on(operation: MainEvent, listener: (event: IpcMainEvent) => void
             console.warn(`Invalid IPC payload for ${operation.channel}`)
             return
         }
-        listener(event)
+        return listener(event)
     })
 }

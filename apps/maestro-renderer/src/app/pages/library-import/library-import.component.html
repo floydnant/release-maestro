@@ -36,12 +36,19 @@
                     </button>
                 </app-folder-list>
 
+                @if (startFailed()) {
+                    <p role="alert" class="mt-3 type-body-sm text-content-danger">
+                        Could not start the library scan. Please try again.
+                    </p>
+                }
+
                 <div class="mt-8 flex items-center gap-3">
                     <button hlmBtn variant="ghost" class="text-content-muted" type="button" (click)="skip()">
                         Skip for now
                     </button>
                     <span class="grow"></span>
                     <button
+                        #continueButton
                         hlmBtn
                         type="button"
                         [disabled]="pendingFolders().length == 0 || startInFlight()"
@@ -93,6 +100,16 @@
                 }"
             >
                 <div>
+                    @if (status.coverFailureCount > 0) {
+                        <p
+                            class="artwork-failures | mt-4 type-body-sm text-pretty text-content-warning"
+                            aria-label="Artwork cache failures"
+                        >
+                            {{ status.coverFailureCount }} artwork cache failure{{
+                                status.coverFailureCount === 1 ? '' : 's'
+                            }}. Imported tracks are still available. We’ll retry on the next scan.
+                        </p>
+                    }
                     @if (step() === 'done') {
                         <p class="text-content-success">
                             <app-icon name="success" color="content.success" size="2.5rem"></app-icon>
@@ -119,6 +136,10 @@
                                 ></app-progress-ring>
                                 Discovering files… {{ status.discovered }} found so far
                             } @else if (status.phase === 'reading') {
+                                @if (status.refreshTotal > 0) {
+                                    Refreshing metadata for {{ status.refreshTotal }}
+                                    {{ status.refreshTotal === 1 ? 'track' : 'tracks' }} after app update.
+                                }
                                 Reading tracks…
                                 <span class="font-mono">{{ status.readDone }} / {{ status.readTotal }}</span>
                             }
@@ -191,14 +212,18 @@
                             </button>
                             <button hlmBtn type="button" (click)="finish()">Take me to my library</button>
                         </div>
-                        @if (status.failedFiles > 0) {
+                        @if (status.failedFiles > 0 || status.coverFailureCount > 0) {
                             <p class="mt-4 type-body-sm">
                                 <a
                                     hlmBtn
                                     variant="link"
                                     class="underline decoration-content-muted hover:decoration-current"
                                     [routerLink]="settingsLink('library-folders')"
-                                    >View failed files</a
+                                    >{{
+                                        status.coverFailureCount > 0
+                                            ? 'View scan failures'
+                                            : 'View failed files'
+                                    }}</a
                                 >
                             </p>
                         }
@@ -218,7 +243,9 @@
                             </p>
                         }
                         <div class="mt-4 flex items-center justify-center gap-3">
-                            <button hlmBtn type="button" (click)="retryScan()">Retry import</button>
+                            <button hlmBtn type="button" [disabled]="startInFlight()" (click)="startImport()">
+                                Retry import
+                            </button>
                             <button hlmBtn variant="secondary" type="button" (click)="backToFolders()">
                                 Change folders
                             </button>
@@ -226,14 +253,18 @@
                                 Continue anyway
                             </button>
                         </div>
-                        @if (status.failedFiles > 0) {
+                        @if (status.failedFiles > 0 || status.coverFailureCount > 0) {
                             <p class="mt-3 type-body-sm">
                                 <a
                                     hlmBtn
                                     variant="link"
                                     class="underline decoration-content-muted hover:decoration-current"
                                     [routerLink]="settingsLink('library-folders')"
-                                    >View failed files</a
+                                    >{{
+                                        status.coverFailureCount > 0
+                                            ? 'View scan failures'
+                                            : 'View failed files'
+                                    }}</a
                                 >
                             </p>
                         }

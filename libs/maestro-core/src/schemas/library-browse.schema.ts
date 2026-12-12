@@ -36,11 +36,13 @@ export type BrowseWindow = z.infer<typeof browseWindowSchema>
  * `rows` — it is what gives a virtual scrollbar its height, and what a range-based
  * selection is checked against for drift (ADR 0004).
  */
-export interface BrowseWindowResult<TRow> {
+export interface BrowseWindowResult<TRow, TMetadata = unknown> {
     rows: TRow[]
     /** Echoed back so a late response can be matched to the window that asked for it. */
     offset: number
     total: number
+    /** Read in the same snapshot as the rows and retained with them across refetches. */
+    metadata?: TMetadata
 }
 
 const sortDirectionSchema = z.enum(['asc', 'desc'])
@@ -80,8 +82,7 @@ export const SongSortField = {
      * only orders a list that is already one album — the album detail page (MAE-119).
      * Sorting a whole library by it would interleave every record's track 1.
      *
-     * A multi-disc album orders `1,1,2,2,3,3…` and cannot do better: there is no disc
-     * number anywhere in the system until MAE-123 lands one.
+     * Album lists order by disc number before track number.
      */
     trackNumber: 'trackNumber',
 } as const
@@ -116,7 +117,7 @@ export type SongPresence = (typeof SongPresence)[keyof typeof SongPresence]
 export const songFilterSchema = z.object({
     artistIds: z.array(z.string()).optional(),
     genreIds: z.array(z.string()).optional(),
-    /** Record labels reach songs through their album. */
+    /** Matches each song’s normalized record-label tag, including songs without albums. */
     recordLabelIds: z.array(z.string()).optional(),
     albumIds: z.array(z.string()).optional(),
     presence: z.enum(SongPresence).optional(),
@@ -173,7 +174,7 @@ export interface ArtistCreditSegment {
 /** One row of the track list. Values are `null` where the tag was absent. */
 export interface SongRow {
     id: string
-    /** Absolute filesystem path — the only stable thing a missing song still has. */
+    /** Last known absolute filesystem path; a reconciled move changes it but keeps the song ID. */
     path: string
     /** `false` once a scan could not find the file. Rendered dimmed and marked. */
     present: boolean
@@ -199,6 +200,7 @@ export interface SongRow {
      * this renders the `null` as unknown rather than filling it in.
      */
     trackNumber: number | null
+    discNumber: number | null
     genreText: string | null
     genres: CatalogEntityRef[]
     recordLabelId: string | null
@@ -212,7 +214,22 @@ export interface SongRow {
     dateAdded: number | null
 }
 
-export type SongWindowResult = BrowseWindowResult<SongRow>
+/** A disc boundary in the full song query's ordering, independent of the loaded window. */
+export interface SongDiscGroup {
+    discNumber: number | null
+    songCount: number
+    trackTotal: number | null
+    startIndex: number
+}
+
+/** Disc sections apply only to a single album in track-number order. */
+export interface SongWindowResult extends BrowseWindowResult<SongRow> {
+    metadata: {
+        discGroups: SongDiscGroup[]
+        /** For more sections than fit in one IPC window, keep absolute layout and selection stable. */
+        discWindow?: { offset: number; total: number; revision: string }
+    }
+}
 
 /**
  * The applied filter's entities, in the order their ids were given. Ids that no
@@ -381,6 +398,8 @@ export interface AlbumDetail {
     recordLabelId: string | null
     recordLabelText: string | null
     songCount: number
+    /** Sum of per-disc track totals, only when all declared discs have known totals. */
+    trackTotal: number | null
     /** Summed song durations in seconds; `null` when no song on the album has one. */
     totalDuration: number | null
     /** Distinct genres across the album's songs, for the header's genre line. */

@@ -1,13 +1,15 @@
+import { emptySongQuery, SongMetadata } from '@release-maestro/core'
 import Database from 'better-sqlite3'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { asc, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
-import { existsSync } from 'fs'
+import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { newSongFixture } from '../../../test/fixtures/song-metadata.fixture'
 import * as schema from '../../database/drizzle.schema'
 import {
+    albumArtistsTable,
     albumsTable,
     artistRawNameArtistsTable,
     artistRawNamesTable,
@@ -28,6 +30,9 @@ import {
 import { NORMALIZER_VERSION } from './library-normalization'
 import { LibraryBrowseRepository } from './library-browse.repository'
 import { LibraryBackendRepository } from './library.backend.repository'
+
+const EXTRACTOR_VERSION = '1111111111111111'
+const NEXT_EXTRACTOR_VERSION = '2222222222222222'
 
 const fact = {
     path: '/music/song.flac',
@@ -51,13 +56,16 @@ describe('LibraryBackendRepository', () => {
     let sqlite: Database.Database
     let db: ReturnType<typeof drizzle<typeof schema>>
     let repository: LibraryBackendRepository
+    let browse: LibraryBrowseRepository
 
     beforeEach(() => {
         sqlite = new Database(':memory:')
         sqlite.pragma('foreign_keys = ON')
         db = drizzle(sqlite, { schema })
         migrate(db, { migrationsFolder })
-        repository = new LibraryBackendRepository(fromPartial({ db }))
+        const database = { db }
+        repository = new LibraryBackendRepository(database)
+        browse = new LibraryBrowseRepository(database)
     })
 
     afterEach(() => sqlite.close())
@@ -84,9 +92,25 @@ describe('LibraryBackendRepository', () => {
 
     it('dates a song inserted directly during metadata ingest', () => {
         const scannedAt = new Date('2026-07-15T10:00:00Z')
-        repository.ingestMetadata(newSongFixture(), fact, scannedAt)
+        repository.ingestMetadata(newSongFixture(), fact, scannedAt, EXTRACTOR_VERSION)
 
         expect(db.select().from(songsTable).get()?.addedAt).toEqual(scannedAt)
+    })
+
+    it('stores disc and track totals from the extractor', () => {
+        repository.ingestMetadata(
+            newSongFixture({ track: 2, discNumber: 2, discTotal: 3, trackTotal: 8 }),
+            fact,
+            new Date('2026-07-15T10:00:00Z'),
+            EXTRACTOR_VERSION,
+        )
+
+        expect(db.select().from(songsTable).get()).toMatchObject({
+            trackNumber: 2,
+            discNumber: 2,
+            discTotal: 3,
+            trackTotal: 8,
+        })
     })
 
     it('uses discovery time when an initial file has no creation time', () => {
@@ -101,7 +125,8 @@ describe('LibraryBackendRepository', () => {
         const first = repository.processPrescanBatch([fact], firstSeenAt)
 
         expect(first).toMatchObject({ new: 1, changed: 0, unchanged: 0 })
-        expect(repository.countSongsNeedingMetadata()).toBe(1)
+        expect(repository.countSongsNeedingMetadata(firstSeenAt, EXTRACTOR_VERSION)).toBe(1)
+        expect(repository.countSongsNeedingVersionRefresh(firstSeenAt, EXTRACTOR_VERSION)).toBe(0)
 
         const secondSeenAt = new Date('2026-06-15T11:00:00Z')
         const second = repository.processPrescanBatch([fact], secondSeenAt)
@@ -115,11 +140,11 @@ describe('LibraryBackendRepository', () => {
     it('re-reads an untouched file when the normalizer revision has moved on', () => {
         const seenAt = new Date('2026-06-15T10:00:00Z')
         repository.processPrescanBatch([fact], seenAt)
-        repository.ingestMetadata(newSongFixture({ artist: 'Alpha' }), fact, seenAt)
+        repository.ingestMetadata(newSongFixture({ artist: 'Alpha' }), fact, seenAt, EXTRACTOR_VERSION)
 
         // Ingested at the current revision, so nothing is pending: the file has not
         // changed and neither have the rules that were applied to it.
-        expect(repository.countSongsNeedingMetadata()).toBe(0)
+        expect(repository.countSongsNeedingMetadata(seenAt, EXTRACTOR_VERSION)).toBe(0)
 
         // Exactly what an older build left behind. The file on disk is untouched, so
         // the fingerprint gate alone would skip this row forever and it would keep
@@ -128,17 +153,67 @@ describe('LibraryBackendRepository', () => {
             .set({ normalizerVersion: NORMALIZER_VERSION - 1 })
             .run()
 
-        expect(repository.countSongsNeedingMetadata()).toBe(1)
-        expect(repository.listSongsNeedingMetadata(null, 10)).toMatchObject([{ path: fact.path }])
+        expect(repository.countSongsNeedingMetadata(seenAt, EXTRACTOR_VERSION)).toBe(1)
+        expect(repository.listSongsNeedingMetadata(seenAt, null, 10, EXTRACTOR_VERSION)).toMatchObject([
+            { path: fact.path },
+        ])
     })
 
     it('treats a row that predates the normalizer version column as pending', () => {
         const seenAt = new Date('2026-06-15T10:00:00Z')
         repository.processPrescanBatch([fact], seenAt)
-        repository.ingestMetadata(newSongFixture({ artist: 'Alpha' }), fact, seenAt)
+        repository.ingestMetadata(newSongFixture({ artist: 'Alpha' }), fact, seenAt, EXTRACTOR_VERSION)
         db.update(songsTable).set({ normalizerVersion: null }).run()
 
-        expect(repository.countSongsNeedingMetadata()).toBe(1)
+        expect(repository.countSongsNeedingMetadata(seenAt, EXTRACTOR_VERSION)).toBe(1)
+    })
+
+    it('re-reads an untouched file after the extractor revision changes', () => {
+        const seenAt = new Date('2026-06-15T10:00:00Z')
+        repository.processPrescanBatch([fact], seenAt)
+        repository.ingestMetadata(newSongFixture(), fact, seenAt, EXTRACTOR_VERSION)
+
+        expect(repository.countSongsNeedingMetadata(seenAt, EXTRACTOR_VERSION)).toBe(0)
+        expect(repository.countSongsNeedingVersionRefresh(seenAt, EXTRACTOR_VERSION)).toBe(0)
+        expect(repository.countSongsNeedingMetadata(seenAt, NEXT_EXTRACTOR_VERSION)).toBe(1)
+        expect(repository.countSongsNeedingVersionRefresh(seenAt, NEXT_EXTRACTOR_VERSION)).toBe(1)
+        expect(repository.listSongsNeedingMetadata(seenAt, null, 10, NEXT_EXTRACTOR_VERSION)).toMatchObject([
+            { path: fact.path },
+        ])
+
+        repository.ingestMetadata(newSongFixture(), fact, seenAt, NEXT_EXTRACTOR_VERSION)
+        expect(repository.countSongsNeedingMetadata(seenAt, NEXT_EXTRACTOR_VERSION)).toBe(0)
+    })
+
+    it('does not refresh unseen rows, but retries a failed read when discovery sees it again', () => {
+        const earlier = new Date('2026-06-15T10:00:00Z')
+        const current = new Date('2026-06-15T11:00:00Z')
+        repository.processPrescanBatch([fact], earlier)
+        repository.ingestMetadata(newSongFixture(), fact, earlier, EXTRACTOR_VERSION)
+
+        // Discovery errors can leave an unseen row present. It must not enter this scan's reads.
+        expect(repository.countSongsNeedingMetadata(current, NEXT_EXTRACTOR_VERSION)).toBe(0)
+        expect(repository.countSongsNeedingVersionRefresh(current, NEXT_EXTRACTOR_VERSION)).toBe(0)
+        expect(repository.listSongsNeedingMetadata(current, null, 10, NEXT_EXTRACTOR_VERSION)).toEqual([])
+
+        repository.processPrescanBatch([fact], current)
+        expect(repository.countSongsNeedingMetadata(current, NEXT_EXTRACTOR_VERSION)).toBe(1)
+        expect(repository.countSongsNeedingVersionRefresh(current, NEXT_EXTRACTOR_VERSION)).toBe(1)
+        // No successful ingest occurred, so the next observed scan still owes the refresh.
+        repository.processPrescanBatch([fact], new Date('2026-06-15T12:00:00Z'))
+        expect(
+            repository.countSongsNeedingMetadata(new Date('2026-06-15T12:00:00Z'), NEXT_EXTRACTOR_VERSION),
+        ).toBe(1)
+    })
+
+    it('re-reads rows from before extractor revisions were stored', () => {
+        const seenAt = new Date('2026-06-15T10:00:00Z')
+        repository.processPrescanBatch([fact], seenAt)
+        repository.ingestMetadata(newSongFixture(), fact, seenAt, EXTRACTOR_VERSION)
+        db.update(songsTable).set({ extractorVersion: null }).run()
+
+        expect(repository.countSongsNeedingMetadata(seenAt, EXTRACTOR_VERSION)).toBe(1)
+        expect(repository.countSongsNeedingVersionRefresh(seenAt, EXTRACTOR_VERSION)).toBe(1)
     })
 
     it('keeps performer references separate from compilation album artists', () => {
@@ -153,8 +228,8 @@ describe('LibraryBackendRepository', () => {
             ],
         })
         const seenAt = new Date('2026-06-15T10:00:00Z')
-        repository.ingestMetadata(metadata, fact, seenAt)
-        repository.ingestMetadata(metadata, fact, seenAt)
+        repository.ingestMetadata(metadata, fact, seenAt, EXTRACTOR_VERSION)
+        repository.ingestMetadata(metadata, fact, seenAt, EXTRACTOR_VERSION)
 
         const artists = db.select().from(artistsTable).all()
         const browse = new LibraryBrowseRepository({ db })
@@ -188,8 +263,8 @@ describe('LibraryBackendRepository', () => {
             ],
         })
         const seenAt = new Date('2026-06-15T10:00:00Z')
-        repository.ingestMetadata(metadata, fact, seenAt)
-        repository.ingestMetadata(metadata, fact, seenAt)
+        repository.ingestMetadata(metadata, fact, seenAt, EXTRACTOR_VERSION)
+        repository.ingestMetadata(metadata, fact, seenAt, EXTRACTOR_VERSION)
 
         expect(db.select().from(songsTable).get()?.externalRefs).toEqual({
             ACOUSTID_ID: ['acoustid-1'],
@@ -238,6 +313,7 @@ describe('LibraryBackendRepository', () => {
             }),
             fact,
             new Date('2026-06-15T10:05:00Z'),
+            EXTRACTOR_VERSION,
         )
 
         const song = db.select().from(songsTable).get()
@@ -312,7 +388,7 @@ describe('LibraryBackendRepository', () => {
                 .where(eq(genreRawNameGenresTable.genreRawNameId, rawGenreName?.id ?? ''))
                 .all(),
         ).toHaveLength(1)
-        expect(repository.countSongsNeedingMetadata()).toBe(0)
+        expect(repository.countSongsNeedingMetadata(seenAt, EXTRACTOR_VERSION)).toBe(0)
     })
 
     it('attributes artist references to the credit named by the tag', () => {
@@ -331,6 +407,7 @@ describe('LibraryBackendRepository', () => {
             }),
             fact,
             scannedAt,
+            EXTRACTOR_VERSION,
         )
 
         const artists = db.select().from(artistsTable).all()
@@ -360,22 +437,313 @@ describe('LibraryBackendRepository', () => {
             artist: 'Correct Artist',
             extraMetadata: [['MUSICBRAINZ_ARTIST_ID', 'correct-id']],
         })
-        repository.ingestMetadata(original, fact, scannedAt)
-        repository.ingestMetadata(corrected, fact, scannedAt)
+        repository.ingestMetadata(original, fact, scannedAt, EXTRACTOR_VERSION)
+        repository.ingestMetadata(corrected, fact, scannedAt, EXTRACTOR_VERSION)
         const artist = db.select().from(artistsTable).where(eq(artistsTable.name, 'Correct Artist')).get()!
         const browse = new LibraryBrowseRepository({ db })
         expect(browse.getArtistDetail(artist.id)?.externalRefs).toEqual({
             MUSICBRAINZ_ARTIST_ID: ['correct-id'],
         })
-        repository.ingestMetadata({ ...corrected, extraMetadata: [] }, fact, scannedAt)
+        repository.ingestMetadata({ ...corrected, extraMetadata: [] }, fact, scannedAt, EXTRACTOR_VERSION)
         expect(browse.getArtistDetail(artist.id)?.externalRefs).toEqual({})
+    })
+
+    it.each<[string, Partial<SongMetadata>]>([
+        ['record label', { label: 'Other label' }],
+        ['album artist', { albumArtist: 'Other artist' }],
+        ['year', { year: 2025 }],
+        ['date', { date: '2025-01-01' }],
+        ['catalog number', { catalogNumber: 'OTHER-1' }],
+        ['title', { albumTitle: 'Other album' }],
+    ])('moves only the retagged song when its %s changes, then removes the empty album', (_, edit) => {
+        const scannedAt = new Date('2026-06-15T10:00:00Z')
+        const first = newSongFixture({
+            albumTitle: 'Album',
+            albumArtist: 'Artist',
+            label: 'Label',
+            year: 2024,
+            date: '2024-01-01',
+            catalogNumber: 'CAT-1',
+            coverPath: '/cache/a.jpg',
+        })
+        const second = {
+            ...first,
+            path: '/music/second.flac',
+            fileName: 'second.flac',
+            coverPath: '/cache/b.jpg',
+        }
+        const secondFact = {
+            ...fact,
+            path: second.path,
+            fileName: second.fileName,
+            createdAt: fact.createdAt + 1000,
+        }
+        repository.ingestMetadata(first, fact, scannedAt, EXTRACTOR_VERSION)
+        repository.ingestMetadata(second, secondFact, scannedAt, EXTRACTOR_VERSION)
+        const originalSongs = db.select().from(songsTable).orderBy(asc(songsTable.path)).all()
+        const originalAlbum = db.select().from(albumsTable).get()
+        if (!originalAlbum) throw new Error('expected original album')
+
+        repository.ingestMetadata({ ...first, ...edit }, fact, scannedAt, EXTRACTOR_VERSION)
+        expect(db.select().from(albumsTable).all()).toHaveLength(2)
+        expect(db.select().from(albumsTable).where(eq(albumsTable.id, originalAlbum.id)).get()).toMatchObject(
+            {
+                dateAdded: new Date(secondFact.createdAt),
+            },
+        )
+        expect(db.select().from(songsTable).where(eq(songsTable.path, second.path)).get()?.albumId).toBe(
+            originalAlbum.id,
+        )
+
+        repository.ingestMetadata({ ...second, ...edit }, secondFact, scannedAt, EXTRACTOR_VERSION)
+        repository.ingestMetadata({ ...first, ...edit }, fact, scannedAt, EXTRACTOR_VERSION)
+        repository.removeUnusedCatalogEntities()
+        const songs = db.select().from(songsTable).orderBy(asc(songsTable.path)).all()
+        const albums = db.select().from(albumsTable).all()
+        expect(songs.map(song => song.id)).toEqual(originalSongs.map(song => song.id))
+        expect(albums).toHaveLength(1)
+        expect(albums[0]?.id).not.toBe(originalAlbum.id)
+        expect(songs.every(song => song.albumId == albums[0]?.id)).toBe(true)
+        expect(browse.getAlbumDetail(albums[0]?.id ?? '')?.coverPath).toBe(first.coverPath)
+        expect(albums[0]).toMatchObject({
+            dateAdded: new Date(secondFact.createdAt),
+        })
+        expect(db.select().from(albumArtistsTable).all()).toHaveLength(1)
+        const rows = browse.querySongs({ query: emptySongQuery(), window: { offset: 0, limit: 10 } }).rows
+        expect(rows).toHaveLength(2)
+        for (const row of rows) {
+            expect(row.recordLabelText).toBe(edit.label ?? first.label)
+            if (!row.recordLabelId) throw new Error('expected record label ID')
+            expect(
+                browse
+                    .querySongs({
+                        query: { ...emptySongQuery(), filter: { recordLabelIds: [row.recordLabelId] } },
+                        window: { offset: 0, limit: 10 },
+                    })
+                    .rows.map(song => song.id),
+            ).toContain(row.id)
+        }
+    })
+
+    it('chooses cover art independently of read order and retains missing artwork as a fallback', () => {
+        const scannedAt = new Date('2026-06-15T10:00:00Z')
+        const first = newSongFixture({ albumTitle: 'Album', coverPath: '/cache/a.jpg' })
+        const second = {
+            ...first,
+            path: '/music/second.flac',
+            fileName: 'second.flac',
+            coverPath: '/cache/b.jpg',
+        }
+        const secondFact = { ...fact, path: second.path, fileName: second.fileName }
+        repository.ingestMetadata(second, secondFact, scannedAt, EXTRACTOR_VERSION)
+        repository.ingestMetadata(first, fact, scannedAt, EXTRACTOR_VERSION)
+        repository.ingestMetadata(second, secondFact, scannedAt, EXTRACTOR_VERSION)
+        expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverPath).toBe(
+            '/cache/a.jpg',
+        )
+        db.update(songsTable).set({ present: false }).where(eq(songsTable.path, first.path)).run()
+        expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverPath).toBe(
+            '/cache/b.jpg',
+        )
+        repository.ingestMetadata({ ...second, coverPath: null }, secondFact, scannedAt, EXTRACTOR_VERSION)
+        expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverPath).toBe(
+            '/cache/a.jpg',
+        )
+        repository.ingestMetadata({ ...first, coverPath: null }, fact, scannedAt, EXTRACTOR_VERSION)
+        expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverPath).toBeNull()
+    })
+
+    it('keeps both album links when two tracks swap albums in a single scan', () => {
+        const at = new Date(fact.modifiedAt)
+        const secondFact = { ...fact, path: '/music/b.flac', fileName: 'b.flac' }
+        const first = newSongFixture({ albumTitle: 'Alpha' })
+        const second = newSongFixture({ ...secondFact, albumTitle: 'Beta' })
+        const albums = () =>
+            db
+                .select({ id: albumsTable.id, title: albumsTable.title })
+                .from(albumsTable)
+                .orderBy(asc(albumsTable.title))
+                .all()
+        repository.ingestMetadata(first, fact, at, EXTRACTOR_VERSION)
+        repository.ingestMetadata(second, secondFact, at, EXTRACTOR_VERSION)
+        const original = albums()
+        repository.ingestMetadata({ ...first, albumTitle: 'Beta' }, fact, at, EXTRACTOR_VERSION)
+        repository.ingestMetadata({ ...second, albumTitle: 'Alpha' }, secondFact, at, EXTRACTOR_VERSION)
+        repository.removeUnusedCatalogEntities()
+        expect(albums()).toEqual(original)
+    })
+
+    it('retains confirmed album-artist aliases independently of member read order', () => {
+        const scannedAt = new Date('2026-06-15T10:00:00Z')
+        const first = newSongFixture({
+            albumTitle: 'Album',
+            albumArtist: 'Artist',
+            extraMetadata: [['MUSICBRAINZ_ALBUM_ARTIST_ID', 'first-id']],
+        })
+        const secondFact = { ...fact, path: '/music/alias.flac', fileName: 'alias.flac' }
+        const second = {
+            ...first,
+            path: secondFact.path,
+            fileName: secondFact.fileName,
+            albumArtist: ' Artist ',
+            extraMetadata: [
+                ['MUSICBRAINZ_ALBUM_ARTIST_ID', 'second-id'],
+            ] satisfies SongMetadata['extraMetadata'],
+        }
+        repository.ingestMetadata(first, fact, scannedAt, EXTRACTOR_VERSION)
+        repository.ingestMetadata(second, secondFact, scannedAt, EXTRACTOR_VERSION)
+        const raw = db
+            .select()
+            .from(artistRawNamesTable)
+            .where(eq(artistRawNamesTable.rawText, ' Artist '))
+            .get()
+        if (!raw) throw new Error('expected raw alias')
+        db.insert(artistsTable).values({ id: 'confirmed-alias', name: 'Confirmed alias' }).run()
+        db.update(artistRawNamesTable)
+            .set({ confirmedByUser: true })
+            .where(eq(artistRawNamesTable.id, raw.id))
+            .run()
+        db.update(artistRawNameArtistsTable)
+            .set({ artistId: 'confirmed-alias' })
+            .where(eq(artistRawNameArtistsTable.artistRawNameId, raw.id))
+            .run()
+        const credits = () =>
+            browse
+                .getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')
+                ?.albumArtists.map(artist => artist.name)
+        for (const [metadata, prescan] of [
+            [first, fact],
+            [second, secondFact],
+            [first, fact],
+        ] as const) {
+            repository.ingestMetadata(metadata, prescan, scannedAt, EXTRACTOR_VERSION)
+            expect(credits()).toEqual(['Artist', 'Confirmed alias'])
+            const artist = db.select().from(artistsTable).where(eq(artistsTable.name, 'Artist')).get()
+            expect(browse.getArtistDetail(artist?.id ?? '')?.externalRefs).toEqual({
+                MUSICBRAINZ_ARTIST_ID: ['first-id'],
+            })
+            expect(browse.getArtistDetail('confirmed-alias')?.externalRefs).toEqual({
+                MUSICBRAINZ_ARTIST_ID: ['second-id'],
+            })
+        }
+    })
+
+    it('removes the last album membership when an album title is cleared', () => {
+        const scannedAt = new Date('2026-06-15T10:00:00Z')
+        repository.ingestMetadata(
+            newSongFixture({ albumTitle: 'Album', albumArtist: 'Artist' }),
+            fact,
+            scannedAt,
+            EXTRACTOR_VERSION,
+        )
+        repository.ingestMetadata(newSongFixture(), fact, scannedAt, EXTRACTOR_VERSION)
+        repository.removeUnusedCatalogEntities()
+        expect(db.select().from(albumsTable).all()).toEqual([])
+        expect(db.select().from(albumArtistsTable).all()).toEqual([])
+        expect(db.select().from(songsTable).get()?.albumId).toBeNull()
+    })
+
+    it('backfills covers and removes legacy empty albums without dropping missing songs', () => {
+        const scannedAt = new Date('2026-06-15T10:00:00Z')
+        repository.ingestMetadata(
+            newSongFixture({ albumTitle: 'Album', albumArtist: 'Artist', coverPath: '/cache/a.jpg' }),
+            fact,
+            scannedAt,
+            EXTRACTOR_VERSION,
+        )
+        db.update(songsTable).set({ present: false }).run()
+        db.update(albumsTable).set({ coverPath: '/cache/stale.jpg' }).run()
+        db.insert(albumsTable).values({ id: 'empty', identityKey: 'empty', title: 'Empty' }).run()
+        const artist = db.select().from(artistsTable).get()
+        if (!artist) throw new Error('expected artist')
+        db.insert(albumArtistsTable).values({ albumId: 'empty', artistId: artist.id }).run()
+
+        const migration = readFileSync(join(migrationsFolder, '0012_reconcile-album-fields.sql'), 'utf8')
+        sqlite.exec(migration)
+        sqlite.exec(migration)
+        expect(db.select().from(albumsTable).all()).toEqual([
+            expect.objectContaining({ title: 'Album', coverPath: '/cache/a.jpg' }),
+        ])
+        expect(db.select().from(albumArtistsTable).all()).toHaveLength(1)
+        expect(db.select().from(songsTable).get()?.present).toBe(false)
+    })
+
+    it('backfills all confirmed album credits without rereading missing member files', () => {
+        const scannedAt = new Date('2026-06-15T10:00:00Z')
+        for (const [index, albumArtist] of ['Artist', ' Artist '].entries()) {
+            const song = { ...fact, path: `/music/${index}.flac`, fileName: `${index}.flac` }
+            repository.ingestMetadata(
+                newSongFixture({ ...song, albumTitle: 'Album', albumArtist }),
+                song,
+                scannedAt,
+                EXTRACTOR_VERSION,
+            )
+        }
+        db.insert(artistsTable)
+            .values([
+                { id: 'alpha', name: 'Alpha' },
+                { id: 'beta', name: 'Beta' },
+                { id: 'zed', name: 'Zed' },
+            ])
+            .run()
+        for (const [rawText, artistId] of [
+            ['Artist', 'beta'],
+            [' Artist ', 'zed'],
+        ] as const) {
+            const raw = db
+                .select()
+                .from(artistRawNamesTable)
+                .where(eq(artistRawNamesTable.rawText, rawText))
+                .get()
+            if (!raw) throw new Error('expected member alias')
+            db.update(artistRawNamesTable)
+                .set({ confirmedByUser: true })
+                .where(eq(artistRawNamesTable.id, raw.id))
+                .run()
+            db.delete(artistRawNameArtistsTable)
+                .where(eq(artistRawNameArtistsTable.artistRawNameId, raw.id))
+                .run()
+            db.insert(artistRawNameArtistsTable)
+                .values([
+                    { artistRawNameId: raw.id, artistId, position: 0 },
+                    { artistRawNameId: raw.id, artistId: 'alpha', position: 1 },
+                ])
+                .run()
+        }
+        const album = db.select().from(albumsTable).get()
+        if (!album) throw new Error('expected shared album')
+        // The old ingest kept only the last member's credits. No file is reachable to repair it.
+        db.delete(albumArtistsTable).run()
+        db.insert(albumArtistsTable).values({ albumId: album.id, artistId: 'zed' }).run()
+        db.update(songsTable).set({ present: false }).run()
+        const songsBefore = db.select().from(songsTable).all()
+        const resolutionsBefore = db.select().from(artistRawNameArtistsTable).all()
+
+        const migration = readFileSync(join(migrationsFolder, '0012_reconcile-album-fields.sql'), 'utf8')
+        for (let attempt = 0; attempt < 2; attempt++) {
+            sqlite.exec(migration)
+            expect(
+                db.select().from(albumArtistsTable).orderBy(asc(albumArtistsTable.position)).all(),
+            ).toEqual([
+                { albumId: album.id, artistId: 'beta', role: 'primary', position: 0 },
+                { albumId: album.id, artistId: 'zed', role: 'primary', position: 1 },
+                { albumId: album.id, artistId: 'alpha', role: 'primary', position: 2 },
+            ])
+            expect(browse.getAlbumDetail(album.id)?.albumArtists.map(artist => artist.id)).toEqual([
+                'beta',
+                'zed',
+                'alpha',
+            ])
+            expect(db.select().from(songsTable).all()).toEqual(songsBefore)
+            expect(db.select().from(artistRawNameArtistsTable).all()).toEqual(resolutionsBefore)
+        }
     })
 
     it('reapplies a user-confirmed raw-name resolution in order', () => {
         const scannedAt = new Date('2026-06-15T10:00:00Z')
         repository.processPrescanBatch([fact], scannedAt)
         const metadata = newSongFixture({ artist: 'Alpha & Beta' })
-        repository.ingestMetadata(metadata, fact, scannedAt)
+        repository.ingestMetadata(metadata, fact, scannedAt, EXTRACTOR_VERSION)
 
         const rawName = db
             .select()
@@ -410,7 +778,7 @@ describe('LibraryBackendRepository', () => {
             ])
             .run()
 
-        repository.ingestMetadata(metadata, fact, new Date('2026-06-15T11:00:00Z'))
+        repository.ingestMetadata(metadata, fact, new Date('2026-06-15T11:00:00Z'), EXTRACTOR_VERSION)
 
         const song = db.select().from(songsTable).get()
         if (!song) throw new Error('expected ingested song')
@@ -429,7 +797,7 @@ describe('LibraryBackendRepository', () => {
         const scannedAt = new Date('2026-06-15T10:00:00Z')
         repository.processPrescanBatch([fact], scannedAt)
         const metadata = newSongFixture({ genre: 'Psytrance / Goa' })
-        repository.ingestMetadata(metadata, fact, scannedAt)
+        repository.ingestMetadata(metadata, fact, scannedAt, EXTRACTOR_VERSION)
 
         const rawName = db
             .select()
@@ -463,7 +831,7 @@ describe('LibraryBackendRepository', () => {
             ])
             .run()
 
-        repository.ingestMetadata(metadata, fact, new Date('2026-06-15T11:00:00Z'))
+        repository.ingestMetadata(metadata, fact, new Date('2026-06-15T11:00:00Z'), EXTRACTOR_VERSION)
 
         const song = db.select().from(songsTable).get()
         if (!song) throw new Error('expected ingested song')
@@ -489,7 +857,7 @@ describe('LibraryBackendRepository', () => {
         const scannedAt = new Date('2026-06-15T10:00:00Z')
         repository.processPrescanBatch([fact], scannedAt)
         const metadata = newSongFixture({ artist: 'Alpha & Beta' })
-        repository.ingestMetadata(metadata, fact, scannedAt)
+        repository.ingestMetadata(metadata, fact, scannedAt, EXTRACTOR_VERSION)
 
         const issue = db
             .select()
@@ -504,7 +872,7 @@ describe('LibraryBackendRepository', () => {
             .where(eq(normalizationIssuesTable.id, issue.id))
             .run()
 
-        repository.ingestMetadata(metadata, fact, new Date('2026-06-15T11:00:00Z'))
+        repository.ingestMetadata(metadata, fact, new Date('2026-06-15T11:00:00Z'), EXTRACTOR_VERSION)
 
         expect(
             db.select().from(normalizationIssuesTable).where(eq(normalizationIssuesTable.id, issue.id)).get(),
@@ -517,7 +885,12 @@ describe('LibraryBackendRepository', () => {
     it('marks open normalization issues as disappeared when the detector no longer emits them', () => {
         const scannedAt = new Date('2026-06-15T10:00:00Z')
         repository.processPrescanBatch([fact], scannedAt)
-        repository.ingestMetadata(newSongFixture({ artist: 'Alpha & Beta' }), fact, scannedAt)
+        repository.ingestMetadata(
+            newSongFixture({ artist: 'Alpha & Beta' }),
+            fact,
+            scannedAt,
+            EXTRACTOR_VERSION,
+        )
 
         const issue = db
             .select()
@@ -527,7 +900,7 @@ describe('LibraryBackendRepository', () => {
         if (!issue) throw new Error('expected normalization issue')
 
         const rescannedAt = new Date('2026-06-15T11:00:00Z')
-        repository.ingestMetadata(newSongFixture({ artist: 'Alpha' }), fact, rescannedAt)
+        repository.ingestMetadata(newSongFixture({ artist: 'Alpha' }), fact, rescannedAt, EXTRACTOR_VERSION)
 
         expect(
             db.select().from(normalizationIssuesTable).where(eq(normalizationIssuesTable.id, issue.id)).get(),
@@ -535,5 +908,140 @@ describe('LibraryBackendRepository', () => {
             status: NormalizationIssueStatus.Disappeared,
             closedAt: rescannedAt,
         })
+    })
+
+    it('retains referenced entities and confirmed genres even when songs are missing or have null tags', () => {
+        const scannedAt = new Date('2026-06-15T10:00:00Z')
+        repository.ingestMetadata(
+            newSongFixture({
+                artist: 'Performer',
+                albumArtist: 'Album Artist',
+                albumTitle: 'Album',
+                genre: 'Confirmed Genre',
+                label: 'Album Label',
+            }),
+            fact,
+            scannedAt,
+            EXTRACTOR_VERSION,
+        )
+        db.update(genreRawNamesTable).set({ confirmedByUser: true }).run()
+        repository.ingestMetadata(
+            newSongFixture({
+                artist: 'Performer',
+                albumArtist: 'Album Artist',
+                albumTitle: 'Album',
+                genre: 'Current Genre',
+                label: 'Album Label',
+            }),
+            fact,
+            scannedAt,
+            NEXT_EXTRACTOR_VERSION,
+        )
+        db.update(songsTable).set({ present: false }).run()
+        repository.ingestMetadata(
+            newSongFixture({ path: '/music/single.flac', genre: null, label: 'Song Label' }),
+            { ...fact, path: '/music/single.flac' },
+            scannedAt,
+            EXTRACTOR_VERSION,
+        )
+        const catalog = () => ({
+            albums: db.select().from(albumsTable).orderBy(asc(albumsTable.id)).all(),
+            artists: db.select().from(artistsTable).orderBy(asc(artistsTable.id)).all(),
+            artistNames: db.select().from(artistRawNamesTable).orderBy(asc(artistRawNamesTable.id)).all(),
+            genres: db.select().from(genresTable).orderBy(asc(genresTable.id)).all(),
+            genreNames: db.select().from(genreRawNamesTable).orderBy(asc(genreRawNamesTable.id)).all(),
+            labels: db.select().from(recordLabelsTable).orderBy(asc(recordLabelsTable.id)).all(),
+        })
+        const before = catalog()
+
+        repository.removeUnusedCatalogEntities()
+        repository.removeUnusedCatalogEntities()
+
+        expect(catalog()).toEqual(before)
+    })
+
+    it('collects entities left behind by a re-read while retaining confirmed resolutions', () => {
+        const scannedAt = new Date('2026-06-15T10:00:00Z')
+        repository.ingestMetadata(
+            newSongFixture({
+                artist: 'Old Artist',
+                albumArtist: 'Old Artist',
+                albumTitle: 'Old Album',
+                genre: 'Old Genre',
+                label: 'Old Label',
+            }),
+            fact,
+            scannedAt,
+            EXTRACTOR_VERSION,
+        )
+        const confirmedArtist = db
+            .select()
+            .from(artistRawNamesTable)
+            .where(eq(artistRawNamesTable.rawText, 'Old Artist'))
+            .get()
+        if (!confirmedArtist) throw new Error('expected raw artist name')
+        db.update(artistRawNamesTable)
+            .set({ confirmedByUser: true })
+            .where(eq(artistRawNamesTable.id, confirmedArtist.id))
+            .run()
+
+        repository.ingestMetadata(
+            newSongFixture({
+                artist: 'New Artist',
+                albumArtist: 'New Artist',
+                albumTitle: 'New Album',
+                genre: 'New Genre',
+                label: 'New Label',
+            }),
+            fact,
+            new Date('2026-06-15T11:00:00Z'),
+            NEXT_EXTRACTOR_VERSION,
+        )
+        repository.removeUnusedCatalogEntities()
+
+        expect(
+            db
+                .select()
+                .from(albumsTable)
+                .all()
+                .map(album => album.title),
+        ).toEqual(['New Album'])
+        expect(
+            db
+                .select()
+                .from(artistsTable)
+                .all()
+                .map(artist => artist.name)
+                .sort(),
+        ).toEqual(['New Artist', 'Old Artist'])
+        expect(
+            db
+                .select()
+                .from(genresTable)
+                .all()
+                .map(genre => genre.name),
+        ).toEqual(['New Genre'])
+        expect(
+            db
+                .select()
+                .from(recordLabelsTable)
+                .all()
+                .map(label => label.name),
+        ).toEqual(['New Label'])
+        expect(
+            db
+                .select()
+                .from(artistRawNamesTable)
+                .all()
+                .map(name => name.rawText)
+                .sort(),
+        ).toEqual(['New Artist', 'Old Artist'])
+        expect(
+            db
+                .select()
+                .from(genreRawNamesTable)
+                .all()
+                .map(name => name.rawText),
+        ).toEqual(['New Genre'])
     })
 })

@@ -10,6 +10,8 @@ const { statSync } = require('node:fs')
 /** Marker classes Tailwind reads as variant targets; they legitimately emit no CSS of their own. */
 const VARIANT_MARKERS = /^(group|peer)(\/[^\s/]+)?$/
 
+/** @import {AuthorityRequest, AuthorityResponse, LookupRequest} from './tailwind-worker.mjs' with { 'resolution-mode': 'import' } */
+/** @type {((request: AuthorityRequest) => AuthorityResponse) & ((request: LookupRequest) => boolean)} */
 const queryTailwind = createSyncFn(require.resolve('./tailwind-worker.mjs'))
 
 /** @type {Map<string, { classList: string[], classes: Set<string>, dependencies: Map<string, string|null> }>} */
@@ -38,9 +40,7 @@ function getAuthority(stylesheetPath) {
     const cached = authorityCache.get(stylesheetPath)
     if (cached && isCurrent(cached)) return cached
 
-    const loaded = /** @type {{ classList: string[], dependencies: [string, string|null][] }} */ (
-        queryTailwind({ operation: 'authority', stylesheetPath })
-    )
+    const loaded = queryTailwind({ operation: 'authority', stylesheetPath })
     const authority = {
         classList: loaded.classList,
         classes: new Set(loaded.classList),

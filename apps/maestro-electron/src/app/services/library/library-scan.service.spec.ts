@@ -1,6 +1,8 @@
 import { Subject } from 'rxjs'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { LibraryFolderValidation, LibraryScanUpdate } from '@release-maestro/core'
+import { deferred } from '../../../test/fixtures/deferred.fixture'
+import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { InMemoryStore } from '../../utils/persistent-store.util'
 import { LibraryScanService, LibraryScanState } from './library-scan.service'
 
@@ -63,7 +65,7 @@ describe('LibraryScanService', () => {
         const status = await service.startScan('startup')
 
         // The unplugged drive is dropped from the walk, not treated as fatal.
-        expect(backend.scan).toHaveBeenCalledWith(['/music'], expect.anything(), true)
+        expect(backend.scan).toHaveBeenCalledWith(['/music'], expect.anything(), true, ['/usb/drive'])
         expect(status.phase).toBe('discovering')
         expect(status.scannedFolders).toEqual(['/music'])
         expect(status.unavailableFolders).toEqual(['/usb/drive'])
@@ -78,7 +80,7 @@ describe('LibraryScanService', () => {
         const status = await service.startScan('startup')
 
         // An empty walk discovers nothing, which is what marks everything missing.
-        expect(backend.scan).toHaveBeenCalledWith([], expect.anything(), true)
+        expect(backend.scan).toHaveBeenCalledWith([], expect.anything(), true, ['/usb/drive'])
         expect(status.scannedFolders).toEqual([])
         expect(status.unavailableFolders).toEqual(['/usb/drive'])
     })
@@ -98,7 +100,7 @@ describe('LibraryScanService', () => {
 
         const status = await service.startScan('startup')
 
-        expect(backend.scan).toHaveBeenCalledWith(['/music'], expect.anything(), true)
+        expect(backend.scan).toHaveBeenCalledWith(['/music'], expect.anything(), true, [])
         expect(status.scannedFolders).toEqual(['/music'])
     })
 
@@ -127,7 +129,7 @@ describe('LibraryScanService', () => {
         expect(second.scanId).not.toBe(running.scanId)
         expect(second.phase).toBe('discovering')
         expect(backend.scan).toHaveBeenCalledTimes(2)
-        expect(backend.scan).toHaveBeenLastCalledWith(['/other'], expect.anything(), true)
+        expect(backend.scan).toHaveBeenLastCalledWith(['/other'], expect.anything(), true, [])
     })
 
     it('a cancel during folder validation is not lost', async () => {
@@ -153,13 +155,45 @@ describe('LibraryScanService', () => {
         expect(backend.scan).not.toHaveBeenCalled()
     })
 
+    it('does not start discovery after shutdown while validation and a takeover are pending', async () => {
+        const validation = deferred()
+        folders.validate.mockImplementationOnce(() =>
+            validation.promise.then(() => [availableFolder('/music')]),
+        )
+        const starting = service.startScan('startup')
+        await jest.advanceTimersByTimeAsync(0)
+        expect(folders.validate).toHaveBeenCalledTimes(1)
+        const queued = service.startScan('manual', ['/other'])
+
+        const shutdown = service[PROVIDER_DESTROY]()
+        validation.resolve()
+        expect((await starting).phase).toBe('cancelled')
+        await expect(queued).rejects.toThrow(/shutting down/)
+        await shutdown
+        expect(backend.scan).not.toHaveBeenCalled()
+    })
+
+    it('aborts an active scan and waits for its stream to finish on shutdown', async () => {
+        const running = await service.startScan('startup')
+        const signal = backend.scan.mock.calls[0][1] as AbortSignal
+        const drained = jest.fn()
+        const shutdown = service[PROVIDER_DESTROY]().then(drained)
+        await jest.advanceTimersByTimeAsync(0)
+        expect(signal.aborted).toBe(true)
+        expect(drained).not.toHaveBeenCalled()
+
+        updates$.complete()
+        await shutdown
+        expect(running.phase).toBe('cancelled')
+    })
+
     it('a completed scan produces a full terminal result and persists only the aggregate', async () => {
         const status = await service.startScan('onboarding', ['/music'])
 
         updates$.next({ phase: 'discovery', discovered: 3, new: 2, changed: 0, unchanged: 1 })
         // Failure during discovery…
         updates$.next({ phase: 'itemError', path: '/music/locked.flac', error: 'EACCES' })
-        updates$.next({ phase: 'started', total: 2 })
+        updates$.next({ phase: 'started', total: 2, refreshTotal: 0 })
         // …and a failure during the read phase stay separately counted.
         updates$.next({
             phase: 'itemError',
@@ -199,7 +233,73 @@ describe('LibraryScanService', () => {
 
         updates$ = new Subject<LibraryScanUpdate>()
         await service.startScan('manual', ['/music'])
-        expect(backend.scan).toHaveBeenLastCalledWith(['/music'], expect.anything(), false)
+        expect(backend.scan).toHaveBeenLastCalledWith(['/music'], expect.anything(), false, [])
+    })
+
+    it('previews the folder image and counts an artwork-only read when caching embedded art fails', async () => {
+        const status = await service.startScan('startup', ['/music'])
+        updates$.next({ phase: 'started', total: 1, refreshTotal: 0 })
+        updates$.next({
+            phase: 'item',
+            metadata: fromPartial({
+                coverPath: '/music/front.jpg',
+                coverError: { path: '/cache/b.png', message: 'write blocked' },
+            }),
+        })
+        updates$.next({ phase: 'coverError', path: '/cache/b.png', error: 'write blocked' })
+        updates$.next({ phase: 'completed', count: 1, total: 1, errors: 0, artworkOnly: 1 })
+        updates$.complete()
+        expect(service.getSnapshot().albums).toMatchObject([{ coverPath: '/music/front.jpg' }])
+        expect(status.terminal).toMatchObject({ imported: 1, artworkOnly: 1, coverFailureCount: 1 })
+    })
+
+    it('counts artwork failures separately before and after deep read and persists their aggregate', async () => {
+        const status = await service.startScan('manual', ['/music'])
+        updates$.next({ phase: 'coverError', path: '/cache/a.png', error: 'inspection blocked' })
+        updates$.next({ phase: 'started', total: 1, refreshTotal: 0 })
+        updates$.next({
+            phase: 'item',
+            metadata: fromPartial({
+                coverPath: '/cache/b.png',
+                coverError: { path: '/cache/b.png', message: 'write blocked' },
+            }),
+        })
+        updates$.next({ phase: 'coverError', path: '/cache/b.png', error: 'write blocked' })
+        updates$.next({ phase: 'progress', done: 1, total: 1 })
+        updates$.next({ phase: 'completed', count: 1, total: 1, errors: 0 })
+        updates$.complete()
+        expect(status).toMatchObject({ imported: 1, failedFiles: 0, coverFailureCount: 2 })
+        expect(status.terminal).toMatchObject({
+            imported: 1,
+            discoveryFailureCount: 0,
+            readFailureCount: 0,
+            coverFailureCount: 2,
+            failuresTruncated: false,
+            failures: [
+                { stage: 'cover', path: '/cache/a.png', message: 'inspection blocked' },
+                { stage: 'cover', path: '/cache/b.png', message: 'write blocked' },
+            ],
+        })
+        expect(stateStore.get('lastScan')).toMatchObject({ count: 1, errors: 0, coverFailureCount: 2 })
+        expect(service.getSnapshot().albums).toEqual([])
+    })
+
+    it('publishes the final classification after discovery paths reconcile as moves', async () => {
+        const status = await service.startScan('manual', ['/music'])
+        updates$.next({ phase: 'discovery', discovered: 2, new: 1, changed: 0, unchanged: 1 })
+        updates$.next({
+            phase: 'completed',
+            count: 1,
+            total: 2,
+            new: 0,
+            changed: 1,
+            unchanged: 1,
+            missing: 0,
+        })
+        updates$.complete()
+        expect(status).toMatchObject({ new: 0, changed: 1, unchanged: 1 })
+        expect(status.terminal).toMatchObject({ new: 0, changed: 1, unchanged: 1, missing: 0 })
+        expect(stateStore.get('lastScan')).toMatchObject({ new: 0, changed: 1, unchanged: 1 })
     })
 
     it('an aborted scan terminates as cancelled, not failed', async () => {
@@ -232,7 +332,7 @@ describe('LibraryScanService', () => {
 
         updates$.next({ phase: 'discovery', discovered: 1, new: 1, changed: 0, unchanged: 0 })
         const afterDiscovery = status.revision
-        updates$.next({ phase: 'started', total: 1 })
+        updates$.next({ phase: 'started', total: 1, refreshTotal: 0 })
 
         expect(afterDiscovery).toBeGreaterThan(initial)
         expect(status.revision).toBeGreaterThan(afterDiscovery)
@@ -247,6 +347,6 @@ describe('LibraryScanService', () => {
 
         expect(second.phase).toBe('discovering')
         expect(backend.scan).toHaveBeenCalledTimes(2)
-        expect(backend.scan).toHaveBeenLastCalledWith(['/music'], expect.anything(), true)
+        expect(backend.scan).toHaveBeenLastCalledWith(['/music'], expect.anything(), true, [])
     })
 })

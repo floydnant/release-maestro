@@ -1,20 +1,77 @@
 import { inject, Injectable } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import {
+    assertUnreachable,
     EmailImportProgressUpdate,
     EmailImportTrigger,
+    FeedItemView,
     HydratedFeedItem,
+    ScrapedLinkMetadata,
     USE_SAME_MESSAGE,
 } from '@release-maestro/core'
-import { EMPTY, fromEventPattern, share } from 'rxjs'
+import { EMPTY, fromEventPattern, merge, share, Subject } from 'rxjs'
 import { UiSideException } from '../../shared/ui-facing.exceptions'
 import { ElectronService } from './electron/electron.service'
+
+export type RunningEmailImportUpdate = Extract<
+    EmailImportProgressUpdate,
+    { phase: 'started' | 'processing' | 'finishing' }
+>
+
+/** Whether the import can still be cancelled, and blocks starting another. */
+export function isEmailImportRunning(
+    update: EmailImportProgressUpdate | null,
+): update is RunningEmailImportUpdate {
+    if (update === null) return false
+    switch (update.phase) {
+        case 'started':
+        case 'processing':
+        case 'finishing':
+            return true
+        case 'completed':
+        case 'cancelled':
+        case 'error':
+            return false
+        default:
+            return assertUnreachable(update)
+    }
+}
+
+/** What a running import shows: a spinner until the export reports a count, then that count. */
+export function emailImportActivity(update: RunningEmailImportUpdate) {
+    switch (update.phase) {
+        case 'started':
+            return {
+                phase: update.phase,
+                ring: 'spinning',
+                percent: 0,
+                label: 'Checking mail…',
+                count: null,
+            } as const
+        case 'processing':
+        case 'finishing': {
+            const { current, total } = update
+            return {
+                phase: update.phase,
+                ring: 'progress',
+                // Multiplied first, so a count that divides evenly gives a whole percent
+                percent: total === 0 ? 0 : (current * 100) / total,
+                // After export, counts emails saved so far; it can wait on Bandcamp for a long time
+                label: update.phase === 'processing' ? 'Importing emails' : 'Processing emails',
+                count: `${current}/${total}`,
+            } as const
+        }
+        default:
+            return assertUnreachable(update)
+    }
+}
 
 @Injectable({
     providedIn: 'root',
 })
 export class FeedService {
     private electronService = inject(ElectronService)
+    private readonly manualStartFailures = new Subject<EmailImportProgressUpdate>()
 
     emailImportProgress$ = this.electronService.isElectron
         ? fromEventPattern<EmailImportProgressUpdate>(
@@ -27,11 +84,25 @@ export class FeedService {
      * The latest update of the running or last import in this session. Held here, for the life of the
      * app, so a page that opens mid-import shows it at once rather than at the next update.
      */
-    readonly emailImportUpdate = toSignal(this.emailImportProgress$, { initialValue: null })
+    readonly emailImportUpdate = toSignal(merge(this.emailImportProgress$, this.manualStartFailures), {
+        initialValue: null,
+    })
 
     /** Resolves when the import settles. An `auto` request is a no-op unless the last import is stale. */
     async triggerEmailImport(trigger: EmailImportTrigger) {
-        await this.electronService.api.triggerEmailImport({ trigger })
+        try {
+            await this.electronService.api.triggerEmailImport({ trigger })
+        } catch (error) {
+            // Before the service starts, there is no progress event to report a failed manual request.
+            if (trigger === 'manual') {
+                this.manualStartFailures.next({
+                    phase: 'error',
+                    trigger,
+                    errorMessage: 'Could not start the import. Please try again.',
+                })
+            }
+            throw error
+        }
     }
     cancelEmailImport() {
         this.electronService.api.cancelEmailImport()
@@ -50,17 +121,31 @@ export class FeedService {
         return result
     }
 
+    /**
+     * Loads releases that failed to load again, such as after Bandcamp's rate limit has passed. Releases
+     * come back under the requested IDs, still carrying an `error` if they failed again.
+     */
+    async reloadFeedItems(ids: string[]): Promise<HydratedFeedItem[]> {
+        const result = await this.electronService.api.reloadFeedItems({ ids })
+        if (!Array.isArray(result)) {
+            throw new UiSideException(result.message, result.userFacingMessage ?? USE_SAME_MESSAGE)
+        }
+
+        return result
+    }
+
+    /** Page previews for links on loaded releases, keyed by URL. URLs without a preview are absent. */
+    loadLinkPreviews(urls: string[]): Promise<Record<string, ScrapedLinkMetadata>> {
+        return this.electronService.api.loadLinkPreviews({ urls })
+    }
+
     async hasFeed(): Promise<boolean> {
         const hasFeed = await this.electronService.api.hasFeed()
 
         return hasFeed
     }
 
-    markFeedItemViewed(id: string, feedItemType: HydratedFeedItem['type'], isSnoozed = false): Promise<void> {
-        return this.electronService.api.markFeedItemViewed({
-            id,
-            type: feedItemType,
-            isSnoozed,
-        })
+    markFeedItemViewed(view: FeedItemView): Promise<void> {
+        return this.electronService.api.markFeedItemViewed(view)
     }
 }

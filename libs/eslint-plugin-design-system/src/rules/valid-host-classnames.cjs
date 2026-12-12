@@ -2,6 +2,8 @@
  * The component decorator's `host: { class: '...' }` is a styling surface the template AST never
  * sees, so it gets the same existence check from the TypeScript side.
  */
+/** @import { ClassCheckerOptions } from '../lib/class-checker.cjs' */
+
 const { createClassChecker, sharedSchema } = require('../lib/class-checker.cjs')
 const { CLASS_MESSAGES, describeUnknownClass, HOST_MESSAGES } = require('../lib/diagnostics.cjs')
 const { designTokenVariables, themeReferences, tokenizeClassList } = require('../lib/class-list.cjs')
@@ -43,7 +45,7 @@ function propertyNamed(objectExpression, name) {
 }
 
 /** @type {import('eslint').Rule.RuleModule} */
-module.exports = {
+const rule = {
     meta: {
         type: 'problem',
         docs: {
@@ -54,6 +56,7 @@ module.exports = {
     },
 
     create(context) {
+        /** @type {ClassCheckerOptions} */
         const options = context.options[0] ?? {}
         const reportDynamic = options.reportDynamic ?? true
         const sourceCode = context.sourceCode
@@ -160,3 +163,5 @@ module.exports = {
         }
     },
 }
+
+module.exports = rule

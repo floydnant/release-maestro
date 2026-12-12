@@ -108,8 +108,10 @@ cross-platform packaging behavior.
 
 CI runs `make dev-instance-self-test` as a separate job. Run it locally after committing changes to
 `tools/dev-instance`; it starts two complete development stacks in temporary worktrees from `HEAD`,
-so uncommitted changes are not included.
+so uncommitted changes are not included. It prepares the shared Electron binary before starting either stack.
 `make test-tools` runs the focused repository tools suite. `make test` and `make sure` include it.
+It also exercises the real ESLint configuration with allowed and forbidden process imports,
+including type-only imports and shared-contract restrictions.
 It includes the security gate, exception expiry, checksum verification, SBOM dependency scope, and
 GitHub dependency-snapshot graph tests.
 The tools suite also covers remediation freshness, rollback, complete advisory removal, and PR
@@ -143,7 +145,36 @@ that relaunches the app has one trace attachment per launch. Use `make e2e-show-
 them. Standalone screenshots are for on-demand visual review of the running app, not routine E2E
 diagnostics; keep one-off captures out of committed behavioral specs.
 
+### Which CI jobs run
+
+On every PR and main push, the Quality workflow runs `make typecheck-js` and `make format-check`
+in the format job. The agents job checks the agent harness.
+The [job selector](../tools/ci/select-checks.mjs) compares the checkout with the PR base or the previous
+main commit. A new commit cancels the previous Quality run for that PR, including its installer builds.
+
+- Docs and skill edits can finish after the format and agents jobs.
+- Edits to application and core unit specs, Rust integration tests, and metadata fixtures run
+  lint and tests without packaging the app. Tailwind excludes renderer unit specs from generated
+  styles. Repository tool fixtures run the tools suite.
+- Edits to Jest tests in the E2E project's renderer and support directories run lint, unit tests,
+  and `make typecheck-e2e`. When a Playwright suite runs, its Nx target handles the type check.
+- Changes specific to the packaged Electron or renderer suite run that suite with lint and unit tests.
+  Edits specific to development Electron E2E run lint, unit tests, and the E2E type check.
+- Security workflow, runtime scanner, and exception edits run the repository tools tests. Changes
+  to the SBOM generator also build installers so CI exercises artifact scanning.
+- Shared build inputs such as lockfiles select all job types. Release PRs, manual Quality runs,
+  and unavailable diffs run all Quality tests. To produce installers manually, run Build.
+
+For renderer UI changes, PRs run the Chromium suite on Linux and packaged Electron tests on all
+three platforms. Windows lists the renderer tests through the development-instance manager to check
+process startup. Changes to the manager, renderer Playwright configuration, port helper or its shared
+parser, proxy, E2E project settings, or renderer `serve` target run the full browser suite on all
+three platforms.
+Main pushes that select renderer E2E also run the full suite on all three platforms.
+
 ### Type checking
+
+Run `make typecheck-js` to check repository JavaScript with TypeScript and JSDoc. The root `jsconfig.json` supplies the compiler options to editors and CI. It checks tracked files and new, unignored files with a `.js`, `.cjs`, `.mjs`, or `.jsx` extension. This includes scripts, configs, fixtures, and tests. Node runs the original files directly.
 
 For buildable projects—renderer, Electron, and core—the build is the type gate. A green Jest run is
 not a type check. Projects with nothing to build expose a `typecheck` target; all E2E targets depend on

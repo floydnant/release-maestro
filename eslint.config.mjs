@@ -1,15 +1,70 @@
 import nx from '@nx/eslint-plugin'
 import tailwind from 'eslint-plugin-tailwindcss'
-import { defineConfig } from 'eslint/config'
 import * as jsonParser from 'jsonc-eslint-parser'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const workspaceRoot = dirname(fileURLToPath(import.meta.url))
 const tailwindStylesheet = join(workspaceRoot, 'apps/maestro-renderer/src/styles.css')
-const tailwindRules = tailwind.configs.recommended.rules
+const recommended = tailwind.configs.recommended
+/** @type {NonNullable<import('@typescript-eslint/utils').TSESLint.FlatConfig.Config['rules']>} */
+const tailwindRules = {}
+for (const config of [recommended].flat()) Object.assign(tailwindRules, config.rules)
 
-export default defineConfig([
+export const moduleBoundarySeverity = 'error'
+/** @param {string} pattern Module path or prefix escaped for an esquery regex. */
+export const templateImports = (pattern, { fixed = false } = {}) => [
+    `ImportExpression${fixed ? '[source.expressions.length=0]' : ''}[source.quasis.0.value.cooked=/${pattern}/]`,
+    `CallExpression[callee.name="require"]${fixed ? '[arguments.0.expressions.length=0]' : ''}[arguments.0.quasis.0.value.cooked=/${pattern}/]`,
+]
+
+// Nx needs a quoted import or require to check workspace paths and aliases.
+const workspacePath = String.raw`(^|\u002F)\.\.\u002F|^(apps|libs|@spartan-ng\u002Fhelm|@release-maestro)\u002F`
+export const moduleBoundarySyntax = {
+    selector: [
+        ...templateImports(workspacePath),
+        `TSExternalModuleReference[expression.value=/${workspacePath}/]`,
+        `TSImportType[source.value=/${workspacePath}/]`,
+    ].join(', '),
+    message:
+        'Use a quoted path with import, import type, import() or require() so Nx can check project imports.',
+}
+
+export const moduleBoundaryOptions = {
+    enforceBuildableLibDependency: true,
+    allow: ['^.*/eslint(\\.base)?\\.config\\.[cm]?[jt]s$'],
+    depConstraints: [
+        {
+            sourceTag: 'runtime:renderer',
+            onlyDependOnLibsWithTags: ['runtime:shared'],
+        },
+        {
+            sourceTag: 'runtime:main',
+            onlyDependOnLibsWithTags: ['runtime:shared'],
+        },
+        {
+            sourceTag: 'runtime:shared',
+            onlyDependOnLibsWithTags: ['runtime:shared'],
+        },
+        {
+            sourceTag: 'runtime:tooling',
+            onlyDependOnLibsWithTags: ['runtime:tooling'],
+        },
+        {
+            sourceTag: 'runtime:test',
+            onlyDependOnLibsWithTags: ['runtime:shared'],
+        },
+        {
+            sourceTag: 'runtime:sidecar',
+            onlyDependOnLibsWithTags: ['runtime:sidecar'],
+        },
+    ],
+}
+
+/** @typedef {import('eslint').Linter.Config | import('@typescript-eslint/utils').TSESLint.FlatConfig.Config} FlatConfig */
+
+/** @satisfies {FlatConfig[]} */
+const config = [
     ...nx.configs['flat/base'],
     ...nx.configs['flat/typescript'],
     ...nx.configs['flat/javascript'],
@@ -34,19 +89,8 @@ export default defineConfig([
     {
         files: ['**/*.ts', '**/*.tsx', '**/*.cts', '**/*.mts', '**/*.js', '**/*.jsx', '**/*.cjs', '**/*.mjs'],
         rules: {
-            '@nx/enforce-module-boundaries': [
-                'warn',
-                {
-                    enforceBuildableLibDependency: true,
-                    allow: ['^.*/eslint(\\.base)?\\.config\\.[cm]?[jt]s$'],
-                    depConstraints: [
-                        {
-                            sourceTag: '*',
-                            onlyDependOnLibsWithTags: ['*'],
-                        },
-                    ],
-                },
-            ],
+            '@nx/enforce-module-boundaries': [moduleBoundarySeverity, moduleBoundaryOptions],
+            'no-restricted-syntax': [moduleBoundarySeverity, moduleBoundarySyntax],
             '@typescript-eslint/no-empty-function': 'warn',
             '@typescript-eslint/no-explicit-any': 'error',
             '@typescript-eslint/no-unsafe-assignment': 'off',
@@ -125,4 +169,6 @@ export default defineConfig([
             'tailwindcss/no-unnecessary-arbitrary-value': 'off',
         },
     },
-])
+]
+
+export default config

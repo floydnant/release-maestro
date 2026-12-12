@@ -67,7 +67,11 @@ export class MetadataBackendService {
     ) {}
 
     async ping(): Promise<PingResult> {
-        return unwrap(await this.sidecar.send<PingResult>('ping', {}))
+        const result = unwrap(await this.sidecar.send<PingResult>('ping', {}))
+        if (typeof result.extractorVersion !== 'string' || !/^[0-9a-f]{16}$/.test(result.extractorVersion)) {
+            throw new Error('metadata-engine returned an invalid extractor version')
+        }
+        return result
     }
 
     async readFile(path: string): Promise<SongMetadata | null> {
@@ -85,6 +89,13 @@ export class MetadataBackendService {
             coverArtCacheDir: this.coverArtCacheDir,
         })
         return unwrap(response)
+    }
+
+    private cancel(requestId: string): void {
+        // The worker can exit before it acknowledges cancellation. The scan reports its own outcome.
+        void this.sidecar.send('cancel', { requestId }).catch(error => {
+            console.error('Failed to cancel metadata request:', error)
+        })
     }
 
     prescan(paths: string[], abortSignal?: AbortSignal, batchSize = 200): Observable<MetadataPrescanUpdate> {
@@ -112,7 +123,7 @@ export class MetadataBackendService {
                 },
             )
 
-            const onAbort = () => void this.sidecar.send('cancel', { requestId: id })
+            const onAbort = () => this.cancel(id)
             abortSignal?.addEventListener('abort', onAbort, { once: true })
 
             done.then(
@@ -149,7 +160,7 @@ export class MetadataBackendService {
                 event => subscriber.next(translateScanEvent(event)),
             )
 
-            const onAbort = () => void this.sidecar.send('cancel', { requestId: id })
+            const onAbort = () => this.cancel(id)
             abortSignal?.addEventListener('abort', onAbort, { once: true })
 
             done.then(
@@ -187,7 +198,7 @@ export class MetadataBackendService {
                 event => subscriber.next(translateScanEvent(event)),
             )
 
-            const onAbort = () => void this.sidecar.send('cancel', { requestId: id })
+            const onAbort = () => this.cancel(id)
             abortSignal?.addEventListener('abort', onAbort, { once: true })
 
             done.then(

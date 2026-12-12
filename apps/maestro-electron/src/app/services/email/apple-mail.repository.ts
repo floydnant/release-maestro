@@ -6,11 +6,76 @@ import { createInterface } from 'readline'
 import { Observable, Subject } from 'rxjs'
 import { Email, EmailImportStreamPacket, emailSchema } from '@release-maestro/core'
 import { appPaths } from '../../app-env'
-import type { EmailImporterPlugin } from './email.backend.repository'
+import type { EmailImporterPlugin, WaitForEmailCapacity } from './email.backend.repository'
 
 const validateEmail = (data: unknown): Email | null => {
     const result = emailSchema.safeParse(data)
     return result.success ? result.data : null
+}
+
+/** Decodes with the MIME charset, or as UTF-8 when the runtime lacks it: Bandcamp links are ASCII. */
+const decoderFor = (charset: string): TextDecoder => {
+    try {
+        return new TextDecoder(charset)
+    } catch {
+        return new TextDecoder()
+    }
+}
+
+/**
+ * Mail exports the raw MIME source, including transfer-encoded HTML. Decoding never throws: an email
+ * it cannot decode would block the import checkpoint on every later import.
+ */
+const decodeAppleMailHtml = (source: string): string => {
+    const lines = source.replace(/\r\n/g, '\n').split('\n')
+    const logicalLines: { text: string; start: number }[] = []
+    lines.forEach((line, start) => {
+        const previous = logicalLines.at(-1)
+        if (previous && /^[ \t]/.test(line)) {
+            previous.text += ` ${line.trim()}`
+        } else {
+            logicalLines.push({ text: line, start })
+        }
+    })
+    const htmlHeaderIndex =
+        logicalLines.find(line => /^Content-Type:\s*text\/html\b/i.test(line.text))?.start ?? -1
+    if (htmlHeaderIndex === -1) return source.trim()
+
+    let headersStart = htmlHeaderIndex
+    while (headersStart > 0 && lines[headersStart - 1] !== '') headersStart--
+    const headersEnd = lines.findIndex((line, index) => index > htmlHeaderIndex && line === '')
+    if (headersEnd === -1) return source.trim()
+    const headers = logicalLines
+        .filter(line => line.start >= headersStart && line.start < headersEnd)
+        .map(line => line.text)
+        .join('\n')
+    const boundary = lines
+        .slice(0, htmlHeaderIndex)
+        .reverse()
+        .find(line => line.startsWith('--'))
+    const bodyEnd = boundary
+        ? lines.findIndex(
+              (line, index) => index > headersEnd && (line === boundary || line === `${boundary}--`),
+          )
+        : -1
+    const body = lines.slice(headersEnd + 1, bodyEnd === -1 ? undefined : bodyEnd).join('\n')
+    const encoding = headers.match(/^Content-Transfer-Encoding:\s*(\S+)/im)?.[1]?.toLowerCase()
+    const charset = headers.match(/charset="?([^";\s]+)/i)?.[1] ?? 'utf-8'
+
+    if (encoding === 'base64') {
+        return decoderFor(charset).decode(Buffer.from(body, 'base64')).trim()
+    }
+    if (encoding === 'quoted-printable') {
+        // Latin-1 preserves each decoded =XX byte until TextDecoder applies the MIME charset.
+        const bytes = Buffer.from(
+            body
+                .replace(/=\n/g, '')
+                .replace(/=([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))),
+            'latin1',
+        )
+        return decoderFor(charset).decode(bytes).trim()
+    }
+    return body.trim()
 }
 
 const parseAppleMailFile = (dataFileContents: string, htmlFileContents: string): Email | null => {
@@ -21,10 +86,7 @@ const parseAppleMailFile = (dataFileContents: string, htmlFileContents: string):
         '==========================================\n==========================================',
     )
     data.plainBody = plainTextBody?.trim() || ''
-    data.htmlBody = htmlFileContents
-        ?.replace(/^(.|\n)*Content-Type: text\/html; charset=.+\nContent-Transfer-Encoding: .+\n/, '')
-        .replace(/--it_was_only_a_kiss--/g, '') // What the heck is this?
-        .trim()
+    data.htmlBody = decodeAppleMailHtml(htmlFileContents)
 
     for (const line of frontMatter?.trim().split('\n') || []) {
         const key = line.match(/^(\w+): /)?.[1]
@@ -88,6 +150,7 @@ export class AppleMailRepository implements EmailImporterPlugin {
         abortSignal: AbortSignal,
         mailboxName: string | null,
         receivedSince: Date | null,
+        waitForCapacity?: WaitForEmailCapacity,
     ): Observable<EmailImportStreamPacket> {
         const result$ = new Subject<EmailImportStreamPacket>()
 
@@ -113,7 +176,11 @@ export class AppleMailRepository implements EmailImporterPlugin {
                 const unhandledOutput: string[] = []
                 createInterface({ input: childProcess.stderr }).on('line', line => {
                     handledLines = handledLines
-                        .then(() => this.handleExportLine(line, result$, unhandledOutput, abortSignal))
+                        .then(async () => {
+                            if (abortSignal.aborted) return
+                            await waitForCapacity?.()
+                            return this.handleExportLine(line, result$, unhandledOutput, abortSignal)
+                        })
                         .catch((error: unknown) => {
                             console.error('[AppleMailImporter] ', error)
                             lineFailure ??= error instanceof Error ? error : new Error(String(error))
@@ -129,11 +196,10 @@ export class AppleMailRepository implements EmailImporterPlugin {
                     if (isSettled) return
                     isSettled = true
 
-                    void handledLines.then(async () => {
+                    // The script is done with Mail. Reading its files may still wait for Bandcamp,
+                    // so close Mail now if we opened it and let both finish before another import.
+                    void Promise.all([handledLines, wasMailRunning ? undefined : quitMail()]).then(() => {
                         const error = getError() ?? lineFailure
-                        // The export opens Mail if it is closed. Close it again before the stream
-                        // settles, so a following import sees Mail as the user left it.
-                        if (!wasMailRunning) await quitMail()
 
                         // An aborted export completes rather than errors: the user asked it to stop
                         if (error && !abortSignal.aborted) {

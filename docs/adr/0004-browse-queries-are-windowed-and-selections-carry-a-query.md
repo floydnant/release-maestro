@@ -55,7 +55,7 @@ anything enforces a limit — nothing in the types bounds `included`, `excluded`
 - **Live refetch during a scan can re-point a range.** Browse views refetch as a scan ingests songs,
   and inserts above a selected range silently shift what `[[12, 45)]` refers to — an action would hit
   the wrong files. Therefore: a selection holding any `ranges` is cleared whenever a refetch changes
-  the row count. Selections made only of `included` ids are immune to drift and survive, because an id
+  the row count or shifts disc section boundaries in album detail. Selections made only of `included` ids are immune to drift and survive, because an id
   means the same song regardless of position.
 - **Every sortable column needs an index.** Deep `OFFSET` over an unindexed `ORDER BY` makes SQLite
   build a temp B-tree per query. Adding a sortable column to a browse table is a schema change, not a
@@ -68,9 +68,14 @@ anything enforces a limit — nothing in the types bounds `included`, `excluded`
 - **Virtualisation is hand-rolled, and follows from this.** Angular CDK's `*cdkVirtualFor` needs an
   array as long as the result set to size its scrollbar, which is the one thing this decision exists
   to prevent — a 500k-entry array in the renderer costs the same whether the entries are rows or
-  placeholders. Instead a spacer of `total × rowHeight` gives the scrollbar its range and the loaded
-  window is translated into place. The cost is real and accepted: fixed row height, and scroll
-  mathematics we maintain ourselves.
+  placeholders. Instead a spacer gives the scrollbar its range and the loaded window is translated into place.
+  Songs have a fixed 40px height. Grouped album lists add a fixed 40px heading only at each disc
+  boundary, so the spacer is `total × 40 + groupCount × 40`. Row positions include the preceding
+  headings. Group boundaries remain separate from song indexes. When the number
+  of sections exceeds the window limit, each response carries a bounded slice of headings, its
+  offset and the total heading count. Scrolling uses those counts to place the loaded rows.
+  The cost is real and accepted: fixed song and heading heights, and scroll mathematics we maintain
+  ourselves.
 - **A shift-anchor is an index too.** The rule above clears a ranged selection when the row count
   changes, but the anchor a shift-click extends from is held separately by the surface, and it carries
   the selection it would re-apply. It has no id to fall back on, so it is dropped under exactly the

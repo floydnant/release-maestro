@@ -6,6 +6,8 @@
 
 @source './**/*.html';
 @source './**/*.ts';
+/* Nx and CI exclude unit specs from application builds. Keep test strings out of the CSS too. */
+@source not './**/*.spec.ts';
 
 @custom-variant hover {
     @media (hover: hover) {

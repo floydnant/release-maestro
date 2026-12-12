@@ -1,4 +1,5 @@
 import { HlmButton } from '@spartan-ng/helm/button'
+import { formatTrackCount } from '../../shared/utils/formatting.utils'
 import {
     ChangeDetectionStrategy,
     Component,
@@ -6,6 +7,7 @@ import {
     DestroyRef,
     inject,
     linkedSignal,
+    type Signal,
     untracked,
     viewChild,
 } from '@angular/core'
@@ -19,22 +21,11 @@ import {
     type SongQuery,
     type SongSort,
 } from '@release-maestro/core'
-import {
-    auditTime,
-    catchError,
-    distinctUntilChanged,
-    filter,
-    from,
-    map,
-    merge,
-    of,
-    startWith,
-    switchMap,
-} from 'rxjs'
+import { catchError, from, map, of, startWith, switchMap } from 'rxjs'
 import { HistoryService } from '../../core/services/history.service'
 import { LibraryBrowseService } from '../../core/services/library-browse.service'
-import { LibraryService } from '../../core/services/library.service'
 import { createBrowseQuery } from '../../shared/browse/browse-query'
+import { libraryBrowseRefresh } from '../../shared/browse/library-browse-refresh'
 import { listWindowOffsetAt } from '../../shared/browse/list-window'
 import { SongQueryParam, nextSort, songSortFromParams } from '../../shared/browse/song-query-params'
 import {
@@ -47,6 +38,7 @@ import { IconComponent } from '../../shared/components/icon/icon.component'
 import {
     SongTableComponent,
     type SongTableColumn,
+    type SongTableGroup,
 } from '../../shared/components/song-table/song-table.component'
 import { AlbumDetailHeaderComponent } from './album-detail-header.component'
 
@@ -54,27 +46,19 @@ import { AlbumDetailHeaderComponent } from './album-detail-header.component'
  * One album: its own attributes, and its tracks.
  *
  * **The tracks are an ordinary browse surface**, not an inline list — a windowed
- * `SongQuery` filtered to this album and sorted by `trackNumber`, rendered by the same
+ * `SongQuery` filtered to this album and sorted by disc then track number, rendered by the same
  * `SongTable` the track list uses. A detail page that loaded its tracks whole would be
  * the one surface that ignores ADR 0004, and a 200-track compilation is exactly where
  * that stops being free.
  *
- * **Track order is `trackNumber` and cannot be better than that yet.** There is no disc
- * number anywhere in the system (MAE-123), so a multi-disc album renders `1, 1, 2, 2, 3,
- * 3…`. That is accepted rather than worked around: every workaround available here —
- * inferring discs from a gap in the numbering, from the file path, from the tag order —
- * guesses, and a guess that is usually right is worse than an ordering that is honestly
- * limited.
+ * Disc sections use boundaries returned with each song window, so a window can start
+ * in the middle of a disc without creating a false section heading.
  */
-
-/** How often a running scan is allowed to refetch the visible window. */
-const SCAN_REFETCH_INTERVAL_MS = 1_500
 
 /** A guess, used only until the table has measured its own height. */
 const INITIAL_WINDOW_LIMIT = 60
 
 const TRACKS_LABEL = 'tracks'
-const TRACK_LABEL = 'track'
 
 /** Album is one word in code and in copy alike, so the route param is `albumId`. */
 export const ALBUM_ID_PARAM = 'albumId'
@@ -82,10 +66,11 @@ export const ALBUM_ID_PARAM = 'albumId'
 /**
  * Album order, and what the URL means by carrying no sort at all.
  *
- * A multi-disc album renders `1, 1, 2, 2, 3, 3…` under this and cannot do better —
- * there is no disc number anywhere in the system until MAE-123 lands one.
+ * On multidisc albums, the read model orders by disc before track number.
  */
 const DEFAULT_TRACK_SORT: SongSort = { field: SongSortField.trackNumber, direction: 'asc' }
+
+type AlbumLayout = { query: SongQuery; groupStarts: number[]; precedingGroups: number }
 
 type DetailStatus = 'loading' | 'ready' | 'missing' | 'error'
 
@@ -107,7 +92,6 @@ export class AlbumDetailComponent {
     private route = inject(ActivatedRoute)
     private router = inject(Router)
     private browseService = inject(LibraryBrowseService)
-    private libraryService = inject(LibraryService)
     private history = inject(HistoryService)
 
     private table = viewChild(SongTableComponent)
@@ -116,24 +100,7 @@ export class AlbumDetailComponent {
         initialValue: '',
     })
 
-    private scanStatus$ = toObservable(this.libraryService.scanStatus)
-
-    /**
-     * Refetch triggers, shared by the header and the track table. Audited while a scan
-     * runs, plus the end of one — the same pair, and the same reasoning, as the track
-     * list's; see `TracksComponent.scanProgress$`.
-     */
-    private scanProgress$ = merge(
-        this.scanStatus$.pipe(
-            filter(status => status?.phase == 'discovering' || status?.phase == 'reading'),
-            auditTime(SCAN_REFETCH_INTERVAL_MS),
-        ),
-        this.scanStatus$.pipe(
-            map(status => status?.phase),
-            distinctUntilChanged(),
-            filter(phase => phase == 'completed' || phase == 'cancelled' || phase == 'failed'),
-        ),
-    )
+    private scanProgress$ = libraryBrowseRefresh()
 
     /**
      * The album's own attributes.
@@ -217,12 +184,31 @@ export class AlbumDetailComponent {
      * The slice the table wants, seeded from that position so the first window fetched
      * is the right one — see `TracksComponent.viewport`.
      */
-    protected viewport = linkedSignal<SongQuery, BrowseWindow>({
-        source: () => this.query(),
-        computation: (_query, previous) => ({
-            offset: untracked(() => offsetForRestore(this.restoreScrollTop())),
-            limit: previous?.value.limit ?? INITIAL_WINDOW_LIMIT,
+    private viewportSource: Signal<AlbumLayout> = computed(
+        () => ({
+            query: this.query(),
+            groupStarts: this.discGroups().map(group => group.startIndex),
+            precedingGroups: this.result().metadata?.discWindow?.offset ?? 0,
         }),
+        {
+            equal: (a, b) =>
+                sameQuery(a.query, b.query) &&
+                a.precedingGroups == b.precedingGroups &&
+                a.groupStarts.length == b.groupStarts.length &&
+                a.groupStarts.every((start, index) => start == b.groupStarts[index]),
+        },
+    )
+
+    protected viewport = linkedSignal<AlbumLayout, BrowseWindow>({
+        source: () => this.viewportSource(),
+        computation: ({ query, groupStarts, precedingGroups }, previous) => {
+            const restore = untracked(() => this.restoreScrollTop())
+            if (previous && sameQuery(previous.source.query, query) && restore == null) return previous.value
+            return {
+                offset: restore == null ? 0 : listWindowOffsetAt(restore, groupStarts, precedingGroups),
+                limit: previous?.value.limit ?? INITIAL_WINDOW_LIMIT,
+            }
+        },
     })
 
     constructor() {
@@ -242,6 +228,14 @@ export class AlbumDetailComponent {
     })
 
     protected result = this.browse.result
+
+    protected discGroups: Signal<readonly SongTableGroup[]> = computed(() =>
+        (this.result().metadata?.discGroups ?? []).map(group => ({
+            startIndex: group.startIndex,
+            label: group.discNumber == null ? 'Disc unknown' : `Disc ${group.discNumber}`,
+            summary: formatTrackCount(group.songCount, group.trackTotal),
+        })),
+    )
 
     /**
      * Whether the retained browse window can be shown beneath the current album header.
@@ -267,8 +261,6 @@ export class AlbumDetailComponent {
     protected headerSongCount = computed(() =>
         this.songWindowMatchesAlbum() ? this.result().total : (this.album()?.songCount ?? 0),
     )
-
-    protected songCountLabel = computed(() => (this.headerSongCount() == 1 ? TRACK_LABEL : TRACKS_LABEL))
 
     /**
      * This page's columns, which differ from the default in both directions.
@@ -299,17 +291,26 @@ export class AlbumDetailComponent {
         'dateAdded',
     ]
 
-    /**
-     * Selection, on the same ADR 0004 rules as the track list: a refetch that change
-     * the row count re-points any range, so a ranged selection clears and an id-only one
-     * survives. The sort here is fixed, so only the refetch case can ever fire.
-     */
-    private selection_ = linkedSignal<{ query: SongQuery; total: number }, SongSelectionState>({
-        source: () => ({ query: this.query(), total: this.result().total }),
-        computation: ({ query, total }, previous) => {
-            if (!previous) return emptySelection(query)
-            if (!sameQuery(previous.source.query, query)) return emptySelection(query)
-            return selectionAfterRefetch(previous.value, previous.source.total, total)
+    // A rescan can move a disc boundary without changing the album's track count.
+    // The viewport source keeps its identity while the query and boundaries agree.
+    private selection_ = linkedSignal<
+        { layout: AlbumLayout; total: number; revision?: string },
+        SongSelectionState
+    >({
+        source: () => ({
+            layout: this.viewportSource(),
+            total: this.result().total,
+            revision: this.result().metadata?.discWindow?.revision,
+        }),
+        computation: ({ layout, total, revision }, previous) => {
+            if (!previous || !sameQuery(previous.source.layout.query, layout.query))
+                return emptySelection(layout.query)
+            return selectionAfterRefetch(
+                previous.value,
+                previous.source.total,
+                total,
+                revision == null ? previous.source.layout !== layout : previous.source.revision !== revision,
+            )
         },
     })
 
@@ -365,7 +366,3 @@ export class AlbumDetailComponent {
         this.history.consumeScrollRestore()
     }
 }
-
-/** Where a window has to start for a remembered scroll position to be inside it. */
-const offsetForRestore = (scrollTop: number | null): number =>
-    scrollTop == null ? 0 : listWindowOffsetAt(scrollTop)

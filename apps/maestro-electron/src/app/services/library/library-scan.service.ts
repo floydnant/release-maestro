@@ -14,6 +14,7 @@ import {
     toRendererEmitter,
 } from '@release-maestro/core'
 import { BrowserWindow } from 'electron'
+import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { PersistentStore } from '../../utils/persistent-store.util'
 import { SettingsBackendService } from '../settings.backend.service'
 import { LibraryFoldersService } from './library-folders.service'
@@ -65,6 +66,7 @@ export class LibraryScanService {
     private scanSettled: Promise<void> = Promise.resolve()
     /** Serializes starts, so a takeover can never race a concurrent start into two live scans. */
     private startChain: Promise<unknown> = Promise.resolve()
+    private stopping = false
 
     constructor(
         private readonly library: LibraryBackendService,
@@ -83,6 +85,12 @@ export class LibraryScanService {
 
     get isScanning(): boolean {
         return this.status?.phase === 'discovering' || this.status?.phase === 'reading'
+    }
+
+    [PROVIDER_DESTROY](): Promise<void> {
+        this.stopping = true
+        this.cancel()
+        return this.scanSettled
     }
 
     /**
@@ -111,6 +119,9 @@ export class LibraryScanService {
             this.cancel()
             await this.scanSettled
         }
+
+        // A queued takeover can resume after shutdown has cancelled the previous scan.
+        if (this.stopping) throw new Error('Library scan service is shutting down')
 
         const configuredFolders = paths ?? this.settings.getSettings().library?.folders ?? []
         const status = this.newStatus(trigger, configuredFolders)
@@ -171,93 +182,91 @@ export class LibraryScanService {
 
         // A cancelled first scan leaves discovery rows behind. Only a completed
         // scan ends the initial import, even if it took several attempts.
-        this.library.scan(scannedFolders, signal, this.stateStore.get('lastScan') == null).subscribe({
-            next: update => {
-                switch (update.phase) {
-                    case 'discovery':
-                        status.discovered = update.discovered
-                        status.new = update.new
-                        status.changed = update.changed
-                        status.unchanged = update.unchanged
-                        break
-                    case 'started':
-                        failureStage = 'read'
-                        status.phase = 'reading'
-                        status.readTotal = update.total
-                        break
-                    case 'progress':
-                        status.readDone = update.done
-                        break
-                    case 'item':
-                        status.imported += 1
-                        this.collectAlbumPreview(update.metadata)
-                        break
-                    case 'normalization':
-                        status.normalizationIssues = update.normalizationIssues
-                        break
-                    case 'itemError':
-                        if (failureStage === 'discovery') discoveryFailureCount += 1
-                        else readFailureCount += 1
-                        status.failedFiles += 1
-                        if (failures.length < FAILURE_DETAIL_LIMIT) {
-                            failures.push({
-                                stage: failureStage,
-                                path: update.path,
-                                ...(update.code !== undefined ? { code: update.code } : {}),
-                                message: update.error,
+        this.library
+            .scan(scannedFolders, signal, this.stateStore.get('lastScan') == null, status.unavailableFolders)
+            .subscribe({
+                next: update => {
+                    switch (update.phase) {
+                        case 'discovery':
+                            status.discovered = update.discovered
+                            status.new = update.new
+                            status.changed = update.changed
+                            status.unchanged = update.unchanged
+                            break
+                        case 'started':
+                            failureStage = 'read'
+                            status.phase = 'reading'
+                            status.readTotal = update.total
+                            status.refreshTotal = update.refreshTotal
+                            break
+                        case 'progress':
+                            status.readDone = update.done
+                            break
+                        case 'item':
+                            status.imported += 1
+                            if (update.metadata.coverPath !== update.metadata.coverError?.path) {
+                                this.collectAlbumPreview(update.metadata)
+                            }
+                            break
+                        case 'normalization':
+                            status.normalizationIssues = update.normalizationIssues
+                            break
+                        case 'coverError':
+                            status.coverFailureCount += 1
+                            if (failures.length < FAILURE_DETAIL_LIMIT) {
+                                failures.push({ stage: 'cover', path: update.path, message: update.error })
+                            }
+                            break
+                        case 'itemError':
+                            if (failureStage === 'discovery') discoveryFailureCount += 1
+                            else readFailureCount += 1
+                            status.failedFiles += 1
+                            if (failures.length < FAILURE_DETAIL_LIMIT) {
+                                failures.push({
+                                    stage: failureStage,
+                                    path: update.path,
+                                    ...(update.code !== undefined ? { code: update.code } : {}),
+                                    message: update.error,
+                                })
+                            }
+                            break
+                        case 'completed': {
+                            // Move matching can reclassify newly discovered paths after deep read.
+                            status.new = update.new ?? status.new
+                            status.changed = update.changed ?? status.changed
+                            status.unchanged = update.unchanged ?? status.unchanged
+                            this.finishScan(status, 'completed', {
+                                failures,
+                                discoveryFailureCount,
+                                readFailureCount,
+                                missing: update.missing ?? 0,
+                                artworkOnly: update.artworkOnly,
+                                error: null,
                             })
+                            this.stateStore.set('lastScan', {
+                                refreshTotal: status.refreshTotal,
+                                coverFailureCount: status.coverFailureCount,
+                                count: update.count,
+                                total: update.total,
+                                unchanged: update.unchanged,
+                                changed: update.changed,
+                                new: update.new,
+                                missing: update.missing,
+                                errors: status.failedFiles,
+                                finishedAt: status.finishedAt as number,
+                                scannedFolders: status.scannedFolders,
+                                normalizationIssues: status.normalizationIssues,
+                            })
+                            break
                         }
-                        break
-                    case 'completed': {
-                        this.finishScan(status, 'completed', {
-                            failures,
-                            discoveryFailureCount,
-                            readFailureCount,
-                            missing: update.missing ?? 0,
-                            error: null,
-                        })
-                        this.stateStore.set('lastScan', {
-                            count: update.count,
-                            total: update.total,
-                            unchanged: update.unchanged,
-                            changed: update.changed,
-                            new: update.new,
-                            missing: update.missing,
-                            errors: status.failedFiles,
-                            finishedAt: status.finishedAt as number,
-                            scannedFolders: status.scannedFolders,
-                            normalizationIssues: status.normalizationIssues,
-                        })
-                        break
+                        case 'error':
+                            // Stream-level error update; the observable terminates right after.
+                            break
                     }
-                    case 'error':
-                        // Stream-level error update; the observable terminates right after.
-                        break
-                }
-                this.touch(status)
-            },
-            error: err => {
-                // An aborted deep read surfaces as a stream error — report it as a cancellation.
-                const outcome: LibraryScanOutcome = signal.aborted ? 'cancelled' : 'failed'
-                this.finishScan(status, outcome, {
-                    failures,
-                    discoveryFailureCount,
-                    readFailureCount,
-                    missing: 0,
-                    error:
-                        outcome === 'failed'
-                            ? {
-                                  code: 'SCAN_ERROR',
-                                  message: err instanceof Error ? err.message : String(err),
-                              }
-                            : null,
-                })
-                this.finishBroadcasting()
-                markSettled()
-            },
-            complete: () => {
-                // An aborted scan completes without a `completed` update.
-                if (status.terminal === null) {
+                    this.touch(status)
+                },
+                error: err => {
+                    // An aborted deep read surfaces as a stream error — report it as a cancellation.
                     const outcome: LibraryScanOutcome = signal.aborted ? 'cancelled' : 'failed'
                     this.finishScan(status, outcome, {
                         failures,
@@ -266,14 +275,34 @@ export class LibraryScanService {
                         missing: 0,
                         error:
                             outcome === 'failed'
-                                ? { code: 'SCAN_ERROR', message: 'The scan ended unexpectedly' }
+                                ? {
+                                      code: 'SCAN_ERROR',
+                                      message: err instanceof Error ? err.message : String(err),
+                                  }
                                 : null,
                     })
-                }
-                this.finishBroadcasting()
-                markSettled()
-            },
-        })
+                    this.finishBroadcasting()
+                    markSettled()
+                },
+                complete: () => {
+                    // An aborted scan completes without a `completed` update.
+                    if (status.terminal === null) {
+                        const outcome: LibraryScanOutcome = signal.aborted ? 'cancelled' : 'failed'
+                        this.finishScan(status, outcome, {
+                            failures,
+                            discoveryFailureCount,
+                            readFailureCount,
+                            missing: 0,
+                            error:
+                                outcome === 'failed'
+                                    ? { code: 'SCAN_ERROR', message: 'The scan ended unexpectedly' }
+                                    : null,
+                        })
+                    }
+                    this.finishBroadcasting()
+                    markSettled()
+                },
+            })
 
         return status
     }
@@ -306,8 +335,10 @@ export class LibraryScanService {
             unchanged: 0,
             readDone: 0,
             readTotal: 0,
+            refreshTotal: 0,
             imported: 0,
             failedFiles: 0,
+            coverFailureCount: 0,
             normalizationIssues: 0,
             terminal: null,
         }
@@ -321,6 +352,7 @@ export class LibraryScanService {
             discoveryFailureCount: number
             readFailureCount: number
             missing: number
+            artworkOnly?: number
             error: LibraryScanTerminalError | null
         },
     ): void {
@@ -341,12 +373,16 @@ export class LibraryScanService {
             unavailableFolders: status.unavailableFolders,
             readTotal: status.readTotal,
             readsAttempted: status.readDone,
+            refreshTotal: status.refreshTotal,
             imported: status.imported,
+            artworkOnly: details.artworkOnly,
             discoveryFailureCount: details.discoveryFailureCount,
             readFailureCount: details.readFailureCount,
+            coverFailureCount: status.coverFailureCount,
             failures: details.failures,
             failuresTruncated:
-                details.discoveryFailureCount + details.readFailureCount > details.failures.length,
+                details.discoveryFailureCount + details.readFailureCount + status.coverFailureCount >
+                details.failures.length,
             normalizationIssues: status.normalizationIssues,
             error: details.error,
         }
@@ -366,7 +402,7 @@ export class LibraryScanService {
         coverPath: string | null
     }): void {
         if (!metadata.coverPath) return
-        // The cover-art cache is content-addressed, so the path dedupes identical artwork.
+        // Use the display path for both cached embedded artwork and folder images.
         if (this.seenCoverPaths.has(metadata.coverPath)) return
         this.seenCoverPaths.add(metadata.coverPath)
         const preview: LibraryAlbumPreview = {

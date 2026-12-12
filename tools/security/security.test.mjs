@@ -14,7 +14,11 @@ const exception = {
     expires: '2026-11-02',
     reason: 'Waiting for the upstream fix.',
 }
-const report = vulnerabilities => ({
+/**
+ * @param {import('./scan-types.mjs').Vulnerability[]} vulnerabilities
+ * @param {import('./scan-types.mjs').Vulnerability[]} [cargo]
+ */
+const report = (vulnerabilities, cargo = []) => ({
     results: [
         {
             source: { path: '/repo/pnpm-lock.yaml' },
@@ -22,7 +26,12 @@ const report = vulnerabilities => ({
         },
         {
             source: { path: '/repo/apps/metadata-engine/Cargo.lock' },
-            packages: [{ package: { ecosystem: 'crates.io', name: 'parser', version: '1.0.0' } }],
+            packages: [
+                {
+                    package: { ecosystem: 'crates.io', name: 'parser', version: '1.0.0' },
+                    vulnerabilities: cargo,
+                },
+            ],
         },
     ],
 })
@@ -46,17 +55,41 @@ test('rejects missing scan coverage, including a successful scan with no package
     assert.throws(() => evaluateScan({}, [], now), /missing results/)
 })
 
+test.each([
+    {},
+    { package: { ecosystem: 'npm', name: 'client', version: '1.0.0' } },
+    { package: { ecosystem: 'crates.io', name: 'parser', version: '' } },
+])('a malformed or unrelated package cannot establish Cargo coverage: %j', entry => {
+    const { results } = report([])
+    const cargo = { ...results[1], packages: [entry] }
+    assert.throws(
+        () => evaluateScan({ results: [results[0], cargo] }, [], now),
+        /Cargo.lock|Invalid OSV report/,
+    )
+})
+
+test('only RustSec advisories on crates qualify for the maintenance exemption', () => {
+    const affected = [{ database_specific: { informational: 'notice' } }]
+    for (const id of ['GHSA-example', 'RUSTSEC-2026-0001']) {
+        const [finding] = evaluateScan(report([{ id, affected }]), [], now)
+        assert.equal(finding.status, 'blocked')
+    }
+    const [other] = evaluateScan(report([], [{ id: 'GHSA-example', affected }]), [], now)
+    assert.equal(other.status, 'blocked')
+})
+
 test('treats maintenance notices as informational but blocks unsoundness and unscored security advisories', () => {
+    /** @type {import('./scan-types.mjs').Vulnerability[]} */
     const vulnerabilities = ['unmaintained', 'unsound', undefined].map((informational, index) => ({
         id: `RUSTSEC-${index}`,
         affected: [{ database_specific: { informational } }],
     }))
     assert.deepEqual(
-        evaluateScan(report(vulnerabilities), [], now).map(finding => finding.status),
+        evaluateScan(report([], vulnerabilities), [], now).map(finding => finding.status),
         ['informational', 'blocked', 'blocked'],
     )
     vulnerabilities[0].aliases = ['CVE-2026-1234']
-    assert.equal(evaluateScan(report(vulnerabilities), [], now)[0].status, 'blocked')
+    assert.equal(evaluateScan(report([], vulnerabilities), [], now)[0].status, 'blocked')
 })
 
 test('rejects invalid, incomplete, and duplicate exceptions', () => {
@@ -92,6 +125,7 @@ test('rejects corrupted tool downloads and cached bytes', () => {
 })
 
 test('follows peer-qualified snapshots, optional dependencies, shared dependencies, and multiple pnpm documents', () => {
+    /** @type {import('./package-graphs.mjs').Lockfile[]} */
     const documents = [
         { packages: { 'pnpm@12.8.1': {} }, importers: { '.': { packageManagerDependencies: {} } } },
         {
@@ -120,11 +154,16 @@ test('follows peer-qualified snapshots, optional dependencies, shared dependenci
         'translations@1.0.0',
     ])
     assert.throws(() => npmRuntimePackages(documents, ['missing']), /Missing runtime/)
+    assert(documents[1].snapshots)
     delete documents[1].snapshots['native@1.0.0']
     assert.throws(() => npmRuntimePackages(documents), /Missing pnpm snapshot/)
 })
 
 test('excludes Rust test and build dependencies while retaining shared normal dependencies', () => {
+    /**
+     * @param {string} pkg
+     * @param {string | null} kind
+     */
     const edge = (pkg, kind) => ({ pkg, dep_kinds: [{ kind }] })
     const metadata = {
         packages: ['engine', 'parser', 'shared', 'fixture', 'macro'].map(name => ({
@@ -152,6 +191,10 @@ test('excludes Rust test and build dependencies while retaining shared normal de
 })
 
 test('includes Electron as runtime and removes references to development components', () => {
+    /**
+     * @param {string} name
+     * @param {string} purl
+     */
     const component = (name, purl) => ({ name, version: '1.0.0', purl, 'bom-ref': name })
     const bom = {
         metadata: { component: { 'bom-ref': 'root' } },
@@ -169,7 +212,7 @@ test('includes Electron as runtime and removes references to development compone
     }
     const { repository, runtime } = scopeSbom(bom, new Set(['app@1.0.0']), new Set(['parser@1.0.0']), '1.0.0')
     assert.equal(
-        repository.components.find(item => item.name === 'test').properties.at(-1).value,
+        repository.components.find(item => item.name === 'test')?.properties.at(-1)?.value,
         'development',
     )
     assert.deepEqual(

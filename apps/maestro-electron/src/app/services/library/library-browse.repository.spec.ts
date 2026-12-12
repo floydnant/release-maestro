@@ -1,6 +1,7 @@
 import { coverArtUrl } from '../../cover-art-url'
 import {
     AlbumSortField,
+    BROWSE_WINDOW_MAX_LIMIT,
     emptyAlbumQuery,
     emptySongQuery,
     ExternalRefKeys,
@@ -16,7 +17,8 @@ import { fromPartial } from '@total-typescript/shoehorn'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
-import { existsSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
 import { join } from 'path'
 import * as schema from '../../database/drizzle.schema'
 import {
@@ -59,6 +61,10 @@ type SongSeed = {
     addedAt?: Date | null
     present?: boolean
     coverPath?: string | null
+    trackNumber?: number | null
+    discNumber?: number | null
+    discTotal?: number | null
+    trackTotal?: number | null
 }
 
 type AlbumSeed = {
@@ -104,6 +110,10 @@ describe('LibraryBrowseRepository', () => {
                 musicalKey: seed.musicalKey ?? null,
                 duration: seed.duration ?? null,
                 coverPath: seed.coverPath ?? null,
+                trackNumber: seed.trackNumber ?? null,
+                discNumber: seed.discNumber ?? null,
+                discTotal: seed.discTotal ?? null,
+                trackTotal: seed.trackTotal ?? null,
             })
             .run()
     }
@@ -142,7 +152,7 @@ describe('LibraryBrowseRepository', () => {
         sqlite.pragma('foreign_keys = ON')
         db = drizzle(sqlite, { schema })
         migrate(db, { migrationsFolder })
-        repository = new LibraryBrowseRepository(fromPartial({ db }))
+        repository = new LibraryBrowseRepository({ db })
     })
 
     afterEach(() => sqlite.close())
@@ -358,6 +368,51 @@ describe('LibraryBrowseRepository', () => {
     })
 
     describe('record labels', () => {
+        it.each([null, 'other-album'])(
+            'uses the song label for detail statistics and artist credits with album %s',
+            albumId => {
+                db.insert(recordLabelsTable)
+                    .values([
+                        { id: 'actual', name: 'Actual Records' },
+                        { id: 'other', name: 'Other Records' },
+                    ])
+                    .run()
+                db.insert(artistsTable).values({ id: 'artist', name: 'Artist' }).run()
+                if (albumId)
+                    seedAlbum({ id: albumId, title: 'Old album', recordLabelId: 'other', year: 1990 })
+                seedSong({
+                    id: 'song',
+                    title: 'Song',
+                    albumId,
+                    recordLabelText: 'Actual Records',
+                    year: 2022,
+                    present: false,
+                })
+                db.insert(songArtistsTable).values({ songId: 'song', artistId: 'artist', position: 0 }).run()
+                expect(repository.getRecordLabelDetail('actual')).toMatchObject({
+                    songCount: 1,
+                    artistCount: 1,
+                    albumCount: 0,
+                    firstYear: 2022,
+                    lastYear: 2022,
+                })
+                expect(
+                    repository.queryRecordLabelArtists({
+                        recordLabelId: 'actual',
+                        window: { offset: 0, limit: 10 },
+                    }),
+                ).toMatchObject({
+                    total: 1,
+                    rows: [{ id: 'artist', hasSongCredits: true, hasAlbumCredits: false }],
+                })
+                expect(repository.getRecordLabelDetail('other')).toMatchObject({
+                    songCount: 0,
+                    artistCount: 0,
+                    albumCount: albumId ? 1 : 0,
+                })
+            },
+        )
+
         it('windows names and derives distinct stats from linked albums and songs', () => {
             db.insert(recordLabelsTable)
                 .values([
@@ -377,7 +432,7 @@ describe('LibraryBrowseRepository', () => {
             db.insert(albumArtistsTable)
                 .values({ albumId: 'album2', artistId: 'album-artist', position: 0 })
                 .run()
-            seedSong({ id: 'song1', title: 'First', albumId: 'album1', recordLabelText: 'Wrong text' })
+            seedSong({ id: 'song1', title: 'First', albumId: 'album1', recordLabelText: '100% Records' })
             seedSong({
                 id: 'song2',
                 title: 'Second',
@@ -488,7 +543,7 @@ describe('LibraryBrowseRepository', () => {
             seedAlbum({ id: 'album1', title: 'Own album', recordLabelId: 'label' })
             seedAlbum({ id: 'album2', title: 'Appearance', recordLabelId: 'label' })
             db.insert(albumArtistsTable).values({ albumId: 'album1', artistId: 'artist', position: 0 }).run()
-            seedSong({ id: 'song', title: 'Track', albumId: 'album2' })
+            seedSong({ id: 'song', title: 'Track', albumId: 'album2', recordLabelText: 'Kosmische' })
             db.insert(songArtistsTable).values({ songId: 'song', artistId: 'artist', position: 0 }).run()
 
             expect(
@@ -503,8 +558,20 @@ describe('LibraryBrowseRepository', () => {
             db.insert(recordLabelsTable).values({ id: 'a', name: 'Kosmische' }).run()
             seedAlbum({ id: 'undated', title: 'Undated', recordLabelId: 'a' })
             seedAlbum({ id: 'dated', title: 'Dated', recordLabelId: 'a', year: 2015 })
-            seedSong({ id: 'song1', title: 'Early', albumId: 'undated', year: 2011 })
-            seedSong({ id: 'song2', title: 'Late', albumId: 'undated', year: 2013 })
+            seedSong({
+                id: 'song1',
+                title: 'Early',
+                albumId: 'undated',
+                year: 2011,
+                recordLabelText: 'Kosmische',
+            })
+            seedSong({
+                id: 'song2',
+                title: 'Late',
+                albumId: 'undated',
+                year: 2013,
+                recordLabelText: 'Kosmische',
+            })
             seedSong({ id: 'song3', title: 'Untagged', albumId: 'dated' })
             expect(repository.getRecordLabelDetail('a')).toMatchObject({ firstYear: 2011, lastYear: 2015 })
         })
@@ -531,8 +598,20 @@ describe('LibraryBrowseRepository', () => {
                 .run()
             seedAlbum({ id: 'album1', title: 'Album one', recordLabelId: 'r1' })
             seedAlbum({ id: 'album2', title: 'Album two' })
-            seedSong({ id: 's1', title: 'First', albumId: 'album1', genreText: 'Techno; Ambient' })
-            seedSong({ id: 's2', title: 'Missing', albumId: 'album1', present: false })
+            seedSong({
+                id: 's1',
+                title: 'First',
+                albumId: 'album1',
+                genreText: 'Techno; Ambient',
+                recordLabelText: 'Record label',
+            })
+            seedSong({
+                id: 's2',
+                title: 'Missing',
+                albumId: 'album1',
+                present: false,
+                recordLabelText: 'Record label',
+            })
             seedSong({ id: 's3', title: 'Unsplit', albumId: 'album2', genreText: 'Techno; Ambient' })
             db.insert(songGenresTable)
                 .values([
@@ -569,6 +648,59 @@ describe('LibraryBrowseRepository', () => {
                 recordLabelCount: 0,
             })
             expect(repository.getGenreDetail('gone')).toBeNull()
+        })
+
+        it('lists and counts song record labels that lead to matching genre tracks despite album drift', () => {
+            db.insert(recordLabelsTable)
+                .values([
+                    { id: 'song-label', name: 'Song record label' },
+                    { id: 'albumless-label', name: 'Albumless record label' },
+                ])
+                .run()
+            seedSong({ id: 'drift', title: 'Drift', albumId: 'album1', recordLabelText: 'Song record label' })
+            seedSong({
+                id: 'albumless',
+                title: 'Albumless',
+                recordLabelText: 'Albumless record label',
+                present: false,
+            })
+            seedSong({ id: 'no-label', title: 'No record label', albumId: 'album1' })
+            db.insert(songGenresTable)
+                .values([
+                    { songId: 'drift', genreId: 'compound' },
+                    { songId: 'albumless', genreId: 'compound' },
+                    { songId: 'no-label', genreId: 'compound' },
+                ])
+                .run()
+
+            const related = repository.queryGenreRelated({
+                query: { genreId: 'compound', kind: 'recordLabels' },
+                window: { offset: 0, limit: 10 },
+            })
+            expect(related).toEqual({
+                offset: 0,
+                total: 2,
+                rows: [
+                    { id: 'albumless-label', name: 'Albumless record label' },
+                    { id: 'song-label', name: 'Song record label' },
+                ],
+            })
+            expect(repository.getGenreDetail('compound')).toMatchObject({
+                songCount: 4,
+                albumCount: 2,
+                recordLabelCount: 2,
+            })
+            for (const recordLabel of related.rows) {
+                const songs = repository.querySongs({
+                    query: query({ filter: { genreIds: ['compound'], recordLabelIds: [recordLabel.id] } }),
+                    window: { offset: 0, limit: 10 },
+                })
+                expect(songs.total).toBe(1)
+                expect(songs.rows[0]).toMatchObject({
+                    recordLabelId: recordLabel.id,
+                    recordLabelText: recordLabel.name,
+                })
+            }
         })
 
         it('windows genres in both name directions and searches literal wildcards', () => {
@@ -736,7 +868,7 @@ describe('LibraryBrowseRepository', () => {
                 })
                 .run()
 
-            seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue' })
+            seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue', recordLabelText: 'Hyperdub' })
             seedSong({ id: 'b', title: 'Moth' })
             seedSong({ id: 'c', title: 'Wolf Cub' })
 
@@ -767,13 +899,38 @@ describe('LibraryBrowseRepository', () => {
             expect(result.rows).toHaveLength(2)
         })
 
-        it('reaches a record label through the album', () => {
+        it('resolves the song record label from its own tag', () => {
             const result = repository.querySongs({
                 query: query({ filter: { recordLabelIds: ['label-hyperdub'] } }),
                 window: { offset: 0, limit: 10 },
             })
 
             expect(titlesOf(result)).toEqual(['Archangel'])
+        })
+
+        it('displays, sorts and filters the same record label despite album drift or no album', () => {
+            db.insert(recordLabelsTable).values({ id: 'label-warp', name: 'Warp' }).run()
+            seedSong({ id: 'd', title: 'Drift', albumId: 'album-untrue', recordLabelText: 'Warp' })
+            seedSong({ id: 'e', title: 'No album', recordLabelText: 'Warp' })
+            seedSong({ id: 'f', title: 'No record label', albumId: 'album-untrue' })
+            const result = repository.querySongs({
+                query: query({ sort: { field: SongSortField.recordLabel, direction: 'asc' } }),
+                window: { offset: 0, limit: 10 },
+            })
+            expect(
+                result.rows.filter(row => row.recordLabelText != null).map(row => row.recordLabelText),
+            ).toEqual(['Hyperdub', 'Warp', 'Warp'])
+            expect(result.rows.find(row => row.id == 'f')?.recordLabelId).toBeNull()
+            expect(result.rows.find(row => row.id == 'd')).toMatchObject({
+                recordLabelId: 'label-warp',
+                recordLabelText: 'Warp',
+            })
+            const filtered = repository.querySongs({
+                query: query({ filter: { recordLabelIds: ['label-warp', 'label-warp'] } }),
+                window: { offset: 0, limit: 10 },
+            })
+            expect(filtered.total).toBe(2)
+            expect(titlesOf(filtered).sort()).toEqual(['Drift', 'No album'])
         })
 
         it('filters by genre entity', () => {
@@ -946,6 +1103,32 @@ describe('LibraryBrowseRepository', () => {
     })
 
     describe('cover art', () => {
+        it('chooses the most common reachable member cover in grid, detail and track fallback', () => {
+            seedAlbum({ id: 'covers', title: 'Covers', coverPath: '/cache/a.jpg' })
+            seedSong({
+                id: 'missing-art',
+                title: 'Missing',
+                albumId: 'covers',
+                coverPath: '/cache/a.jpg',
+                present: false,
+            })
+            seedSong({ id: 'bonus-art', title: 'Bonus', albumId: 'covers', coverPath: '/cache/c.jpg' })
+            seedSong({ id: 'main-art-1', title: 'Main 1', albumId: 'covers', coverPath: '/cache/b.jpg' })
+            seedSong({ id: 'main-art-2', title: 'Main 2', albumId: 'covers', coverPath: '/cache/b.jpg' })
+            seedSong({ id: 'no-art', title: 'No art', albumId: 'covers' })
+            expect(repository.getAlbumDetail('covers')?.coverUrl).toBe(coverArtUrl('/cache/b.jpg'))
+            expect(
+                repository
+                    .queryAlbums({ query: albumQuery(), window: { offset: 0, limit: 10 } })
+                    .rows.find(row => row.id == 'covers')?.coverUrl,
+            ).toBe(coverArtUrl('/cache/b.jpg'))
+            expect(
+                repository
+                    .querySongs({ query: query(), window: { offset: 0, limit: 10 } })
+                    .rows.find(row => row.id == 'no-art')?.coverUrl,
+            ).toBe(coverArtUrl('/cache/b.jpg'))
+        })
+
         beforeEach(() => {
             db.insert(albumsTable)
                 .values({
@@ -960,13 +1143,27 @@ describe('LibraryBrowseRepository', () => {
         it("prefers the song's own artwork", () => {
             seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue', coverPath: '/covers/song.png' })
 
-            const result = repository.querySongs({ query: query(), window: { offset: 0, limit: 10 } })
+            const statements: string[] = []
+            const reader = new LibraryBrowseRepository({
+                db: drizzle(sqlite, {
+                    schema,
+                    logger: { logQuery: statement => statements.push(statement) },
+                }),
+            })
+            const result = reader.querySongs({ query: query(), window: { offset: 0, limit: 10 } })
 
             expect(result.rows[0]?.coverUrl).toBe(coverArtUrl('/covers/song.png'))
+            expect(statements.some(statement => /group by .*cover_path/i.test(statement))).toBe(false)
         })
 
         it("falls back to the album's, because a track with no embedded art still has an album", () => {
             seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue', coverPath: null })
+            seedSong({
+                id: 'art-owner',
+                title: 'Artwork owner',
+                albumId: 'album-untrue',
+                coverPath: '/covers/untrue.png',
+            })
 
             const result = repository.querySongs({ query: query(), window: { offset: 0, limit: 10 } })
 
@@ -1060,7 +1257,7 @@ describe('LibraryBrowseRepository', () => {
         })
 
         it('counts each tile’s tracks over the window rather than reading a stored column', () => {
-            seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue' })
+            seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue', recordLabelText: 'Hyperdub' })
             seedSong({ id: 'b', title: 'Near Dark', albumId: 'album-untrue' })
             seedSong({ id: 'c', title: 'Xtal', albumId: 'album-selected' })
 
@@ -1127,7 +1324,7 @@ describe('LibraryBrowseRepository', () => {
         })
 
         it('reaches a genre through the album’s songs', () => {
-            seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue' })
+            seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue', recordLabelText: 'Hyperdub' })
             db.insert(songGenresTable).values({ songId: 'a', genreId: 'genre-garage' }).run()
 
             const result = repository.queryAlbums({
@@ -1139,7 +1336,7 @@ describe('LibraryBrowseRepository', () => {
         })
 
         it('counts an album once when several of its songs carry the selected genre', () => {
-            seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue' })
+            seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue', recordLabelText: 'Hyperdub' })
             seedSong({ id: 'b', title: 'Near Dark', albumId: 'album-untrue' })
             db.insert(songGenresTable).values({ songId: 'a', genreId: 'genre-garage' }).run()
             db.insert(songGenresTable).values({ songId: 'b', genreId: 'genre-garage' }).run()
@@ -1192,7 +1389,7 @@ describe('LibraryBrowseRepository', () => {
         })
 
         it('does not search the titles of the album’s songs', () => {
-            seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue' })
+            seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue', recordLabelText: 'Hyperdub' })
 
             expect(repository.queryAlbums(albumSearch('archangel')).total).toBe(0)
         })
@@ -1240,6 +1437,137 @@ describe('LibraryBrowseRepository', () => {
         })
     })
 
+    it.each(['asc', 'desc'] as const)('uses track order without disc sections %s', direction => {
+        seedAlbum({ id: 'one', title: 'Single disc' })
+        seedAlbum({ id: 'two', title: 'Other album' })
+        seedSong({ id: 'first', title: 'One', albumId: 'one', discNumber: 1, trackNumber: 1 })
+        seedSong({ id: 'second', title: 'Two', albumId: 'one', discNumber: null, trackNumber: 2 })
+        seedSong({ id: 'third', title: 'Three', albumId: 'two', discNumber: 2, trackNumber: 3 })
+        seedSong({ id: 'last', title: 'Ten', albumId: 'two', discNumber: 1, trackNumber: 10 })
+        const sort = { field: SongSortField.trackNumber, direction }
+        const window = { offset: 0, limit: 10 }
+        const single = repository.querySongs({
+            query: query({ filter: { albumIds: ['one'] }, sort }),
+            window,
+        })
+        expect(single.metadata?.discGroups).toEqual([])
+        expect(titlesOf(single)).toEqual(direction === 'asc' ? ['One', 'Two'] : ['Two', 'One'])
+        const all = repository.querySongs({ query: query({ sort }), window })
+        expect(all.metadata?.discGroups).toEqual([])
+        const titles = ['One', 'Two', 'Three', 'Ten']
+        expect(titlesOf(all)).toEqual(direction === 'asc' ? titles : titles.reverse())
+    })
+
+    describe('disc boundaries in song windows', () => {
+        const discQuery = (): SongQuery =>
+            query({
+                filter: { albumIds: ['double'] },
+                sort: { field: SongSortField.trackNumber, direction: 'asc' },
+            })
+        beforeEach(() => {
+            seedAlbum({ id: 'double', title: 'Double' })
+            for (let index = 0; index < 6; index++) {
+                seedSong({
+                    id: `disc-song-${index}`,
+                    title: `Song ${index}`,
+                    albumId: 'double',
+                    discNumber: index < 3 ? 1 : 2,
+                    discTotal: 2,
+                    trackNumber: (index % 3) + 1,
+                    trackTotal: 3,
+                })
+            }
+        })
+
+        it('bounds section metadata and keeps the containing disc when scrolling a large box set', () => {
+            const total = BROWSE_WINDOW_MAX_LIMIT + 10
+            seedAlbum({ id: 'box', title: 'Box' })
+            for (let disc = 1; disc <= total; disc++) {
+                seedSong({ id: `box-${disc}`, albumId: 'box', title: 'Song', discNumber: disc })
+            }
+            const query = discQuery()
+            query.filter = { albumIds: ['box'] }
+            const first = repository.querySongs({ query, window: { offset: 0, limit: 1 } })
+            const last = repository.querySongs({ query, window: { offset: total - 1, limit: 1 } })
+            expect(first.metadata.discGroups).toHaveLength(BROWSE_WINDOW_MAX_LIMIT)
+            expect(last.metadata.discWindow).toMatchObject({
+                offset: total - 1,
+                total,
+                revision: first.metadata.discWindow?.revision,
+            })
+            expect(last.metadata.discGroups).toMatchObject([{ discNumber: total, startIndex: total - 1 }])
+        })
+
+        it('returns absolute boundaries for descending windows, and no groups for another sort', () => {
+            const query = discQuery()
+            query.sort.direction = 'desc'
+            const result = repository.querySongs({ query, window: { offset: 2, limit: 2 } })
+            expect(result.rows.map(row => row.id)).toEqual(['disc-song-3', 'disc-song-2'])
+            expect(result.metadata?.discGroups).toEqual([
+                { discNumber: 2, songCount: 3, trackTotal: 3, startIndex: 0 },
+                { discNumber: 1, songCount: 3, trackTotal: 3, startIndex: 3 },
+            ])
+            query.sort.field = SongSortField.title
+            expect(
+                repository.querySongs({ query, window: { offset: 0, limit: 2 } }).metadata?.discGroups,
+            ).toEqual([])
+        })
+
+        it('counts only matching songs for boundaries and keeps windows bounded', () => {
+            const query = discQuery()
+            db.update(songsTable).set({ present: false }).where(eq(songsTable.id, 'disc-song-0')).run()
+            query.filter.presence = SongPresence.present
+            const result = repository.querySongs({ query, window: { offset: 1, limit: 2 } })
+            expect(result.rows.map(row => row.id)).toEqual(['disc-song-2', 'disc-song-3'])
+            expect(result.total).toBe(5)
+            expect(result.metadata?.discGroups.map(group => group.startIndex)).toEqual([0, 2])
+            query.filter = {}
+            expect(
+                repository.querySongs({ query, window: { offset: 0, limit: 2 } }).metadata?.discGroups,
+            ).toEqual([])
+        })
+
+        it('reads rows and boundaries from one snapshot when another connection commits between reads', () => {
+            const folder = mkdtempSync(join(tmpdir(), 'maestro-browse-snapshot-'))
+            const path = join(folder, 'library.sqlite')
+            writeFileSync(path, sqlite.serialize())
+            const reader = new Database(path)
+            reader.pragma('journal_mode = WAL')
+            const writer = new Database(path)
+            let committed = false
+            const snapshotDb = drizzle(reader, {
+                schema,
+                logger: {
+                    logQuery(statement) {
+                        // Disc aggregation already established the read snapshot.
+                        if (committed || !statement.startsWith('select count(*)')) return
+                        committed = true
+                        drizzle(writer, { schema })
+                            .update(songsTable)
+                            .set({ discNumber: 1 })
+                            .where(eq(songsTable.id, 'disc-song-3'))
+                            .run()
+                    },
+                },
+            })
+            try {
+                const snapshots = new LibraryBrowseRepository({ db: snapshotDb })
+                const request = { query: discQuery(), window: { offset: 3, limit: 1 } }
+                const before = snapshots.querySongs(request)
+                expect(committed).toBe(true)
+                expect(before.metadata?.discGroups.map(group => group.startIndex)).toEqual([0, 3])
+                expect(before.rows).toMatchObject([{ id: 'disc-song-3', discNumber: 2 }])
+                const after = snapshots.querySongs(request)
+                expect(after.metadata?.discGroups.map(group => group.startIndex)).toEqual([0, 4])
+                expect(after.rows).toMatchObject([{ id: 'disc-song-2', discNumber: 1 }])
+            } finally {
+                writer.close()
+                reader.close()
+                rmSync(folder, { recursive: true, force: true })
+            }
+        })
+    })
+
     describe('getAlbumDetail', () => {
         beforeEach(() => {
             db.insert(artistsTable).values({ id: 'artist-burial', name: 'Burial' }).run()
@@ -1260,7 +1588,13 @@ describe('LibraryBrowseRepository', () => {
             })
             db.insert(albumArtistsTable).values({ albumId: 'album-untrue', artistId: 'artist-burial' }).run()
 
-            seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue', duration: 240 })
+            seedSong({
+                id: 'a',
+                title: 'Archangel',
+                albumId: 'album-untrue',
+                duration: 240,
+                coverPath: '/covers/untrue.png',
+            })
             seedSong({ id: 'b', title: 'Near Dark', albumId: 'album-untrue', duration: 180 })
             db.insert(songGenresTable).values({ songId: 'a', genreId: 'genre-garage' }).run()
             db.insert(songGenresTable).values({ songId: 'b', genreId: 'genre-dubstep' }).run()
@@ -1309,6 +1643,153 @@ describe('LibraryBrowseRepository', () => {
 
         it('returns null for an id that resolves to nothing, rather than throwing', () => {
             expect(repository.getAlbumDetail('album-gone')).toBeNull()
+        })
+
+        it('counts mixed untagged and disc-one songs as one disc', () => {
+            seedAlbum({ id: 'one-disc', title: 'One disc' })
+            for (let index = 0; index < 8; index++) {
+                seedSong({
+                    id: `single-${index}`,
+                    title: `Track ${index}`,
+                    albumId: 'one-disc',
+                    discNumber: index % 2 ? 1 : null,
+                    discTotal: 1,
+                    trackTotal: 8,
+                })
+            }
+            expect(repository.getAlbumDetail('one-disc')).toMatchObject({
+                songCount: 8,
+                trackTotal: 8,
+            })
+        })
+
+        it('does not count an unknown bucket as another tagged disc total', () => {
+            seedAlbum({ id: 'unknown-disc', title: 'Unknown disc' })
+            seedSong({
+                id: 'known',
+                title: 'Known',
+                albumId: 'unknown-disc',
+                discNumber: 2,
+                discTotal: 2,
+                trackTotal: 8,
+            })
+            seedSong({
+                id: 'unknown',
+                title: 'Unknown',
+                albumId: 'unknown-disc',
+                discNumber: null,
+                discTotal: 2,
+                trackTotal: 8,
+            })
+            expect(repository.getAlbumDetail('unknown-disc')?.trackTotal).toBeNull()
+        })
+
+        it('keeps the album total unknown until every declared disc has a known total', () => {
+            seedAlbum({ id: 'partial-discs', title: 'Partial discs' })
+            for (let index = 1; index <= 5; index++) {
+                seedSong({
+                    id: `disc-one-${index}`,
+                    title: `Track ${index}`,
+                    albumId: 'partial-discs',
+                    discNumber: 1,
+                    discTotal: 2,
+                    trackNumber: index,
+                    trackTotal: 10,
+                })
+            }
+            expect(repository.getAlbumDetail('partial-discs')).toMatchObject({
+                songCount: 5,
+                trackTotal: null,
+            })
+            const request = {
+                query: query({
+                    filter: { albumIds: ['partial-discs'] },
+                    sort: { field: SongSortField.trackNumber, direction: 'asc' },
+                }),
+                window: { offset: 0, limit: 2 },
+            }
+            expect(repository.querySongs(request).metadata?.discGroups).toEqual([
+                { discNumber: 1, songCount: 5, trackTotal: 10, startIndex: 0 },
+            ])
+            seedSong({
+                id: 'disc-two',
+                title: 'Disc two',
+                albumId: 'partial-discs',
+                discNumber: 2,
+                discTotal: 2,
+            })
+            expect(repository.getAlbumDetail('partial-discs')?.trackTotal).toBeNull()
+            db.update(songsTable).set({ trackTotal: 8 }).where(eq(songsTable.id, 'disc-two')).run()
+            expect(repository.getAlbumDetail('partial-discs')?.trackTotal).toBe(18)
+        })
+
+        it('keeps the album total unknown when a numbered disc implies a missing earlier disc', () => {
+            seedAlbum({ id: 'disc-gap', title: 'Disc gap' })
+            for (const discNumber of [1, 3]) {
+                seedSong({
+                    id: `gap-${discNumber}`,
+                    title: 'Track',
+                    albumId: 'disc-gap',
+                    discNumber,
+                    trackTotal: 10,
+                })
+            }
+            expect(repository.getAlbumDetail('disc-gap')?.trackTotal).toBeNull()
+        })
+
+        it('orders tracks by disc and reports tagged totals per disc and album', () => {
+            seedAlbum({ id: 'album-multi', title: 'Double' })
+            seedSong({
+                id: 'disc-2-first',
+                title: 'Disc 2 First',
+                albumId: 'album-multi',
+                discNumber: 2,
+                discTotal: 2,
+                trackNumber: 1,
+                trackTotal: 3,
+            })
+            seedSong({
+                id: 'disc-1-second',
+                title: 'Disc 1 Second',
+                albumId: 'album-multi',
+                discNumber: 1,
+                discTotal: 2,
+                trackNumber: 2,
+                trackTotal: 2,
+            })
+            seedSong({
+                id: 'disc-1-first',
+                title: 'Disc 1 First',
+                albumId: 'album-multi',
+                discNumber: 1,
+                discTotal: 2,
+                trackNumber: 1,
+                trackTotal: 2,
+            })
+
+            const query = emptySongQuery()
+            query.filter = { albumIds: ['album-multi'] }
+            query.sort = { field: SongSortField.trackNumber, direction: 'asc' }
+            expect(titlesOf(repository.querySongs({ query, window: { offset: 0, limit: 10 } }))).toEqual([
+                'Disc 1 First',
+                'Disc 1 Second',
+                'Disc 2 First',
+            ])
+            expect(repository.getAlbumDetail('album-multi')).toMatchObject({
+                songCount: 3,
+                trackTotal: 5,
+            })
+            expect(repository.querySongs({ query, window: { offset: 1, limit: 1 } })).toMatchObject({
+                offset: 1,
+                total: 3,
+                rows: [{ id: 'disc-1-second' }],
+                metadata: {
+                    discGroups: [
+                        { discNumber: 1, songCount: 2, trackTotal: 2, startIndex: 0 },
+                        { discNumber: 2, songCount: 1, trackTotal: 3, startIndex: 2 },
+                    ],
+                },
+            })
         })
     })
 })
