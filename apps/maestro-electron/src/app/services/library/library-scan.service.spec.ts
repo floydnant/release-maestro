@@ -156,8 +156,10 @@ describe('LibraryScanService', () => {
     })
 
     it('does not start discovery after shutdown while validation and a takeover are pending', async () => {
+        const validationStarted = deferred()
         const validation = deferred()
         folders.validate.mockImplementationOnce(async () => {
+            validationStarted.resolve()
             await validation.promise
             return [availableFolder('/music')]
         })
@@ -181,8 +183,7 @@ describe('LibraryScanService', () => {
         await container.get(Importer)
         await container.get(LibraryScanService)
         const starting = service.startScan('startup')
-        await Promise.resolve()
-        expect(folders.validate).toHaveBeenCalledTimes(1)
+        await validationStarted.promise
         const queued = service.startScan('manual', ['/other'])
         const shutdown = container.destroyAll()
         await stoppingImport.promise
@@ -195,18 +196,31 @@ describe('LibraryScanService', () => {
         await shutdown
     })
 
-    it('waits for the worker to finish an aborted scan before releasing its dependencies', async () => {
-        const container = new DiContainer({ providers: [{ provide: LibraryScanService, useValue: service }] })
+    it('keeps the worker available until an aborted scan finishes', async () => {
+        class Worker {}
+        const stopWorker = jest.fn()
+        const container = new DiContainer({
+            providers: [
+                { provide: Worker, useValue: { [PROVIDER_DESTROY]: stopWorker } },
+                {
+                    provide: LibraryScanService,
+                    useFactory: async di => {
+                        await di.get(Worker)
+                        return service
+                    },
+                },
+            ],
+        })
         await container.get(LibraryScanService)
         const running = await service.startScan('startup')
         const signal = backend.scan.mock.calls[0][1] as AbortSignal
-        const done = jest.fn()
-        const stopping = container.destroyAll().then(done)
+        const stopping = container.destroyAll()
         await jest.advanceTimersByTimeAsync(0)
         expect(signal.aborted).toBe(true)
-        expect(done).not.toHaveBeenCalled()
+        expect(stopWorker).not.toHaveBeenCalled()
         updates$.complete()
         await stopping
+        expect(stopWorker).toHaveBeenCalledTimes(1)
         expect(running.phase).toBe('cancelled')
     })
 

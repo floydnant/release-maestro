@@ -209,27 +209,6 @@ describe('MetadataBackendService', () => {
             ])
         })
 
-        it('reports a lost cancellation acknowledgement when the worker exits', async () => {
-            const controller = new AbortController()
-            const failure = new Error('worker exited')
-            const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-            jest.spyOn(sidecar, 'send').mockRejectedValueOnce(failure)
-            try {
-                const result = firstValueFrom(service.scan(['/music'], controller.signal))
-                controller.abort()
-                sidecar.finishScan({
-                    type: 'response',
-                    id: 'scan-1',
-                    ok: true,
-                    result: { count: 0, total: 0 },
-                })
-                await result
-                expect(report).toHaveBeenCalledWith(expect.stringContaining('cancel'), failure)
-            } finally {
-                report.mockRestore()
-            }
-        })
-
         it('sends a cancel for the scan id when the abort signal fires', () => {
             const controller = new AbortController()
             service.scan(['/music'], controller.signal).subscribe()
@@ -244,6 +223,27 @@ describe('MetadataBackendService', () => {
     })
 
     describe('prescan', () => {
+        it('reports a lost cancellation acknowledgement when the worker exits', async () => {
+            const controller = new AbortController()
+            const failure = new Error('worker exited')
+            const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+            jest.spyOn(sidecar, 'send').mockRejectedValueOnce(failure)
+            try {
+                const result = firstValueFrom(service.prescan(['/music'], controller.signal))
+                controller.abort()
+                sidecar.finishScan({
+                    type: 'response',
+                    id: 'scan-1',
+                    ok: true,
+                    result: { count: 0, errors: 0 },
+                })
+                await result
+                expect(report).toHaveBeenCalledWith(expect.stringContaining('cancel'), failure)
+            } finally {
+                report.mockRestore()
+            }
+        })
+
         it('streams filesystem fact batches without injecting the artwork cache', async () => {
             const collected = firstValueFrom(service.prescan(['/music'], undefined, 150).pipe(toArray()))
 
