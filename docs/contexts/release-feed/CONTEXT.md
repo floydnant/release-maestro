@@ -196,7 +196,9 @@ bypasses the interval. Hydration errors stay visible because their track availab
 One release's page failure does not prevent other releases from loading. Repeated redirect URLs end
 the page lookup immediately. Retrying a malformed page fetches it again. A failed next page preserves
 the releases already loaded and their playback. Retrying hydration replaces only the failed release's
-details, without reopening the feed.
+details, without reopening the feed. A retried release with nothing to play stays unviewed while the
+filter is on. Reconnecting reloads releases that failed for reasons other than a rate limit or a
+refusal.
 Automatic retries cover the current release and the nearby releases being prefetched.
 _Avoid_: scraping — that names the implementation, not the behavior
 
