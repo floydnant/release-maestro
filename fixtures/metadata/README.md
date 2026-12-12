@@ -3,8 +3,9 @@
 These files contain 120 ms of synthetic silence. Comments, lyrics, artwork, and numeric values are
 synthetic test data.
 
-`generate.py` creates audio with FFmpeg and writes tags with Mutagen 1.47.0. It writes the ID3v1 footer
-directly. It does not import Lofty, run the metadata engine, or derive expected values from either.
+[`generate.py`](generate.py) creates audio with FFmpeg and pins the Mutagen release it uses to write
+tags. It writes the ID3v1 footer directly. It does not import Lofty, run the metadata engine, or derive
+expected values from either.
 `cases.json` declares the expected fields and custom values.
 
 The generator uses Python for Mutagen's coverage of the audio formats and unusual tag variants in

@@ -5,13 +5,17 @@ GitHub Actions dependencies. The pnpm policy restricts provenance, release age, 
 
 ## Runtime security
 
-The supported Node.js ranges start at 22.23.5 and 24.22.3. These releases include the
-[October 21, 2026 security fixes](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases),
-including the Brotli decoder vulnerability CVE-2026-111497. `.node-version` pins 24.23.0 for
-development and CI. Change the active shell runtime too; the version file does not replace an
-already running Node.js installation.
+Use the Node.js version in [`.node-version`](../.node-version) for development and CI.
+[`package.json`](../package.json) declares all supported ranges in `engines.node`.
+After a [runtime update](#nodejs-runtime-security-updates), switch your shell to the new pin
+and check it with `node --version`.
 
-Electron bundles its own runtime. Electron 45.0.0 reports Node 24.22.0, but its
+Electron bundles its own Node.js runtime. Updating the development pin leaves that runtime
+unchanged. Check the [bundled runtime inventory](#bundled-runtimes-and-advisory-coverage)
+and verify which code Electron built before deciding whether an advisory applies.
+
+For example, consider the [Brotli decoder vulnerability CVE-2026-111497](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases).
+Electron 45.0.0 reports Node 24.22.0, but its
 [Node build patch](https://github.com/electron/electron/blob/v45.0.0/patches/node/build_add_gn_build_files.patch)
 links Chromium's Brotli decoder. The
 [decoder shipped in Chromium 156.0.8078.48](https://github.com/chromium/chromium/blob/156.0.8078.48/third_party/brotli/dec/decode.c)
@@ -33,7 +37,8 @@ make security-policy-check # Validate exceptions offline
 make security-tools        # Download scanners only
 ```
 
-Commands download pinned, SHA-256-verified tools from `tools/security/tools.json` on first use.
+On first use, the commands download the tools listed in [`tools/security/tools.json`](../tools/security/tools.json)
+and verify their SHA-256 checksums.
 Tools support macOS, Linux, and Windows on x64 and arm64. Delete `.cache/security-tools` to
 replace a corrupt cache. The `update-dependencies` skill covers scanner versions, all platform
 assets and checksums, advisory rescans, and removal of resolved exceptions. Exception extensions
@@ -62,68 +67,63 @@ Keep the prefix in `.github/workflows/security.yml` aligned if release-please's 
 
 `make security` scans the complete npm and Cargo lockfiles. The `Full dependency vulnerabilities`
 job runs on main, daily, and on demand. Full scans fail on security advisories unless an exact,
-unexpired exception applies. Unscored RustSec maintenance notices are informational; unsoundness
-blocks. Scanner errors, missing ecosystem coverage, and malformed exceptions also fail.
+unexpired exception applies. Unscored RustSec maintenance notices such as RUSTSEC-2024-0436
+for `paste` are informational. Unsoundness blocks the scan. Scanner errors, missing ecosystem
+coverage, and malformed exceptions also fail.
 Reports are `dist/security/{osv,findings}.json`; CI uploads them even on failure.
 
-Dependabot security updates are enabled for this repository and open fix PRs automatically when
-GitHub detects an alert with a resolvable patch. On main, daily, and manual main runs, the workflow
-submits the complete npm and Cargo dependency snapshot to GitHub. PR runs only generate artifacts
-and have no dependency-submission write permission. This supplies the transitive dependencies missing from
-GitHub's current graph. Submitted dependencies
-receive [Dependabot alerts and security updates](https://docs.github.com/en/rest/dependency-graph/dependency-submission). `.github/dependabot.yml` groups security updates
-for npm, Cargo, and GitHub Actions. Security updates are triggered by alerts rather than the
-scheduled version-update checks or the daily OSV scan. Dependabot cannot fix every OSV finding, exact
-upstream pin, or advisory without a patch. [Automated remediation](#automated-remediation) retries
-the remaining npm findings; other findings need maintainer follow-up. Fix PRs run normal CI and are
-reviewed before merging. GitHub's documented pnpm support currently ends at v10; this repository
-uses v12. Recent Dependabot PRs have updated the lockfile successfully, but that does not establish
-complete remediation coverage. Dependency submission fills graph coverage; it cannot guarantee that
-Dependabot can resolve a compatible fix.
+Release-please checks main before creating a release. The Release workflow checks the immutable
+tag commit before building or publishing installers, including manual publications and retries.
+Both use `make security`. See [releasing](releasing.md). This scan runs separately from `make sure`
+because advisories require network access and can change without code changes.
 
-Glob 7.2.3 is overridden to fixed Glob 14.0.6 for GHSA-c6wh-w8c3-cv3g.
-A local `@electron/asar` 3.4.1 patch awaits Glob's promise directly. The old callback wrapper
-never resolves with Glob 14 and stalls macOS universal archive creation.
-`tools/packaging/asar.test.mjs` exercises archive creation and merging through the universal packager's
-installed dependencies, then checks the merged file contents and dotfiles. Keep the patch while
-`@electron/universal` uses ASAR 3.4.1 with the Glob override. This verifies packaging compatibility,
-not the applicability of the advisory to the removed Glob 7 dependency.
-Exceptions require ecosystem, package, exact version, advisory ID, reason, review date (`reviewed`) and
-UTC expiry date. The expiry may be at most 30 days after the review date, and the review date cannot be
-in the future. `make security-policy-check` enforces both. Exceptions expire at the start of the
-expiry date. Full scans then block only if the matching vulnerability
-is still present; a stale entry for a resolved finding does not fail the scan. Remove exceptions after
-fixes. Never regenerate the baseline automatically or suppress whole packages. Acceptance does not
-establish safety.
+### Dependabot
 
-Nx and other build tools still pin vulnerable dependency versions. Exact-version overrides in
-`pnpm-workspace.yaml` select Axios 1.20.0, brace-expansion 5.0.12, smol-toml 1.9.1,
-follow-redirects 1.16.2, Undici 7.30.1, basic-ftp 6.2.1, esbuild 0.25.0,
-serialize-javascript 7.1.4, Zod 4.6.6, Glob 14.0.6, and Minimatch 11.0.10.
-The Angular build package now uses fixed Vite 8.3.5, so its override was removed.
-Minimatch 9 and 10 use exact-version overrides to 11.0.10. Legacy versions 3 and 5 remain
-on their upstream ranges because overriding them produced an empty fixture archive.
-Exact-version overrides also select cross-spawn 7.1.1, tar 8.0.2, terser 5.51.3, and ws 8.23.0.
-The tar override crosses a major version. A local node-gyp 12.4.0 patch passes the downloaded
-header iterable to tar 8 while preserving the checksum pipeline and extraction filter.
-The repository tools suite verifies header extraction and rejection of incorrect checksums.
-Remove an override when upstream uses a fixed version.
+On pushes to main, daily runs and manual main runs, the workflow submits the npm and Cargo
+[dependency snapshot](https://docs.github.com/en/rest/dependency-graph/dependency-submission)
+to GitHub so alerts cover transitive dependencies. PR runs only generate artifacts and have
+no permission to submit dependencies.
 
-Exact-version overrides replace css-what 6.2.2 and 8.0.0 with 8.1.0 for
-GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff.
-The 6.2.2 override crosses major versions for css-select 5 and Cheerio's selector engine.
-Beasties and css-select 7 also use the fixed version.
+Dependabot opens a security PR when it can resolve an alert. These updates run independently
+of scheduled version checks and the daily OSV scan.
+[`.github/dependabot.yml`](../.github/dependabot.yml) groups updates for npm, Cargo and GitHub Actions.
+Compare `packageManager` in [`package.json`](../package.json) with
+[GitHub's supported package managers](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories)
+when troubleshooting pnpm updates. Even when Dependabot can read the lockfile, upstream pins
+or a missing patch can prevent a compatible fix. [Automated remediation](#automated-remediation)
+retries remaining npm findings. Other findings need maintainer follow-up.
 
-GitHub [withdrew GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
-because it does not describe a security vulnerability. The picomatch 2.3.2, 4.0.4 and 4.0.7
-patches, their regression tests and their allowances are removed together. The packages remain
-on their upstream releases. This withdrawal does not establish which packages or binaries shipped
-in earlier installers.
+### Dependency overrides and compatibility patches
 
-GitHub [withdrew GHSA-gcqx-w48m-w2h4](https://github.com/advisories/GHSA-gcqx-w48m-w2h4)
-because it does not describe a security vulnerability. The deepmerge 4.3.1 patch, its regression
-tests and its allowance are removed together. The package remains on its upstream release.
-This withdrawal does not establish which packages or binaries shipped in earlier installers.
+[`pnpm-workspace.yaml`](../pnpm-workspace.yaml) lists the exact replacements in `overrides`
+and maps package versions to local patches in `patchedDependencies`. Check [`pnpm-lock.yaml`](../pnpm-lock.yaml)
+and [`Cargo.lock`](../apps/metadata-engine/Cargo.lock) for the versions the scanners examine.
+Remove an override once upstream resolves to a fixed release. Check these compatibility constraints
+when changing or removing an override.
+
+- **Glob and ASAR.** The Glob override for GHSA-c6wh-w8c3-cv3g replaces a callback API with a promise.
+  The `@electron/asar` patch awaits that promise directly. Without it, the old wrapper stalls macOS
+  universal archive creation. Remove the patch when `@electron/universal` uses a compatible ASAR release.
+  The [ASAR test](../tools/packaging/asar.test.mjs) creates and merges archives and checks their
+  contents, including dotfiles. It establishes packaging compatibility only.
+- **Minimatch.** Keep the override scoped. Extending it to the legacy 3 and 5 lines produced an
+  empty fixture archive.
+- **tar and node-gyp.** The node-gyp patch passes the downloaded header stream to tar's extraction
+  API and preserves the extraction filter and checksum verification. Remove the patch when upstream
+  node-gyp supports the installed tar API and the [download test](../tools/node-gyp-tar.test.mjs)
+  passes without the patch. The test checks header extraction and rejection of bad checksums.
+- **css-what.** The overrides address GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff.
+  They cross a major version boundary for Cheerio's selector engine. Check both Cheerio and
+  Beasties when changing them.
+
+### Exceptions and patch-bound allowances
+
+Each entry in [`tools/security/exceptions.json`](../tools/security/exceptions.json) specifies the
+ecosystem, package, exact version, advisory ID, reason, review date (`reviewed`) and UTC expiry date.
+`make security-policy-check` rejects future review dates and expiry dates more than 30 days after
+review. Exceptions expire at the start of the expiry date. Full scans then block only if the
+matching vulnerability is still present. Remove exceptions after fixes. Never regenerate the baseline
+automatically or suppress whole packages. Acceptance does not establish safety.
 
 Before scanning a patch-bound allowance, the gate verifies the patch SHA-256, workspace registration, lockfile patch hash, and every locked
 snapshot for that package version. Missing, changed or unregistered patches fail closed. Frozen
@@ -145,15 +145,12 @@ at midnight UTC. Renewals follow the
 [security-automation skill](../.agents/skills/security-automation/SKILL.md): agents may renew an
 unchanged patch for up to 90 days after `patch.since`; later renewals are maintainer decisions. The
 expiring gate triggers follow-up without keeping a mitigation ticket open.
-The Rust `paste` 1.0.15
-maintenance notice, RUSTSEC-2024-0436, remains informational.
 
-Release-please checks main before creating a release. The Release workflow checks the immutable
-tag commit before building or publishing installers, including manual publications and retries.
-Both use `make security`; see [releasing](releasing.md).
-
-`make security` runs separately from `make sure` because advisories require network access and
-can change without code changes.
+When GitHub withdraws an advisory, review whether the patch still serves a purpose. For
+[picomatch](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) and
+[deepmerge](https://github.com/advisories/GHSA-gcqx-w48m-w2h4), the withdrawals allowed removal of
+the patches, regression tests and allowances together. A withdrawal says nothing about which
+packages or binaries shipped in earlier installers.
 
 ## Automated remediation
 
@@ -223,7 +220,7 @@ discard a previous verified fix. A later successful run can create a new PR.
 
 The existing remediation job reads the official [Node release index](https://nodejs.org/dist/index.json)
 and [LTS schedule](https://github.com/nodejs/Release/blob/main/schedule.json). It selects published,
-stable releases marked as security updates for the currently supported Node 22 and 24 lines.
+stable LTS security releases for each major line in `engines.node`.
 It does not wait for npm's package quarantine because the inputs are official runtime security releases.
 
 The job raises the minimum versions in `package.json` and, when needed, the runtime pin in
@@ -279,8 +276,8 @@ Dependabot finding for Electron or Playwright. The npm remediation job starts fr
 so a successful run does not establish that bundled runtimes are secure.
 
 `make security-runtimes` writes `dist/security/runtimes.json`. It inventories every locked Electron,
-Playwright Core, and Puppeteer Core version when present. Electron and Playwright are required;
-Puppeteer is no longer a dependency. A locked Puppeteer version still requires a complete inventory.
+Playwright Core, and Puppeteer Core version when present. Electron and Playwright are required.
+Puppeteer requires a complete inventory whenever it appears in the lockfile.
 Electron's official release feed supplies its Chromium and Node versions. Lockfile-matched installed
 package manifests supply Playwright's Chromium and headless-shell versions and Puppeteer's Chrome
 revision. Package JavaScript is read as text, never executed. Install the frozen lockfile first;
