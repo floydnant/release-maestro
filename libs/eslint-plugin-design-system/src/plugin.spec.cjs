@@ -11,6 +11,8 @@
  *
  * Run with `pnpm exec nx test eslint-plugin-design-system`.
  */
+/** @import { ClassCheckerOptions } from './lib/class-checker.cjs' */
+
 const path = require('node:path')
 const { mkdtempSync, rmSync, writeFileSync } = require('node:fs')
 const { ESLint, RuleTester } = require('eslint')
@@ -696,7 +698,7 @@ describe('S1 nearest-value suggestions in the utility’s own scale', () => {
 
 describe('the Angular compiler types', () => {
     /**
-     * `types.d.ts` derives the AST shapes from this package. It was previously
+     * `types.ts` derives the AST shapes from this package. It was previously
      * `@angular-eslint/bundled-angular-compiler`, which npm hoists on some installs and nests under
      * its dependents on others — so the types resolved on a developer machine and not on a clean
      * `npm ci`, and `skipLibCheck` turned that into one baffling error in an unrelated file.

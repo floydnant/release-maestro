@@ -1,3 +1,5 @@
+/** @import { ClassCheckerOptions } from './lib/class-checker.cjs' */
+
 const path = require('node:path')
 const { RuleTester } = require('eslint')
 const typescriptParser = require('@typescript-eslint/parser')

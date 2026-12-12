@@ -35,8 +35,14 @@ test('checks tracked and new JavaScript in hidden directories, including files w
         for (const ext of ['js', 'mjs', 'jsx']) writeFileSync(join(cwd, '.github', `input.${ext}`), invalid)
         writeFileSync(join(cwd, '.github', 'input.d.ts'), 'export {}')
         writeFileSync(join(cwd, 'unchecked.js'), '// @ts-nocheck\n' + invalid)
+        writeFileSync(join(cwd, 'model.ts'), 'export type Options = MisspelledType')
+        writeFileSync(
+            join(cwd, 'consumer.cjs'),
+            '/** @import { Options } from "./model.js" */\n/** @type {Options} */\nmodule.exports = {}',
+        )
         const result = check()
         assert.equal(result.status, 1, result.stderr)
+        assert.match(result.stderr, /model\.ts.*MisspelledType/)
         for (const path of ['tracked.cjs', 'input.js', 'input.mjs', 'input.jsx', 'unchecked.js']) {
             assert.ok(result.stderr.includes(path), result.stderr)
         }

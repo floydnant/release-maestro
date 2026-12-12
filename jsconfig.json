@@ -12,7 +12,6 @@
         "maxNodeModuleJsDepth": 0,
         "types": ["node", "jest"]
     },
-    "files": ["libs/eslint-plugin-design-system/src/types.d.ts"],
     "include": ["**/*.js", "**/*.cjs", "**/*.mjs", "**/*.jsx"],
     "exclude": [
         "**/node_modules",

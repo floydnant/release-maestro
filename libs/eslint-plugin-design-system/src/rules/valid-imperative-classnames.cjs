@@ -4,6 +4,8 @@
  * closed string-literal union. The same Tailwind and stylesheet authorities decide validity here
  * as in templates and host metadata.
  */
+/** @import { ClassCheckerOptions } from '../lib/class-checker.cjs' */
+
 const { createClassChecker, sharedSchema } = require('../lib/class-checker.cjs')
 const { designTokenVariables, themeReferences, tokenizeClassList } = require('../lib/class-list.cjs')
 const { CLASS_MESSAGES, describeUnknownClass } = require('../lib/diagnostics.cjs')
