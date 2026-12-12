@@ -63,7 +63,7 @@ for a change that needs none. Delete this section when it does not apply.
 
 <!--
 Attach screenshots or a recording directly to this GitHub PR when they help demonstrate the change.
-Follow docs/testing.md#pr-evidence to upload captures and replace outdated ones.
+Follow .agents/skills/file-pr/SKILL.md#pr-evidence to upload captures and replace outdated ones.
 Delete this section when evidence adds no useful proof.
 -->
 
