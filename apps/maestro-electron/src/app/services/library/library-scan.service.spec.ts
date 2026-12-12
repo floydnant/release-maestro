@@ -2,7 +2,7 @@ import { Subject } from 'rxjs'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { LibraryFolderValidation, LibraryScanUpdate } from '@release-maestro/core'
 import { deferred } from '../../../test/fixtures/deferred.fixture'
-import { DiContainer, PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
+import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { InMemoryStore } from '../../utils/persistent-store.util'
 import { LibraryScanService, LibraryScanState } from './library-scan.service'
 
@@ -156,71 +156,34 @@ describe('LibraryScanService', () => {
     })
 
     it('does not start discovery after shutdown while validation and a takeover are pending', async () => {
-        const validationStarted = deferred()
         const validation = deferred()
-        folders.validate.mockImplementationOnce(async () => {
-            validationStarted.resolve()
-            await validation.promise
-            return [availableFolder('/music')]
-        })
-        class Importer {}
-        const stoppingImport = deferred()
-        const drained = deferred()
-        const container = new DiContainer({
-            providers: [
-                {
-                    provide: Importer,
-                    useValue: {
-                        [PROVIDER_DESTROY]() {
-                            stoppingImport.resolve()
-                            return drained.promise
-                        },
-                    },
-                },
-                { provide: LibraryScanService, useValue: service },
-            ],
-        })
-        await container.get(Importer)
-        await container.get(LibraryScanService)
+        folders.validate.mockImplementationOnce(() =>
+            validation.promise.then(() => [availableFolder('/music')]),
+        )
         const starting = service.startScan('startup')
-        await validationStarted.promise
+        await jest.advanceTimersByTimeAsync(0)
+        expect(folders.validate).toHaveBeenCalledTimes(1)
         const queued = service.startScan('manual', ['/other'])
-        const shutdown = container.destroyAll()
-        await stoppingImport.promise
-        validation.resolve()
 
+        const shutdown = service[PROVIDER_DESTROY]()
+        validation.resolve()
         expect((await starting).phase).toBe('cancelled')
         await expect(queued).rejects.toThrow(/shutting down/)
-        expect(backend.scan).not.toHaveBeenCalled()
-        drained.resolve()
         await shutdown
+        expect(backend.scan).not.toHaveBeenCalled()
     })
 
-    it('keeps the worker available until an aborted scan finishes', async () => {
-        class Worker {}
-        const stopWorker = jest.fn()
-        const container = new DiContainer({
-            providers: [
-                { provide: Worker, useValue: { [PROVIDER_DESTROY]: stopWorker } },
-                {
-                    provide: LibraryScanService,
-                    useFactory: async di => {
-                        await di.get(Worker)
-                        return service
-                    },
-                },
-            ],
-        })
-        await container.get(LibraryScanService)
+    it('aborts an active scan and waits for its stream to finish on shutdown', async () => {
         const running = await service.startScan('startup')
         const signal = backend.scan.mock.calls[0][1] as AbortSignal
-        const stopping = container.destroyAll()
+        const drained = jest.fn()
+        const shutdown = service[PROVIDER_DESTROY]().then(drained)
         await jest.advanceTimersByTimeAsync(0)
         expect(signal.aborted).toBe(true)
-        expect(stopWorker).not.toHaveBeenCalled()
+        expect(drained).not.toHaveBeenCalled()
+
         updates$.complete()
-        await stopping
-        expect(stopWorker).toHaveBeenCalledTimes(1)
+        await shutdown
         expect(running.phase).toBe('cancelled')
     })
 

@@ -1,53 +1,37 @@
 import { deferred } from '../../test/fixtures/deferred.fixture'
 import { DiContainer, PROVIDER_DESTROY, PROVIDER_INIT } from './dependency-injection.util'
 
-describe('DiContainer singleton initialization', () => {
+describe('DiContainer', () => {
     class Resource {}
+    class Dependency {}
 
-    it('shares an async factory between concurrent callers and caches its result', async () => {
-        const ready = deferred()
-        const useFactory = jest.fn(async () => {
-            await ready.promise
-            return new Resource()
-        })
-        const container = new DiContainer({ providers: [{ provide: Resource, useFactory }] })
-
-        const first = container.get(Resource)
-        const second = container.get(Resource)
-        ready.resolve()
-
-        const [firstResource, secondResource] = await Promise.all([first, second])
-        expect(firstResource).toBe(secondResource)
-        expect(await container.get(Resource)).toBe(firstResource)
-        expect(useFactory).toHaveBeenCalledTimes(1)
+    beforeEach(() => {
+        jest.useFakeTimers()
     })
 
-    it('waits for one initialization hook before exposing the shared instance', async () => {
-        const started = deferred()
+    afterEach(() => {
+        jest.useRealTimers()
+        jest.restoreAllMocks()
+    })
+
+    it('shares one async factory and exposes its result only after initialization', async () => {
         const ready = deferred()
-        const resource = {
-            [PROVIDER_INIT]: jest.fn(async () => {
-                started.resolve()
-                await ready.promise
-            }),
-        }
-        const useFactory = jest.fn(() => resource)
+        const init = jest.fn(() => ready.promise)
+        const useFactory = jest.fn(async () => ({ [PROVIDER_INIT]: init }))
         const container = new DiContainer({ providers: [{ provide: Resource, useFactory }] })
-        const resolved = jest.fn()
+        const received = jest.fn((value: Resource) => value)
 
-        const first = container.get(Resource).then(value => {
-            resolved()
-            return value
-        })
-        const second = container.get(Resource)
-        await started.promise
-        expect(resolved).not.toHaveBeenCalled()
+        const first = container.get(Resource).then(received)
+        const second = container.get(Resource).then(received)
+        await jest.advanceTimersByTimeAsync(0)
+        expect(init).toHaveBeenCalledTimes(1)
+        expect(received).not.toHaveBeenCalled()
+
         ready.resolve()
-
-        expect(await first).toBe(resource)
-        expect(await second).toBe(resource)
+        const instance = await first
+        expect(await second).toBe(instance)
+        expect(await container.get(Resource)).toBe(instance)
         expect(useFactory).toHaveBeenCalledTimes(1)
-        expect(resource[PROVIDER_INIT]).toHaveBeenCalledTimes(1)
     })
 
     it('shares a failed initialization and allows a later retry', async () => {
@@ -56,165 +40,167 @@ describe('DiContainer singleton initialization', () => {
         const useFactory = jest.fn().mockRejectedValueOnce(error).mockResolvedValue(resource)
         const container = new DiContainer({ providers: [{ provide: Resource, useFactory }] })
 
-        const outcomes = await Promise.allSettled([container.get(Resource), container.get(Resource)])
-
-        expect(outcomes).toEqual([
-            { status: 'rejected', reason: error },
-            { status: 'rejected', reason: error },
+        await Promise.all([
+            expect(container.get(Resource)).rejects.toBe(error),
+            expect(container.get(Resource)).rejects.toBe(error),
         ])
-        expect(useFactory).toHaveBeenCalledTimes(1)
         expect(await container.get(Resource)).toBe(resource)
         expect(useFactory).toHaveBeenCalledTimes(2)
     })
 
-    describe('stalled initialization', () => {
-        beforeEach(() => {
-            jest.useFakeTimers()
+    it('shares the factory deadline with later callers and discards a late result', async () => {
+        const factory = deferred()
+        const late = { [PROVIDER_INIT]: jest.fn(), [PROVIDER_DESTROY]: jest.fn() }
+        const useFactory = jest.fn(() => factory.promise.then(() => late))
+        const release = jest.fn()
+        const container = new DiContainer({
+            providers: [
+                { provide: Resource, useFactory },
+                { provide: Dependency, useValue: { [PROVIDER_DESTROY]: release } },
+            ],
         })
+        await container.get(Dependency)
 
-        afterEach(() => {
-            jest.useRealTimers()
-        })
+        const first = expect(container.get(Resource)).rejects.toThrow(/Resource.*timed out/)
+        await jest.advanceTimersByTimeAsync(29_000)
+        const second = expect(container.get(Resource)).rejects.toThrow(/Resource.*timed out/)
+        const shutdown = container.destroyAll()
+        await jest.advanceTimersByTimeAsync(999)
+        expect(release).not.toHaveBeenCalled()
+        await jest.advanceTimersByTimeAsync(1)
+        await Promise.all([first, second, shutdown])
+        expect(useFactory).toHaveBeenCalledTimes(1)
+        expect(release).toHaveBeenCalledTimes(1)
 
-        it('bounds the shared wait and still cleans up ready providers and global hooks', async () => {
-            class Ready {}
-            const destroy = jest.fn()
-            const cleanup = jest.fn()
-            const factory = deferred()
-            const late = { [PROVIDER_INIT]: jest.fn(), [PROVIDER_DESTROY]: jest.fn() }
-            const useFactory = jest.fn(async () => {
-                await factory.promise
-                return late
-            })
+        factory.resolve()
+        await jest.advanceTimersByTimeAsync(0)
+        expect(late[PROVIDER_INIT]).not.toHaveBeenCalled()
+        expect(late[PROVIDER_DESTROY]).toHaveBeenCalledTimes(1)
+    })
+
+    it('blocks retries until a timed-out init hook settles and its instance is destroyed', async () => {
+        const ready = deferred()
+        const destroy = jest.fn()
+        const late = { [PROVIDER_INIT]: () => ready.promise, [PROVIDER_DESTROY]: destroy }
+        const retry = new Resource()
+        const useFactory = jest.fn().mockReturnValueOnce(late).mockReturnValue(retry)
+        const container = new DiContainer({ providers: [{ provide: Resource, useFactory }] })
+
+        const first = expect(container.get(Resource)).rejects.toThrow(/Resource.*timed out/)
+        await jest.advanceTimersByTimeAsync(30_000)
+        await first
+        await expect(container.get(Resource)).rejects.toThrow(/Resource.*timed out/)
+        expect(useFactory).toHaveBeenCalledTimes(1)
+        expect(destroy).not.toHaveBeenCalled()
+
+        ready.resolve()
+        await jest.advanceTimersByTimeAsync(0)
+        expect(destroy).toHaveBeenCalledTimes(1)
+        expect(await container.get(Resource)).toBe(retry)
+        expect(jest.getTimerCount()).toBe(0)
+    })
+
+    it.each(['preloaded', 'lazy'])(
+        'drains a pending service before closing its %s dependency',
+        async mode => {
+            const ready = deferred()
+            const drained = deferred()
+            const stop = jest.fn(() => drained.promise)
+            const close = jest.fn()
+            const useFactory = async (di: DiContainer) => {
+                await ready.promise
+                await di.get(Dependency)
+                return { [PROVIDER_DESTROY]: stop }
+            }
             const container = new DiContainer({
                 providers: [
-                    { provide: Ready, useValue: { [PROVIDER_DESTROY]: destroy } },
                     { provide: Resource, useFactory },
+                    { provide: Dependency, useValue: { [PROVIDER_DESTROY]: close } },
                 ],
             })
-            container.registerOnDestroy(cleanup)
-            await container.get(Ready)
+            if (mode === 'preloaded') await container.get(Dependency)
 
-            const first = expect(container.get(Resource)).rejects.toThrow(/Resource.*timed out/)
-            await jest.advanceTimersByTimeAsync(29_000)
-            const second = expect(container.get(Resource)).rejects.toThrow(/Resource.*timed out/)
+            const requested = container.get(Resource)
             const shutdown = container.destroyAll()
-            await jest.advanceTimersByTimeAsync(999)
-            expect(cleanup).not.toHaveBeenCalled()
-            await jest.advanceTimersByTimeAsync(1)
-
-            await Promise.all([first, second, shutdown])
-            expect(useFactory).toHaveBeenCalledTimes(1)
-            expect(destroy).toHaveBeenCalledTimes(1)
-            expect(cleanup).toHaveBeenCalledTimes(1)
-
-            factory.resolve()
-            await jest.advanceTimersByTimeAsync(0)
-            expect(late[PROVIDER_INIT]).not.toHaveBeenCalled()
-            expect(late[PROVIDER_DESTROY]).toHaveBeenCalledTimes(1)
-        })
-
-        it('never overlaps attempts and disposes an instance whose init hook finishes late', async () => {
-            const ready = deferred()
-            const destroy = jest.fn()
-            const late = { [PROVIDER_INIT]: () => ready.promise, [PROVIDER_DESTROY]: destroy }
-            const retry = new Resource()
-            const useFactory = jest.fn().mockReturnValueOnce(late).mockReturnValue(retry)
-            const container = new DiContainer({ providers: [{ provide: Resource, useFactory }] })
-
-            const first = expect(container.get(Resource)).rejects.toThrow(/Resource.*timed out/)
-            await jest.advanceTimersByTimeAsync(30_000)
-            await first
-            await expect(container.get(Resource)).rejects.toThrow(/Resource.*timed out/)
-            expect(useFactory).toHaveBeenCalledTimes(1)
-            expect(destroy).not.toHaveBeenCalled()
-
             ready.resolve()
             await jest.advanceTimersByTimeAsync(0)
-            expect(destroy).toHaveBeenCalledTimes(1)
-            expect(await container.get(Resource)).toBe(retry)
-            expect(jest.getTimerCount()).toBe(0)
-        })
-    })
+            expect(stop).toHaveBeenCalledTimes(1)
+            expect(close).not.toHaveBeenCalled()
+            expect(await container.get(Resource)).toBe(await requested)
 
-    it('drains initialization before destroying the instance during shutdown', async () => {
+            drained.resolve()
+            await shutdown
+            expect(close).toHaveBeenCalledTimes(1)
+        },
+    )
+
+    it('finishes shutdown if a late request fails while another provider is pending', async () => {
         const ready = deferred()
-        const resource = { [PROVIDER_DESTROY]: jest.fn() }
+        const late = deferred()
+        const cleanup = jest.fn()
+        const fail = async () => {
+            await late.promise
+            throw new Error('late failure')
+        }
         const container = new DiContainer({
             providers: [
-                {
-                    provide: Resource,
-                    useFactory: async () => {
-                        await ready.promise
-                        return resource
-                    },
-                },
+                { provide: Resource, useFactory: () => ready.promise.then(() => new Resource()) },
+                { provide: Dependency, useFactory: fail },
             ],
         })
-
-        const requested = container.get(Resource)
-        const destroyed = container.destroyAll()
-        expect(resource[PROVIDER_DESTROY]).not.toHaveBeenCalled()
+        container.registerOnDestroy(cleanup)
+        const pending = container.get(Resource)
+        const shutdown = container.destroyAll()
+        const failed = expect(container.get(Dependency)).rejects.toThrow('late failure')
         ready.resolve()
-        await requested
-        await destroyed
-
-        expect(resource[PROVIDER_DESTROY]).toHaveBeenCalledTimes(1)
+        await pending
+        await jest.advanceTimersByTimeAsync(0)
+        expect(cleanup).not.toHaveBeenCalled()
+        late.resolve()
+        await Promise.all([failed, shutdown])
+        expect(cleanup).toHaveBeenCalledTimes(1)
     })
 
-    it('destroys dependencies created while shutdown waits for initialization', async () => {
-        class Dependency {}
-        const ready = deferred()
-        const dependency = { [PROVIDER_DESTROY]: jest.fn() }
-        const resource = { [PROVIDER_DESTROY]: jest.fn() }
+    it('refuses new providers once destroy hooks start', async () => {
+        const finish = deferred()
+        const destroy = jest.fn(() => finish.promise)
+        const useFactory = jest.fn(() => new Dependency())
         const container = new DiContainer({
             providers: [
-                { provide: Dependency, useValue: dependency },
-                {
-                    provide: Resource,
-                    useFactory: async di => {
-                        await ready.promise
-                        await di.get(Dependency)
-                        return resource
-                    },
-                },
+                { provide: Dependency, useFactory },
+                { provide: Resource, useValue: { [PROVIDER_DESTROY]: destroy } },
             ],
         })
-
-        const requested = container.get(Resource)
-        const destroyed = container.destroyAll()
-        ready.resolve()
-        await requested
-        await destroyed
-
-        expect(resource[PROVIDER_DESTROY]).toHaveBeenCalledTimes(1)
-        expect(dependency[PROVIDER_DESTROY]).toHaveBeenCalledTimes(1)
+        await container.get(Resource)
+        const shutdown = container.destroyAll()
+        await jest.advanceTimersByTimeAsync(0)
+        expect(destroy).toHaveBeenCalledTimes(1)
+        await expect(container.get(Dependency)).rejects.toThrow(/Dependency.*teardown/)
+        expect(useFactory).not.toHaveBeenCalled()
+        finish.resolve()
+        await shutdown
     })
 
-    it('reports a failed destroy hook and still releases dependencies and runs global cleanup', async () => {
-        class Dependency {}
+    it('reports a failed destroy hook and still releases dependencies', async () => {
         const failure = new Error('failed to stop resource')
         const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
         const release = jest.fn()
         const cleanup = jest.fn()
+        const destroy = jest.fn().mockRejectedValue(failure)
         const container = new DiContainer({
             providers: [
                 { provide: Dependency, useValue: { [PROVIDER_DESTROY]: release } },
-                { provide: Resource, useValue: { [PROVIDER_DESTROY]: jest.fn().mockRejectedValue(failure) } },
+                { provide: Resource, useValue: { [PROVIDER_DESTROY]: destroy } },
             ],
         })
         container.registerOnDestroy(cleanup)
         await container.get(Dependency)
         await container.get(Resource)
 
-        try {
-            await container.destroyAll()
-            expect(report).toHaveBeenCalledWith(expect.stringContaining('Resource'), failure)
-            expect(release).toHaveBeenCalledTimes(1)
-            expect(cleanup).toHaveBeenCalledTimes(1)
-        } finally {
-            report.mockRestore()
-        }
+        await container.destroyAll()
+        expect(report).toHaveBeenCalledWith(expect.stringContaining('Resource'), failure)
+        expect(release).toHaveBeenCalledTimes(1)
+        expect(cleanup).toHaveBeenCalledTimes(1)
     })
 
     it('waits for the remaining global hooks after synchronous and async failures', async () => {
@@ -222,85 +208,18 @@ describe('DiContainer singleton initialization', () => {
         const failure = new Error('cleanup failed')
         const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
         const finish = deferred()
-        const last = jest.fn(() => finish.promise)
         const done = jest.fn()
         container.registerOnDestroy(() => {
             throw failure
         })
         container.registerOnDestroy(() => Promise.reject(failure))
-        container.registerOnDestroy(last)
+        container.registerOnDestroy(() => finish.promise)
 
-        try {
-            const shutdown = container.destroyAll().then(done)
-            await new Promise<void>(resolve => setImmediate(resolve))
-            expect(last).toHaveBeenCalledTimes(1)
-            expect(done).not.toHaveBeenCalled()
-            finish.resolve()
-            await shutdown
-            expect(report).toHaveBeenCalledTimes(2)
-        } finally {
-            report.mockRestore()
-        }
-    })
-
-    it('runs global cleanup when a provider requested during shutdown fails to initialize', async () => {
-        class Pending {}
-        const ready = deferred()
-        const error = new Error('Late initialization failed')
-        const container = new DiContainer({
-            providers: [
-                { provide: Pending, useFactory: () => ready.promise.then(() => new Pending()) },
-                {
-                    provide: Resource,
-                    useFactory: async () => {
-                        await ready.promise
-                        throw error
-                    },
-                },
-            ],
-        })
-        const cleanup = jest.fn()
-        container.registerOnDestroy(cleanup)
-
-        const pending = container.get(Pending)
-        const shutdown = container.destroyAll()
-        const requested = container.get(Resource)
-        const outcomes = Promise.allSettled([requested, shutdown])
-        ready.resolve()
-        await pending
-
-        expect(await outcomes).toEqual([
-            { status: 'rejected', reason: error },
-            { status: 'fulfilled', value: undefined },
-        ])
-        expect(cleanup).toHaveBeenCalledTimes(1)
-    })
-
-    it('does not open a new resource once teardown has started', async () => {
-        class Unused {}
-        const started = deferred()
-        const finish = deferred()
-        const useFactory = jest.fn(() => new Unused())
-        const container = new DiContainer({
-            providers: [
-                { provide: Unused, useFactory },
-                {
-                    provide: Resource,
-                    useValue: {
-                        [PROVIDER_DESTROY]() {
-                            started.resolve()
-                            return finish.promise
-                        },
-                    },
-                },
-            ],
-        })
-        await container.get(Resource)
-        const shutdown = container.destroyAll()
-        await started.promise
-        await expect(container.get(Unused)).rejects.toThrow(/Unused.*teardown/)
+        const shutdown = container.destroyAll().then(done)
+        await jest.advanceTimersByTimeAsync(0)
+        expect(done).not.toHaveBeenCalled()
         finish.resolve()
         await shutdown
-        expect(useFactory).not.toHaveBeenCalled()
+        expect(report).toHaveBeenCalledTimes(2)
     })
 })

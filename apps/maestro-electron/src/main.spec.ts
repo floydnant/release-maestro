@@ -34,11 +34,12 @@ jest.mock('./app/events/update.events', () => ({
 jest.mock('./app/di', () => ({ diContainer: { destroyAll: mockDestroyAll } }))
 
 describe('main-process shutdown', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         jest.resetModules()
         jest.resetAllMocks()
         mockApp.removeAllListeners()
-        mockDestroyAll.mockResolvedValue(undefined)
+        await import('./main')
+        jest.useFakeTimers()
     })
 
     afterEach(() => {
@@ -47,51 +48,33 @@ describe('main-process shutdown', () => {
     })
 
     it('keeps services alive when the last macOS window closes', async () => {
-        await import('./main')
-
         mockApp.emit('window-all-closed')
-        await new Promise<void>(resolve => setImmediate(resolve))
+        await jest.advanceTimersByTimeAsync(0)
 
         expect(mockDestroyAll).not.toHaveBeenCalled()
     })
 
     it('holds repeated quit requests until the shared teardown finishes', async () => {
-        await import('./main')
-        const destroyStarted = deferred()
-        const finishDestroy = deferred()
-        mockDestroyAll.mockImplementation(() => {
-            destroyStarted.resolve()
-            return finishDestroy.promise
-        })
+        const finish = deferred()
+        mockDestroyAll.mockReturnValue(finish.promise)
         const event = { preventDefault: jest.fn() }
 
         mockApp.emit('before-quit', event)
-
-        expect(event.preventDefault).toHaveBeenCalledTimes(1)
-        await destroyStarted.promise
-
-        const repeatedQuit = { preventDefault: jest.fn() }
-        mockApp.emit('before-quit', repeatedQuit)
-        expect(repeatedQuit.preventDefault).toHaveBeenCalledTimes(1)
+        await jest.advanceTimersByTimeAsync(0)
+        mockApp.emit('before-quit', event)
+        expect(event.preventDefault).toHaveBeenCalledTimes(2)
         expect(mockApp.quit).not.toHaveBeenCalled()
 
-        const quitRequested = new Promise<void>(resolve => {
-            mockApp.quit.mockImplementation(() => {
-                const finalQuit = { preventDefault: jest.fn() }
-                mockApp.emit('before-quit', finalQuit)
-                expect(finalQuit.preventDefault).not.toHaveBeenCalled()
-                resolve()
-            })
-        })
-        finishDestroy.resolve()
-        await quitRequested
+        const finalQuit = { preventDefault: jest.fn() }
+        mockApp.quit.mockImplementationOnce(() => mockApp.emit('before-quit', finalQuit))
+        finish.resolve()
+        await jest.advanceTimersByTimeAsync(0)
         expect(mockDestroyAll).toHaveBeenCalledTimes(1)
         expect(mockApp.quit).toHaveBeenCalledTimes(1)
+        expect(finalQuit.preventDefault).not.toHaveBeenCalled()
     })
 
     it('bounds the whole quit without closing a dependency under a stalled destroy hook', async () => {
-        await import('./main')
-        jest.useFakeTimers()
         const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
         const ready = deferred()
         const drained = deferred()
@@ -137,18 +120,13 @@ describe('main-process shutdown', () => {
     })
 
     it('still quits if dependency cleanup fails', async () => {
-        await import('./main')
         const failure = new Error('database cleanup failed')
         mockDestroyAll.mockRejectedValue(failure)
-        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-        const quitRequested = new Promise<void>(resolve => {
-            mockApp.quit.mockImplementation(resolve)
-        })
+        const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
 
         mockApp.emit('before-quit', { preventDefault: jest.fn() })
-        await quitRequested
-
-        expect(consoleError).toHaveBeenCalledWith('Error during cleanup:', failure)
-        consoleError.mockRestore()
+        await jest.advanceTimersByTimeAsync(0)
+        expect(report).toHaveBeenCalledWith('Error during cleanup:', failure)
+        expect(mockApp.quit).toHaveBeenCalledTimes(1)
     })
 })
