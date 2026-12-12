@@ -2,7 +2,7 @@
 /** @import { Group, RemediationReport } from './remediation-types.mjs' */
 
 import { z } from 'zod'
-import { isMap, parseDocument } from 'yaml'
+import { isMap, parseAllDocuments, parseDocument } from 'yaml'
 
 // Pure planning and verification helpers. The scripts that call them own every command and network
 // request, so everything here can be tested with plain data.
@@ -12,6 +12,9 @@ const fixRange = z.object({
     events: z.array(z.object({ introduced: z.string().optional(), fixed: z.string().optional() })).optional(),
 })
 export const advisorySchema = z.object({
+    id: z.string().min(1),
+    modified: z.iso.datetime(),
+    withdrawn: z.iso.datetime().optional(),
     affected: z
         .array(
             z.object({
@@ -148,16 +151,30 @@ export const verifiedRemediation = (before, after, group) => {
     return after.filter(isActionable).every(f => existing.has(key(f)))
 }
 
+// A missing package is evidence of removal only when the lockfile has a readable package index.
+const packageIndexes = z.array(z.object({ packages: z.record(z.string(), z.unknown()) })).min(1)
+
+/** @param {string} source */
+export const parseLockedPackages = source => {
+    const documents = parseAllDocuments(source).map(document => {
+        if (document.errors.length) throw document.errors[0]
+        return document.toJS()
+    })
+    const result = packageIndexes.safeParse(documents)
+    if (!result.success) throw new Error('Invalid pnpm lockfile: expected a packages map in each document')
+    return result.data
+}
+
 // Lists the versions of a package that parsed `pnpm-lock.yaml` documents resolve.
 // Lockfile keys look like `name@1.2.3` or `name@1.2.3(peer@4.5.6)`.
 /**
- * @param {import('./package-graphs.mjs').Lockfile[]} documents
+ * @param {ReturnType<typeof parseLockedPackages>} documents
  * @param {string} name
  */
 export const lockVersions = (documents, name) => [
     ...new Set(
         documents.flatMap(document =>
-            Object.keys(document.packages ?? {})
+            Object.keys(document.packages)
                 .filter(key => key.startsWith(`${name}@`))
                 .map(key => key.slice(name.length + 1).split('(')[0]),
         ),

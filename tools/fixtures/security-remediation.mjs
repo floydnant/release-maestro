@@ -4,6 +4,8 @@ export const remediationInputs = () => ({
     findings: [{ ecosystem: 'npm', name: 'parser', version: '1.0.0', id: 'GHSA-parser', status: 'blocked' }],
     advisories: [
         {
+            id: 'GHSA-parser',
+            modified: '2026-10-10T00:00:00Z',
             affected: [
                 {
                     package: { ecosystem: 'npm', name: 'parser' },

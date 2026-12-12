@@ -29,8 +29,8 @@ test('waits exactly three days, skips missing timestamps, prereleases, and depre
 })
 
 test('an advisory without a matching published fix cannot produce a candidate', () => {
-    const { group, registry, now } = remediationInputs()
-    assert.deepEqual(eligibleVersions(group, [{ affected: [] }], registry, 4320, now), [])
+    const { group, advisories, registry, now } = remediationInputs()
+    assert.deepEqual(eligibleVersions(group, [{ ...advisories[0], affected: [] }], registry, 4320, now), [])
 })
 
 test('groups accepted and blocked findings, including all vulnerable versions and advisories', () => {

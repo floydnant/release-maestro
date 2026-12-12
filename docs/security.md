@@ -189,8 +189,10 @@ Reports name the versions actually resolved. Findings without an eligible fix, i
 installed prereleases, remain visible; the remediation workflow never extends exceptions.
 
 CI reads open Dependabot PR lockfiles without executing their code. Only heads that contain the
-scanned main revision can cover findings. It defers packages already covered by a PR only when none
-of their proposed versions have known OSV vulnerabilities. Missing fixes and failures appear in the
+scanned main revision can cover findings. An empty lockfile or a document without a `packages` map
+stops preparation before publication. The planner defers packages only when no proposed version has
+an active OSV advisory. It ignores a withdrawn advisory only after its withdrawal time. Invalid OSV
+responses mark the package as failed. Missing fixes and failures appear in the
 run summary and uploaded artifacts. Daily runs retry after releases age.
 
 After verification, the workflow creates a Release Maestro CI App token using `RELEASE_APP_CLIENT_ID`

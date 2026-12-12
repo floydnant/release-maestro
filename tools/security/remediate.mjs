@@ -1,6 +1,5 @@
 /** @import { Finding } from './scan-types.mjs' */
 /** @import { Group, NpmOutcome, AppliedFix, RemediationReport } from './remediation-types.mjs' */
-/** @import { Lockfile } from './package-graphs.mjs' */
 /** @typedef {(command: string, args: string[], options?: {allowed?: number[]; includeStderr?: boolean}) => string} RunCommand */
 /** @typedef {(url: string, body?: unknown) => Promise<unknown>} FetchJson */
 /** @typedef {Map<string, Buffer>} InputSnapshot */
@@ -10,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { z } from 'zod'
-import { parse, parseAllDocuments, parseDocument } from 'yaml'
+import { parse, parseDocument } from 'yaml'
 import { errorMessage, hasMessage } from './errors.mjs'
 import { planNodeSecurityUpdate } from '../node-runtime.mjs'
 import {
@@ -25,6 +24,7 @@ import {
     isStableVersion,
     lockVersions,
     npmFindings,
+    parseLockedPackages,
     pnpmVerdict,
     RejectedFix,
     remediationBody,
@@ -81,17 +81,6 @@ const request = async (url, body) => {
 
 /** @param {string} path */
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
-
-// pnpm-lock.yaml can hold several YAML documents, so parse all of them.
-/**
- * @param {string} source
- * @returns {Lockfile[]}
- */
-const documents = source =>
-    parseAllDocuments(source).map(document => {
-        if (document.errors.length) throw document.errors[0]
-        return document.toJS()
-    })
 
 // Plans (`plan`) or applies (`apply`) verified npm fixes and official Node security updates, one package group at a time, then
 // writes dist/security/remediation.json and remediation-pr.md. In apply mode, a failed package restores the
@@ -155,7 +144,7 @@ export const remediate = async (
         return cleanup
     }
     /** @param {string} name */
-    const lockedVersions = name => lockVersions(documents(readText('pnpm-lock.yaml')), name)
+    const lockedVersions = name => lockVersions(parseLockedPackages(readText('pnpm-lock.yaml')), name)
     /**
      * @param {string} path
      * @param {...string} args
@@ -204,11 +193,16 @@ export const remediate = async (
         const parsed = z
             .strictObject({
                 next_page_token: z.string().optional(),
-                vulns: z.array(z.object({ withdrawn: z.string().optional() })).optional(),
+                vulns: z.array(advisorySchema).optional(),
             })
             .safeParse(response)
         if (!parsed.success) throw new Error('Invalid OSV response')
-        return !parsed.data.next_page_token && !(parsed.data.vulns ?? []).some(v => !v.withdrawn)
+        return (
+            !parsed.data.next_page_token &&
+            (parsed.data.vulns ?? []).every(
+                v => v.withdrawn !== undefined && Date.parse(v.withdrawn) <= now.getTime(),
+            )
+        )
     }
 
     // --- Preflight and baseline ---
@@ -246,7 +240,7 @@ export const remediate = async (
         .map(pr => ({
             ...pr,
             // The raw media type still returns lockfiles above the 1 MB JSON contents limit.
-            documents: documents(
+            documents: parseLockedPackages(
                 gh(
                     `contents/pnpm-lock.yaml?ref=${pr.headRefOid}`,
                     '-H',
@@ -457,7 +451,7 @@ export const remediate = async (
             if (fixed.some(item => !verifiedRemediation(originalFindings, finalFindings, item)))
                 throw new Error('The final scan invalidated remediation')
 
-            const finalLock = documents(readText('pnpm-lock.yaml'))
+            const finalLock = parseLockedPackages(readText('pnpm-lock.yaml'))
             for (const item of fixed) item.resolvedVersions = lockVersions(finalLock, item.name)
             report.removedAllowances = fixed.flatMap(item => item.removedAllowances ?? [])
             report.removedFiles = fixed.flatMap(item => item.removedFiles ?? []).sort()

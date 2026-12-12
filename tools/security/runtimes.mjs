@@ -1,5 +1,4 @@
 /** @import { ElectronRelease, Upstream, Runtime, Status, Assessment } from './runtime-types.mjs' */
-/** @import { Lockfile } from './package-graphs.mjs' */
 /** @typedef {(url: string) => Promise<unknown>} FetchJson */
 /** @typedef {(path: string) => string} ReadPackageFile */
 /** @typedef {{directory?: string; fetchJson?: FetchJson; now?: Date}} CheckOptions */
@@ -8,10 +7,9 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { parseAllDocuments } from 'yaml'
 import { z } from 'zod'
 import { errorMessage } from './errors.mjs'
-import { isStableVersion, lockVersions } from './remediation.mjs'
+import { isStableVersion, lockVersions, parseLockedPackages } from './remediation.mjs'
 
 // Inventories the browser engines that locked npm packages bundle or download, and compares them with
 // upstream releases. The inventory describes package declarations, not shipped binaries, and
@@ -149,16 +147,6 @@ const fetchChromeHistory = async (fetchJson, browserVersion, stableVersion) => {
 }
 
 // Declared browsers
-
-/**
- * @param {string} directory
- * @returns {Lockfile[]}
- */
-const readLockfile = directory =>
-    parseAllDocuments(readFileSync(join(directory, 'pnpm-lock.yaml'), 'utf8')).map(document => {
-        if (document.errors.length) throw document.errors[0]
-        return document.toJS()
-    })
 
 /**
  * @param {string} name
@@ -364,7 +352,7 @@ export const assessRuntime = (runtime, upstream) => {
 // inventoried. The caller treats a thrown error as unknown coverage for the whole inventory.
 /**
  * @param {string} directory
- * @param {Lockfile[]} lockfile
+ * @param {ReturnType<typeof parseLockedPackages>} lockfile
  * @param {Upstream} upstream
  * @param {FetchJson} fetchJson
  */
@@ -436,7 +424,7 @@ export const checkRuntimes = async ({
         errors: /** @type {string[]} */ ([]),
     }
     try {
-        const lockfile = readLockfile(directory)
+        const lockfile = parseLockedPackages(readFileSync(join(directory, 'pnpm-lock.yaml'), 'utf8'))
         const upstream = await fetchUpstream(fetchJson, now)
         report.chromeFeedTimestamp = upstream.chromeFeedTimestamp
         Object.assign(report, await inventoryRuntimes(directory, lockfile, upstream, fetchJson))

@@ -345,10 +345,13 @@ test('a finding that an earlier fix already removed is not attempted again', asy
     assert.equal(transitive.method, 'earlier fix in this run')
 })
 
+const advisory = { id: 'GHSA-example', modified: '2026-10-10T00:00:00Z' }
+
 test.each([
     { response: [] },
     { response: { error: 'unavailable' } },
     { response: { error: 'failed', vulns: [] } },
+    { response: { vulns: [{ ...advisory, withdrawn: 'false' }] } },
 ])('a malformed OSV query response cannot mark a candidate safe: $response', async ({ response }) => {
     const { options, assertInputsRestored } = checkout()
     const fetchJson = options.fetchJson
@@ -362,15 +365,66 @@ test.each([
     assertInputsRestored()
 })
 
-test('an empty OSV result permits a candidate with no known advisories', async () => {
+test.each([
+    { response: {}, expected: 'planned' },
+    { response: { vulns: [advisory] }, expected: 'unresolved' },
+    { response: { vulns: [{ ...advisory, withdrawn: '2026-10-13T00:00:00Z' }] }, expected: 'unresolved' },
+    { response: { vulns: [{ ...advisory, withdrawn: '2026-10-09T12:00:00.123Z' }] }, expected: 'planned' },
+])('OSV query result $response leaves the candidate $expected', async ({ response, expected }) => {
     const { options } = checkout()
     const { parser } = byName(
         await remediate('plan', {
             ...options,
-            fetchJson: url => (url.endsWith('/v1/query') ? Promise.resolve({}) : options.fetchJson(url)),
+            fetchJson: url =>
+                url.endsWith('/v1/query') ? Promise.resolve(response) : options.fetchJson(url),
         }),
     )
-    assert.equal(parser.status, 'planned')
+    assert.equal(parser.status, expected)
+})
+
+test.each([
+    { response: { error: 'unavailable' }, expected: 'failed' },
+    { response: { ...advisory, id: 'GHSA-parser' }, expected: 'unresolved' },
+])('OSV advisory lookup $response leaves the package $expected', async ({ response, expected }) => {
+    const { options, assertInputsRestored } = checkout()
+    const { parser } = byName(
+        await remediate('apply', {
+            ...options,
+            fetchJson: url =>
+                url.includes('/v1/vulns/') ? Promise.resolve(response) : options.fetchJson(url),
+        }),
+    )
+    assert.equal(parser.status, expected)
+    assertInputsRestored()
+})
+
+test('Dependabot coverage requires a readable package index in the proposed lockfile', async () => {
+    const { root, options } = checkout()
+    const prs = join(root, 'dependabot-prs.json')
+    writeFileSync(prs, JSON.stringify([{ headRefOid: 'head', url: 'https://example.com/pr' }]))
+    const previous = process.env.SECURITY_DEPENDABOT_PRS
+    process.env.SECURITY_DEPENDABOT_PRS = prs
+    /** @param {string} lock */
+    const plan = lock =>
+        remediate('plan', {
+            ...options,
+            run: (command, args, settings) => {
+                if (command !== 'gh') return options.run(command, args, settings)
+                return args.at(-1)?.includes('/compare/') ? '{"status":"ahead"}' : lock
+            },
+        })
+    try {
+        for (const invalid of ['', 'packages: []', 'packages: null', 'importers: {}']) {
+            await assert.rejects(plan(invalid), /Invalid pnpm lockfile/)
+        }
+        const removed = await plan(lockfile(['other@1.2.3']))
+        assert.equal(byName(removed).parser.status, 'covered')
+        const retained = await plan(`${lockfile(['other@1.2.3'])}\n---\n${lockfile(['parser@1.0.0'])}`)
+        assert.equal(byName(retained).parser.status, 'planned')
+    } finally {
+        if (previous === undefined) delete process.env.SECURITY_DEPENDABOT_PRS
+        else process.env.SECURITY_DEPENDABOT_PRS = previous
+    }
 })
 
 test('an unclassified pnpm failure stops the attempt and keeps its diagnostic', async () => {
