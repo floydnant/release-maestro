@@ -109,8 +109,9 @@ when changing or removing an override.
 - **Minimatch.** Keep the override scoped. Extending it to the legacy 3 and 5 lines produced an
   empty fixture archive.
 - **tar and node-gyp.** The node-gyp patch passes the downloaded header stream to tar's extraction
-  API and preserves the extraction filter and checksum verification. The
-  [download test](../tools/node-gyp-tar.test.mjs) checks extraction and rejection of bad checksums.
+  API and preserves the extraction filter and checksum verification. Remove the patch when upstream
+  node-gyp supports the installed tar API and the [download test](../tools/node-gyp-tar.test.mjs)
+  passes without the patch. The test checks header extraction and rejection of bad checksums.
 - **css-what.** The overrides address GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff.
   They cross a major version boundary for Cheerio's selector engine. Check both Cheerio and
   Beasties when changing them.
