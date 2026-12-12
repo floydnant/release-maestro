@@ -333,7 +333,7 @@ export const stopProcessTree = async (rootPid, expectedStartIdentity, signal = '
 
 export const stopProcessGroup = async (rootPid, expectedStartIdentity) => {
     if (process.platform === 'win32') {
-        if (processStartIdentity(rootPid) === expectedStartIdentity) {
+        if (expectedStartIdentity && processStartIdentity(rootPid) === expectedStartIdentity) {
             spawnSync('taskkill.exe', ['/PID', String(rootPid), '/T', '/F'], {
                 encoding: 'utf8',
                 windowsHide: true,
