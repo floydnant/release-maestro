@@ -58,8 +58,10 @@ bookkeeping.
 `library.service.ts` adapt `ipcRenderer.on` into a stream. Prefer it over a hand-rolled `Subject` when
 the source is already an add/remove listener pair.
 
-**Sharing one source between branches.** Use `connect`, which subscribes every branch before it
-subscribes the source. Subscribing to a cold source twice runs it twice, and `share()` does not help
+**Sharing one source between branches.** Use `connect`, which subscribes the source only after the
+selector's result is subscribed. Branches that result subscribes at once, as `merge` does, see every
+value; `concat` subscribes its later branches only after the earlier ones complete, so with a cold or
+synchronous source they miss what has already gone by. Subscribing to a cold source twice runs it twice, and `share()` does not help
 with a synchronous one: it completes before the second branch subscribes. `feed/email-import-pass.ts`
 shares its export this way.
 
