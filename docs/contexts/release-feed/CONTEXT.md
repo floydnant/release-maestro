@@ -45,7 +45,8 @@ completed during export. Ready emails are saved in their original order while th
 continue. The total counts all exported emails, including skipped messages.
 Exactly one `completed`, `cancelled`, or `error` ends the import. A completed import reports both
 `totalImported` (how many the pass covered) and
-`newlyImported` (how many were not already in the feed) — a user re-running an import may
+`newlyImported` (how many were not already in the feed, or come back to it because a newer email
+resurfaced a viewed release) — a user re-running an import may
 legitimately see a nonzero total and a zero new count, because it re-reads the overlap before its
 _import checkpoint_. Each update carries its trigger. The title bar shows every import, but paces and
 summarizes only _auto imports_. A `manual` import starts from the Apple Mail settings page, which shows

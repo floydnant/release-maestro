@@ -120,6 +120,8 @@ export class EmailImportPass {
     private exportEnded = false
     private saved = 0
     private imported = 0
+    /** Viewed releases a newer email brought back; the feed shows them like new ones. */
+    private resurfaced = 0
     private failure: { error: unknown } | null = null
 
     constructor(
@@ -240,7 +242,7 @@ export class EmailImportPass {
     private async save({ emailCount, feedItems }: EmailSaveBatch): Promise<void> {
         // A cancelled or failed import saves nothing more.
         this.signal.throwIfAborted()
-        await this.feedRepository.ingestFeedItems(feedItems)
+        this.resurfaced += await this.feedRepository.ingestFeedItems(feedItems)
         this.imported += feedItems.length
         this.saved += emailCount
     }
@@ -273,7 +275,8 @@ export class EmailImportPass {
             phase: 'completed',
             totalProcessed: this.saved,
             totalImported: this.imported,
-            newlyImported: await this.feedRepository.countItemsIngestedAfterDate(this.startedAt),
+            newlyImported:
+                (await this.feedRepository.countItemsIngestedAfterDate(this.startedAt)) + this.resurfaced,
             ...(this.skipped > 0 ? { skippedEmails: this.skipped } : {}),
         }
     }
