@@ -1,11 +1,23 @@
-import { and, count, desc, eq, gte, isNull, lt, or, sql } from 'drizzle-orm'
-import { EmailVendor, FeedItemMaster } from '@release-maestro/core'
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm'
+import {
+    BandcampPurchase,
+    EmailVendor,
+    FeedItemMaster,
+    feedItemMasterSchema,
+    FeedItemWithPurchases,
+    normalizeBandcampReleaseUrl,
+} from '@release-maestro/core'
 import { DatabaseClient } from '../../database/database.client'
 import {
     feedEmailImportCheckpointsTable,
+    feedFansTable,
     feedItemHistoryEntriesTable,
     feedItemsTable,
+    feedPurchasesTable,
+    feedReleaseUrlsTable,
 } from '../../database/drizzle.schema'
+
+type Transaction = Parameters<Parameters<DatabaseClient['db']['transaction']>[0]>[0]
 
 /**
  * Don't create view history entries for feed items that were viewed in the last 3 minutes.
@@ -13,13 +25,262 @@ import {
  */
 const FEED_VIEW_HISTORY_THROTTLE_TIME_MS = 1000 * 60 * 3
 
+const normalizeUrl = (url: string) => normalizeBandcampReleaseUrl(url) ?? url
+
+/** Timestamps are stored to the second, so compare a stored date with an incoming one at that precision. */
+const storedSeconds = (date: Date) => Math.floor(date.getTime() / 1000)
+
+/** The release URLs an item answers to: its own, its announcement's, and every URL bought through it. */
+const releaseUrlsOf = (item: FeedItemWithPurchases): string[] => [
+    ...new Set(
+        [
+            item.dedupeIdentifier,
+            item.data.tralbumUrl,
+            ...(item.source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' ? [item.source.releaseUrl] : []),
+            ...item.purchases.map(purchase => purchase.tralbumUrl),
+        ].map(normalizeUrl),
+    ),
+]
+
+/**
+ * The release a merged item shows: the album whenever the incoming item or a stored match names one,
+ * so an unavailable track page on reimport cannot undo a known album.
+ */
+const releaseAfterMerge = (matches: FeedItemMaster[], incoming: FeedItemMaster): FeedItemMaster =>
+    incoming.data.tralbumType === 'album'
+        ? incoming
+        : (matches.find(item => item.data.tralbumType === 'album') ?? incoming)
+
+/**
+ * Feed items, their release URLs, and the fans who bought them. Callers read and write
+ * {@link FeedItemWithPurchases}; the repository keeps purchases and fans in their own tables.
+ */
 export class FeedBackendRepository {
+    // Open renderer windows can still write to track IDs collapsed during this app session.
+    private readonly mergedItemIds = new Map<string, string>()
+
     constructor(private db: DatabaseClient) {}
 
-    async ingestFeedItems(feedItemsToIngest: FeedItemMaster[]) {
-        if (feedItemsToIngest.length == 0) return
+    private resolveItemId(id: string): string {
+        let current = id
+        while (this.mergedItemIds.has(current)) current = this.mergedItemIds.get(current) ?? current
+        return current
+    }
 
-        await this.db.db.insert(feedItemsTable).values(feedItemsToIngest).onConflictDoNothing()
+    /**
+     * Saves imported items. An item that shares a release URL with stored items merges into the
+     * oldest of them, which keeps its ID, source, viewed and snoozed state. The others are deleted
+     * after their URLs and view history move to it, and their IDs stay addressable as aliases.
+     * A viewed item becomes unviewed again when an announcement newer than its event date arrives, or
+     * when it absorbs an item the user has not seen. It then takes that email's date and source.
+     *
+     * Returns how many viewed items became unviewed again, which the feed shows like new ones.
+     */
+    async ingestFeedItems(feedItemsToIngest: FeedItemWithPurchases[]): Promise<number> {
+        if (feedItemsToIngest.length == 0) return 0
+
+        let resurfaced = 0
+        const aliases = new Map<string, string>()
+        this.db.db.transaction(tx => {
+            const itemsWithoutUrls = this.itemsWithoutUrls(tx)
+            for (const incoming of feedItemsToIngest) {
+                const urls = releaseUrlsOf(incoming)
+                const legacyIds = urls.flatMap(url => itemsWithoutUrls.get(url) ?? [])
+                const { id, wasResurfaced } = this.saveFeedItem(tx, incoming, urls, legacyIds, aliases)
+                if (wasResurfaced) resurfaced++
+                // URLs the item already owns are kept as they are.
+                tx.insert(feedReleaseUrlsTable)
+                    .values(urls.map(url => ({ url, feedItemId: id })))
+                    .onConflictDoNothing()
+                    .run()
+                this.savePurchases(tx, incoming)
+            }
+        })
+        // Publish aliases only after the transaction commits.
+        for (const [id, retainedId] of aliases) this.mergedItemIds.set(id, retainedId)
+        return resurfaced
+    }
+
+    /**
+     * Legacy items that own no release URLs, by their normalized dedupe identifier. The migration
+     * gave each URL to the oldest item naming it in any form, so a newer duplicate kept none. Import
+     * absorbs such an item into the release it names; every item it saves owns its URLs.
+     */
+    private itemsWithoutUrls(tx: Transaction): Map<string, string[]> {
+        const rows = tx
+            .select({ id: feedItemsTable.id, dedupeIdentifier: feedItemsTable.dedupeIdentifier })
+            .from(feedItemsTable)
+            .where(
+                notInArray(
+                    feedItemsTable.id,
+                    tx.select({ id: feedReleaseUrlsTable.feedItemId }).from(feedReleaseUrlsTable),
+                ),
+            )
+            .all()
+        const byUrl = new Map<string, string[]>()
+        for (const { id, dedupeIdentifier } of rows) {
+            const url = normalizeUrl(dedupeIdentifier)
+            byUrl.set(url, [...(byUrl.get(url) ?? []), id])
+        }
+        return byUrl
+    }
+
+    /**
+     * Inserts the item, or merges it into the oldest stored item that owns one of its URLs or is a
+     * legacy item naming one of them. Returns the ID it is saved under, and whether a viewed item
+     * became unviewed.
+     */
+    private saveFeedItem(
+        tx: Transaction,
+        { purchases: _purchases, ...incoming }: FeedItemWithPurchases,
+        urls: string[],
+        legacyIds: string[],
+        aliases: Map<string, string>,
+    ): { id: string; wasResurfaced: boolean } {
+        const [retained, ...absorbed] = tx
+            .select()
+            .from(feedItemsTable)
+            .where(
+                and(
+                    eq(feedItemsTable.type, incoming.type),
+                    or(
+                        inArray(
+                            feedItemsTable.id,
+                            tx
+                                .select({ id: feedReleaseUrlsTable.feedItemId })
+                                .from(feedReleaseUrlsTable)
+                                .where(inArray(feedReleaseUrlsTable.url, urls)),
+                        ),
+                        // Absorbing it also keeps its dedupe identifier from colliding with the one
+                        // the merge writes.
+                        inArray(feedItemsTable.id, legacyIds),
+                    ),
+                ),
+            )
+            .orderBy(asc(feedItemsTable.ingestedAt), sql`rowid`)
+            .all()
+            .map(row => feedItemMasterSchema.parse(row))
+        if (!retained) {
+            tx.insert(feedItemsTable).values(incoming).run()
+            return { id: incoming.id, wasResurfaced: false }
+        }
+        // The next single or the album itself, announced after an earlier single was viewed. A reread
+        // of the same announcement carries the same date, so it leaves the viewed state alone.
+        const isNewerAnnouncement =
+            incoming.source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' &&
+            storedSeconds(incoming.eventDate) > storedSeconds(retained.eventDate)
+        // An absorbed item the user has not seen, such as an album announced after its viewed single.
+        const unseenAbsorbed =
+            retained.lastViewedAt === null ? [] : absorbed.filter(item => !item.lastViewedAt)
+        // The newest email that brings the item back, which it then shows.
+        const resurfacedBy = [...(isNewerAnnouncement ? [incoming] : []), ...unseenAbsorbed].reduce<
+            FeedItemMaster | undefined
+        >((newest, item) => (!newest || item.eventDate > newest.eventDate ? item : newest), undefined)
+
+        const absorbedIds = absorbed.map(item => item.id)
+        if (absorbedIds.length > 0) {
+            tx.update(feedReleaseUrlsTable)
+                .set({ feedItemId: retained.id })
+                .where(inArray(feedReleaseUrlsTable.feedItemId, absorbedIds))
+                .run()
+            tx.update(feedItemHistoryEntriesTable)
+                .set({ feedItemId: retained.id })
+                .where(inArray(feedItemHistoryEntriesTable.feedItemId, absorbedIds))
+                .run()
+            tx.delete(feedItemsTable).where(inArray(feedItemsTable.id, absorbedIds)).run()
+            for (const id of absorbedIds) aliases.set(id, retained.id)
+        }
+        const release = releaseAfterMerge([retained, ...absorbed], incoming)
+        tx.update(feedItemsTable)
+            .set({
+                dedupeIdentifier: release.dedupeIdentifier,
+                data: release.data,
+                ...(resurfacedBy && {
+                    lastViewedAt: null,
+                    isSnoozed: false,
+                    eventDate: resurfacedBy.eventDate,
+                    source: resurfacedBy.source,
+                }),
+            })
+            .where(eq(feedItemsTable.id, retained.id))
+            .run()
+        return { id: retained.id, wasResurfaced: !!resurfacedBy && retained.lastViewedAt !== null }
+    }
+
+    /**
+     * Records each fan once per profile URL, named and pictured by the newest notification (a photo is
+     * kept when a notification has none), and each purchase once per fan and bought URL, dated by the
+     * first notification that reported it. Import can read older mail after newer mail.
+     */
+    private savePurchases(tx: Transaction, { purchases, eventDate }: FeedItemWithPurchases): void {
+        for (const purchase of purchases) {
+            const boughtUrl = normalizeUrl(purchase.tralbumUrl)
+            for (const fan of purchase.fans) {
+                const { id: fanId } = tx
+                    .insert(feedFansTable)
+                    .values({ id: crypto.randomUUID(), ...fan, reportedAt: eventDate })
+                    .onConflictDoUpdate({
+                        target: feedFansTable.profileUrl,
+                        set: {
+                            name: sql`case when excluded.reported_at >= ${feedFansTable.reportedAt} then excluded.name else ${feedFansTable.name} end`,
+                            imageUrl: sql`case when excluded.reported_at >= ${feedFansTable.reportedAt}
+                                then coalesce(excluded.image_url, ${feedFansTable.imageUrl})
+                                else coalesce(${feedFansTable.imageUrl}, excluded.image_url) end`,
+                            reportedAt: sql`max(${feedFansTable.reportedAt}, excluded.reported_at)`,
+                        },
+                    })
+                    .returning({ id: feedFansTable.id })
+                    .get()
+                tx.insert(feedPurchasesTable)
+                    .values({ fanId, boughtUrl, boughtTitle: purchase.title, firstReportedAt: eventDate })
+                    .onConflictDoUpdate({
+                        target: [feedPurchasesTable.fanId, feedPurchasesTable.boughtUrl],
+                        set: {
+                            boughtTitle: sql`coalesce(${feedPurchasesTable.boughtTitle}, excluded.bought_title)`,
+                            firstReportedAt: sql`min(${feedPurchasesTable.firstReportedAt}, excluded.first_reported_at)`,
+                        },
+                    })
+                    .run()
+            }
+        }
+    }
+
+    /** Joins each item's purchases through its release URLs, in the order they were first recorded. */
+    private withPurchases(items: FeedItemMaster[]): FeedItemWithPurchases[] {
+        if (items.length === 0) return []
+        const rows = this.db.db
+            .select({
+                feedItemId: feedReleaseUrlsTable.feedItemId,
+                tralbumUrl: feedPurchasesTable.boughtUrl,
+                title: feedPurchasesTable.boughtTitle,
+                name: feedFansTable.name,
+                profileUrl: feedFansTable.profileUrl,
+                imageUrl: feedFansTable.imageUrl,
+            })
+            .from(feedReleaseUrlsTable)
+            .innerJoin(feedPurchasesTable, eq(feedPurchasesTable.boughtUrl, feedReleaseUrlsTable.url))
+            .innerJoin(feedFansTable, eq(feedFansTable.id, feedPurchasesTable.fanId))
+            .where(
+                inArray(
+                    feedReleaseUrlsTable.feedItemId,
+                    items.map(item => item.id),
+                ),
+            )
+            .orderBy(sql`${feedPurchasesTable}.rowid`)
+            .all()
+
+        const purchasesByItem = new Map<string, Map<string, BandcampPurchase>>()
+        for (const { feedItemId, tralbumUrl, title, ...fan } of rows) {
+            const purchases = purchasesByItem.get(feedItemId) ?? new Map<string, BandcampPurchase>()
+            const purchase = purchases.get(tralbumUrl) ?? { tralbumUrl, title, fans: [] }
+            purchase.fans.push(fan)
+            purchases.set(tralbumUrl, purchase)
+            purchasesByItem.set(feedItemId, purchases)
+        }
+        return items.map(item => ({
+            ...item,
+            purchases: [...(purchasesByItem.get(item.id)?.values() ?? [])],
+        }))
     }
 
     async listFeedItems({
@@ -32,7 +293,7 @@ export class FeedBackendRepository {
         count: number
         excludedIds?: string[]
         snoozeHours: number
-    }): Promise<FeedItemMaster[]> {
+    }): Promise<FeedItemWithPurchases[]> {
         const snoozedBefore = new Date(Date.now() - snoozeHours * 60 * 60 * 1000)
         const items = await this.db.db
             .select()
@@ -40,7 +301,7 @@ export class FeedBackendRepository {
             .where(
                 and(
                     excludedIds.length > 0
-                        ? sql`${feedItemsTable.id} not in (select value from json_each(${JSON.stringify(excludedIds)}))`
+                        ? sql`${feedItemsTable.id} not in (select value from json_each(${JSON.stringify(excludedIds.map(id => this.resolveItemId(id)))}))`
                         : undefined,
                     or(
                         isNull(feedItemsTable.lastViewedAt),
@@ -55,13 +316,48 @@ export class FeedBackendRepository {
             .limit(count)
             .offset(index)
 
-        return items as FeedItemMaster[] // TODO: Add proper schema validation
+        return this.withPurchases(items.map(item => feedItemMasterSchema.parse(item)))
     }
 
     async hasFeedItems(): Promise<boolean> {
         const items = await this.db.db.select().from(feedItemsTable).limit(1)
 
         return items.length > 0
+    }
+
+    /** Open windows may still address IDs merged into an album during the current app session. */
+    async getFeedItems(ids: string[]): Promise<FeedItemWithPurchases[]> {
+        const requested = [...new Set(ids)].map(id => ({ id, resolvedId: this.resolveItemId(id) }))
+        const rows = await this.db.db
+            .select()
+            .from(feedItemsTable)
+            .where(
+                inArray(
+                    feedItemsTable.id,
+                    requested.map(item => item.resolvedId),
+                ),
+            )
+        const items = this.withPurchases(rows.map(row => feedItemMasterSchema.parse(row)))
+        const byId = new Map(items.map(item => [item.id, item]))
+        return requested.flatMap(({ id, resolvedId }) => {
+            const item = byId.get(resolvedId)
+            return item ? [{ ...item, id }] : []
+        })
+    }
+
+    /**
+     * The album of the stored album item that owns a URL, or null. A track item may still gain its
+     * album, so only an album answers.
+     */
+    async findStoredAlbumUrl(url: string): Promise<string | null> {
+        const [row] = await this.db.db
+            .select({ item: feedItemsTable })
+            .from(feedReleaseUrlsTable)
+            .innerJoin(feedItemsTable, eq(feedItemsTable.id, feedReleaseUrlsTable.feedItemId))
+            .where(eq(feedReleaseUrlsTable.url, normalizeUrl(url)))
+        if (!row) return null
+        const { data } = feedItemMasterSchema.parse(row.item)
+        return data.tralbumType === 'album' ? data.tralbumUrl : null
     }
 
     async countItemsIngestedAfterDate(date: Date): Promise<number> {
@@ -105,6 +401,7 @@ export class FeedBackendRepository {
     }
 
     async markFeedItemViewed(id: string, type: FeedItemMaster['type'], isSnoozed: boolean): Promise<void> {
+        id = this.resolveItemId(id)
         const [feedItem] = await this.db.db.select().from(feedItemsTable).where(eq(feedItemsTable.id, id))
         if (!feedItem) {
             // @TODO: custom exception

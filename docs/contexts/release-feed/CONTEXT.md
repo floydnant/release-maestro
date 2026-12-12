@@ -37,9 +37,16 @@ _Avoid_: sync, fetch, download
 
 **Import**:
 One pass that turns exported emails into feed items. Only one runs at a time (`EmailImportService`).
-It streams progress to every window as `started`, then `processing` for each email (none when nothing
-was exported), then exactly one `completed`, `cancelled`, or `error`, and reports both `totalImported` (how many the pass covered) and
-`newlyImported` (how many were not already in the feed) — a user re-running an import may
+It streams progress to every window as `started`, then `processing` for each exported email (none
+when nothing was exported). After export ends, `finishing` keeps the import visibly active while
+queued release processing and saving settle. It remains cancellable in this phase.
+Progress in this phase counts handled emails after their release data is saved, including work
+completed during export. Ready emails are saved in their original order while the remaining lookups
+continue. The total counts all exported emails, including skipped messages.
+Exactly one `completed`, `cancelled`, or `error` ends the import. A completed import reports both
+`totalImported` (how many the pass covered) and
+`newlyImported` (how many were not already in the feed, or come back to it because a newer email
+resurfaced a viewed release) — a user re-running an import may
 legitimately see a nonzero total and a zero new count, because it re-reads the overlap before its
 _import checkpoint_. Each update carries its trigger. The title bar shows every import, but paces and
 summarizes only _auto imports_. A `manual` import starts from the Apple Mail settings page, which shows
@@ -81,12 +88,65 @@ _Avoid_: email alert, notification email
 **New release notification**:
 The notification announcing one release from an artist the user follows
 (`EMAIL.BANDCAMP_NEW_RELEASE`). Carries a single release URL, a release type, and the links from the
-mail body.
+mail body. Its release URL comes only from a Bandcamp album or track page link. An announced track
+joins its parent album's item, and that track plays first when the item comes into view.
 
 **Fans-bought-music notification**:
-The other Bandcamp notification shape (`EMAIL.BANDCAMP_FANS_BOUGHT_MUSIC`). It announces several
-releases at once and carries a list of URLs rather than one release, so it fans out into multiple
-feed items.
+The Bandcamp notification about releases bought by fans the user follows
+(`EMAIL.BANDCAMP_FANS_BOUGHT_MUSIC`). It associates bought release URLs with fan profiles and photos.
+Import groups purchases under the parent album. The album shows every involved fan, and each track
+shows only its buyers. A fan who bought the whole album appears on every track. Later notifications
+merge attribution into the album's existing feed item. Missing or malformed release pages keep the
+purchase and its fan attribution available.
+
+**Fan**:
+A Bandcamp listener named in a purchase notification. The profile URL identifies the fan; display
+names are not unique. A fan has a display name and may have a profile photo. The app keeps each fan
+once, named and pictured by the newest notification, whatever order import reads mail in. A
+notification without a photo keeps the known one.
+Track portraits name their fans in a tooltip. Above a release, each fan's name links to their
+Bandcamp profile. A fan who bought a given release or track is its **buyer**; "Bought by" in the UI
+names them.
+_Avoid_: purchaser
+
+**Purchase attribution**:
+The association between a bought album or track and its fans. Buying an album attributes every
+track to that fan. Buying individual tracks attributes only those tracks, while the album's fan
+list includes everyone involved. Reimporting the same purchase adds no duplicate fans.
+A purchase is recorded once per fan and bought URL, with the title the notification gave it and when
+it was first reported. It belongs to whichever feed item answers to that URL, so it follows the item
+through merges.
+
+**Parent album**:
+The Bandcamp album containing a track. Import reads the track page to resolve its parent album
+before choosing the feed item's identity. A genuine standalone track keeps its own release URL. A
+missing, malformed or refused track page keeps the original track URL because its album is unknown.
+Refused means any client error except a timeout or a rate limit. When a stored feed item for an
+album already owns the track, import uses that album without reading the page; a stored track item
+is read again, because it may have gained an album since. Reimport retains the album and its view state. Network
+failures leave the import checkpoint unchanged so the next pass can retry. Lookups run through the
+Bandcamp request gate and share its cooldown; network and server failures are retried before the
+import fails. A processing failure stops the remaining export before the import reports its final
+error.
+
+**Bandcamp request gate**:
+The one place every Bandcamp request is admitted. Feed requests start at once; background work
+(link previews, then imports) waits its turn and stays inside request budgets that leave the feed
+headroom. During a cooldown the gate refuses feed and preview requests and holds imports. Its limits
+and pacing are policy, documented on `BandcampRequestGate`.
+
+**Bandcamp request cooldown**:
+A time without Bandcamp requests after Bandcamp rejects excessive requests. Imports, feed hydration
+and link previews share one app-wide cooldown, so none can bypass it. An import waits it out and
+continues; cancellation remains available. The feed reports unavailable data while retaining the
+release link and purchase attribution, and visible releases retry after the cooldown in their place.
+After a rate limit, background work slows down for the rest of the app session. A longer cooldown
+requested by the server always takes precedence.
+
+**Link preview**:
+The title and favicon shown for a link from a notification. Previews load after the release appears
+and update its links without delaying playback. Repeated links reuse parsed metadata or a release
+page already fetched by the app. An unavailable page keeps its original URL as the label.
 
 **Feed source item**:
 A parsed notification, before it becomes a feed item. This is the boundary type: one source item can
@@ -113,6 +173,10 @@ which of the two is meant. A release is _announced_ and not necessarily owned; a
 from a file on disk. Neither converts to the other. See
 [CONTEXT-MAP](../../../CONTEXT-MAP.md).
 
+**Release day**:
+The calendar day Bandcamp assigns to a release (`releaseDate`). It can be in the future and has no
+time or timezone. It differs from the _event date_, which records when the notification email arrived.
+
 **Release feed**:
 The browsable collection of imported and hydrated releases shown to the user.
 
@@ -129,6 +193,13 @@ candidates until the visible page is filled or the eligible releases run out.
 The app remembers up to 1,000 releases confirmed unplayable for five minutes to avoid fetching them
 again on every scroll. Later hydration rechecks them after that interval. Disabling the filter
 bypasses the interval. Hydration errors stay visible because their track availability is unknown.
+One release's page failure does not prevent other releases from loading. Repeated redirect URLs end
+the page lookup immediately. Retrying a malformed page fetches it again. A failed next page preserves
+the releases already loaded and their playback. Retrying hydration replaces only the failed release's
+details, without reopening the feed. A retried release with nothing to play stays unviewed while the
+filter is on. Reconnecting reloads releases that failed for reasons other than a rate limit or a
+refusal.
+Automatic retries cover the current release and the nearby releases being prefetched.
 _Avoid_: scraping — that names the implementation, not the behavior
 
 **Playable track**:
@@ -138,8 +209,22 @@ _Avoid_: released track, owned track, downloaded track
 
 **Dedupe identifier**:
 What makes two notifications about the same release one feed item. It is the release URL, and it is
-unique per feed item type in the database. Two Bandcamp emails about the same album collapse; the
-same URL arriving from a different source type would not.
+unique per feed item type in the database. Bandcamp notifications about the same release collapse
+across both notification types. Album tracks use the parent album URL. Purchases merge into that
+item even when a release announcement supplied its source. When track entries collapse into an
+album, the first imported entry keeps its identity, source, viewed state and snooze state. The view
+history from every merged entry follows that identity. An announcement received after the feed
+item's event date, such as the album after one of its singles, makes the item unviewed again. So
+does absorbing an entry the user has not seen. The item then shows that email and takes its date.
+The same URL with a different feed item type would not collapse. Open windows can still mark a
+merged track as viewed or snoozed through its original ID until they close.
+
+**Release URLs**:
+Every URL a feed item answers to: its own release, its announcement's release, and each URL bought
+through it. Each release URL belongs to one feed item. Import finds an existing item through any of
+them, so a reimported track whose page has become unavailable still reaches its known album. Bandcamp
+release URLs use HTTPS and omit queries, fragments and trailing slashes. Links served through a
+custom domain retain their original Bandcamp host for release and track identities.
 
 **Event date**:
 When the thing the feed item describes actually happened — for a notification, when the email was
@@ -148,10 +233,10 @@ is ordered by event date, so a late import still lands in the right chronologica
 _Avoid_: date, timestamp, created at
 
 **Viewed**:
-A feed item the user has seen (`lastViewedAt`). Viewing is throttled — re-viewing within a few
-minutes does not re-stamp it. An unviewed item is eligible for the feed, subject to the playable-track
-filter; a viewed one has left it unless
-it is snoozed.
+A successfully hydrated feed item the user has seen (`lastViewedAt`). Passing an error card does not
+mark it viewed, unless Bandcamp refused the release (gone, private or unavailable here). Viewing is
+throttled — re-viewing within a few minutes does not re-stamp it. An unviewed item is eligible for
+the feed, subject to the playable-track filter; a viewed one has left it unless it is snoozed.
 
 **Snoozed**:
 A viewed item marked to come back rather than stay gone. A snoozed item re-enters the feed once its

@@ -40,6 +40,9 @@ context.
     **album** in both registers, so the word is unambiguous by construction rather than by discipline.
     Never pass one where the other is expected.
 
+    Inside the feed, "album" names only Bandcamp's release type (an album rather than a track), as in
+    **Parent album**. It never means the library's album.
+
 ## Decisions
 
 Architectural decisions live in [`docs/adr/`](./docs/adr/). Because contexts cross project
