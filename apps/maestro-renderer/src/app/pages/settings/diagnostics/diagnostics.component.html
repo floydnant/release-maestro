@@ -17,7 +17,13 @@
                 library database and settings stay on this device.
             </p>
             <div class="mt-4 flex flex-wrap items-center gap-3">
-                <button hlmBtn type="button" [attr.aria-disabled]="busy()" (click)="export()">
+                <button
+                    hlmBtn
+                    type="button"
+                    [attr.aria-disabled]="busy()"
+                    [attr.data-disabled]="busy() || null"
+                    (click)="export()"
+                >
                     {{ busy() ? 'Exporting…' : 'Export diagnostics' }}
                 </button>
                 <button hlmBtn type="button" variant="secondary" (click)="openFolder()">

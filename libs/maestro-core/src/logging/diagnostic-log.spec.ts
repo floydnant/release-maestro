@@ -47,6 +47,14 @@ describe('diagnostic logs', () => {
         expect(JSON.stringify(entry)).not.toContain('token=private')
     })
 
+    it('never exposes a partial address after shortening a long URL', () => {
+        for (const length of [7_986, 16_370, 100_000]) {
+            const message = 'https://example.test/'.padEnd(length, 'x') + ' alice@example.com'
+            const entry = diagnosticEntry('warn', 'app', 'app.failed', { message })
+            expect(entry.fields['message']).not.toContain('alice')
+        }
+    })
+
     it('removes filenames that contain spaces', () => {
         const entry = diagnosticEntry(
             'error',

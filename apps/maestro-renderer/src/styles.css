@@ -11,12 +11,12 @@
 
 @custom-variant hover {
     @media (hover: hover) {
-        &:not(:disabled):is(:hover, :focus-visible) {
+        &:not(:disabled, [aria-disabled='true']):is(:hover, :focus-visible) {
             @slot;
         }
     }
 }
-@custom-variant active (&:not(:disabled):active);
+@custom-variant active (&:not(:disabled, [aria-disabled='true']):active);
 @custom-variant not-hover {
     @media (hover: hover) {
         &:not(:hover, :focus-visible) {
@@ -125,7 +125,8 @@ body {
         appearance: none;
     }
 
-    [disabled] {
+    [disabled],
+    [aria-disabled='true'] {
         @apply cursor-not-allowed;
     }
 

@@ -12,7 +12,11 @@ const worker = () =>
         stderr: new PassThrough(),
         exitCode: null as number | null,
         signalCode: null as NodeJS.Signals | null,
-        kill: jest.fn(),
+        killed: false,
+        kill: jest.fn(function (this: { killed: boolean }) {
+            this.killed = true
+            return true
+        }),
     })
 
 it('fails pending requests on a broken pipe and ignores the old worker exiting after restart', async () => {
@@ -36,9 +40,31 @@ it('fails pending requests on a broken pipe and ignores the old worker exiting a
     sidecar.stop()
 })
 
+it('logs the termination requested by stop as a normal worker exit', async () => {
+    const child = worker()
+    mockSpawn.mockReturnValueOnce(child)
+    const sidecar = new SidecarProcessService('metadata-engine')
+    const ping = sidecar.startRequest('ping', {})
+    child.stdout.write(JSON.stringify({ type: 'response', id: ping.id, ok: true }) + '\n')
+    await ping.done
+
+    sidecar.stop()
+    const info = jest.spyOn(console, 'info').mockImplementation()
+    try {
+        child.emit('close', null, 'SIGTERM')
+        expect(info).toHaveBeenCalledWith(
+            '[main:metadata-worker] worker.exited',
+            expect.objectContaining({ signal: 'SIGTERM' }),
+        )
+    } finally {
+        info.mockRestore()
+    }
+})
+
 it.each<[{ exitCode: number | null; signalCode: NodeJS.Signals | null }]>([
     [{ exitCode: 1, signalCode: null }],
     [{ exitCode: null, signalCode: 'SIGKILL' }],
+    [{ exitCode: null, signalCode: 'SIGTERM' }],
 ])('rejects old requests when the worker exits before its streams close (%o)', async exit => {
     const oldChild = worker()
     const newChild = worker()

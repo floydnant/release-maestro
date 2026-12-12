@@ -85,7 +85,7 @@ export class SidecarProcessService {
             // Report the old worker even when another request has already replaced it.
             // Only handleExit may settle requests, and it checks the child's identity.
             const fields = { pid: child.pid ?? 0, exitCode: code ?? -1, signal: signal ?? 'none' }
-            if (code === 0) log.info('worker.exited', fields)
+            if (code === 0 || (child.killed && signal === 'SIGTERM')) log.info('worker.exited', fields)
             else log.warn('worker.exited', fields)
             this.handleExit(
                 child,

@@ -18,13 +18,13 @@ const MAX_FIELDS = 20
 const FIELD_NAME = /^[a-zA-Z][a-zA-Z0-9]{0,79}$/
 const MAX_FIELD_LENGTH = 2_000
 const MAX_STACK_LENGTH = 4_000
+const MAX_INPUT_LENGTH = 16_384
 
 /** Keep useful error text while removing common private data before it reaches any sink. */
 export function sanitizeDiagnosticText(value: string, maxLength = MAX_FIELD_LENGTH): string {
-    // Limit work on external strings before running the matchers. Leave room to recognize
-    // addresses that straddle the output limit.
+    // Bound matcher work without splitting an address before it can be redacted.
+    if (value.length > MAX_INPUT_LENGTH) return '[oversized]'
     return value
-        .slice(0, MAX_STACK_LENGTH * 2)
         .replace(/https?:\/\/\S+/gi, '[url]')
         .replace(/(?<![\w.+-])[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, '[email]')
         .replace(/(?:[A-Za-z]:\\|\\\\|\/)[^\r\n]*/g, '[path]')

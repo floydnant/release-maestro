@@ -6,6 +6,7 @@
             type="button"
             variant="secondary"
             [attr.aria-disabled]="preview.isLoading()"
+            [attr.data-disabled]="preview.isLoading() || null"
             (click)="preview.reload()"
         >
             Refresh preview
