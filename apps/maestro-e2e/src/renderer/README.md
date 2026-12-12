@@ -128,7 +128,7 @@ Supported behaviors:
 
 - `{ kind: 'resolve', value }` resolves `ipcRenderer.invoke`.
 - `{ kind: 'reject', message }` rejects `ipcRenderer.invoke`.
-- `{ kind: 'pending' }` leaves the call unresolved until the test resolves it.
+- `{ kind: 'pending' }` holds the call until the test resolves or rejects it.
 - `{ kind: 'sequence', steps, fallback }` consumes one behavior per call.
 - `{ kind: 'respond', responder }` calls back into the test — see below.
 
@@ -180,6 +180,12 @@ await controller.resolvePending('load-feed', [release])
 await expect(page.getByRole('link', { name: release.data.releaseName })).toBeVisible()
 ```
 
+To test a delayed failure, wait for the user action that should happen while the call is pending.
+For example, after the user picks a folder, call
+`await controller.rejectPending('library:get-scan-status', 'Database unavailable')` and check that
+the selection stays visible. Both `resolvePending` and `rejectPending` settle the oldest pending
+call on that channel.
+
 Use a sequence when a user action should retry a failed request:
 
 ```ts
@@ -208,6 +214,8 @@ Available helpers:
 - `setHandler(channel, behavior)`
 - `updateState({ [channel]: behavior })`
 - `resolvePending(channel, value?)`
+- `rejectPending(channel, message)`
+- `resolveAllPending(channel, value?)`
 - `emit(channel, payload?)`
 
 ## Event Streams
