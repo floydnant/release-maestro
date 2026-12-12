@@ -2,6 +2,7 @@ Closes [MAE-000](https://linear.app/floyd-haremsa/issue/MAE-000) or N/A
 
 <!--
 The issue line, "TL;DR", and "What changed" are required.
+Automated PRs with a fixed, generated description may omit "TL;DR".
 Add, rename, or drop other sections to fit the change.
 
 Use "Closes" only when this PR implements the whole Linear issue. For partial or related work,

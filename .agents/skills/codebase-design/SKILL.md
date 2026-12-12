@@ -39,8 +39,9 @@ Reach for the relevant principle when these questions expose a design choice:
 
 Keep the redesign scoped to the current need. Refactor the owner and affected callers when that
 removes the cause or makes the requirement fit coherently. Leave unrelated cleanup and hypothetical
-extensions for separate work. Offer an ADR through `docs/adr/README.md` for durable trade-offs. Stop and report conflicts with
-accepted ADRs before implementing them. Judge the resulting design, not the size of the diff.
+extensions for separate work. Offer an ADR only when the decision meets
+[all three criteria](../domain-modeling/SKILL.md#offer-adrs-sparingly). Stop and report conflicts
+with accepted ADRs before implementing the change. Judge the resulting design, not the size of the diff.
 
 ## Glossary
 
