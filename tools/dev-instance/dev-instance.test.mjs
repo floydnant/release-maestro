@@ -884,6 +884,35 @@ test.each([
     assert.equal(existsSync(lock), false)
 })
 
+test.each(['missing', 'dead', 'live'])(
+    'resumes stale-lock recovery only after its owner exits (%s)',
+    async state => {
+        const fixture = await createFixture()
+        const lock = join(fixture.state, 'registry.lock')
+        const stale = { token: randomUUID(), pid: process.pid, startIdentity: 'old' }
+        const recovery = `${lock}.recover-${stale.token}`
+        await mkdir(lock, { recursive: true })
+        await writeFile(join(lock, 'owner.json'), JSON.stringify(stale))
+        await mkdir(recovery)
+        if (state !== 'missing') {
+            const owner = state === 'live' ? currentProcessIdentity() : stale
+            await writeFile(join(recovery, 'owner.json'), JSON.stringify({ ...owner, token: randomUUID() }))
+        }
+        const expired = new Date(Date.now() - 20_000)
+        await utimes(recovery, expired, expired)
+        const result = run(fixture, fixture.main, ['dev-allocate'], {
+            RELEASE_MAESTRO_INSTANCE_LOCK_WAIT_MS: '250',
+        })
+        if (state === 'live') {
+            assert.match(result.stderr, /LOCK_TIMEOUT/)
+            assert.ok(existsSync(lock) && existsSync(recovery))
+        } else {
+            assert.equal(result.status, 0, result.stderr)
+            assert(!existsSync(lock) && !existsSync(recovery))
+        }
+    },
+)
+
 test('invalid registry copies are quarantined without replacing allocation state', async () => {
     const fixture = await createFixture()
     const allocation = runJson(fixture, fixture.main, ['dev-allocate'])

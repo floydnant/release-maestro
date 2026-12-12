@@ -692,11 +692,12 @@ const readLockOwner = async lock => {
     return { token: value.token, pid: value.pid, startIdentity: value.startIdentity }
 }
 
-/** @param {StatePaths} paths */
-const acquireLock = async paths => {
+/**
+ * @param {StatePaths} paths
+ * @returns {Promise<() => Promise<void>>}
+ */
+const acquireLock = async (paths, deadline = nowMs() + configuredLockWaitMs()) => {
     await mkdir(paths.root, { recursive: true })
-    const waitMs = configuredLockWaitMs()
-    const deadline = nowMs() + waitMs
     const owner = { token: randomUUID(), ...currentProcessIdentity(), acquiredAt: iso(nowMs()) }
     for (;;) {
         try {
@@ -735,7 +736,8 @@ const acquireLock = async paths => {
             const observed = staleOwner?.token ?? `${lockStat.dev}-${lockStat.ino}`
             const recovery = `${paths.lock}.recover-${observed}`
             try {
-                await mkdir(recovery)
+                // A recovery can itself be interrupted. Apply the same owner checks and wait deadline.
+                const releaseRecovery = await acquireLock({ ...paths, lock: recovery }, deadline)
                 try {
                     const current = await readLockOwner(paths.lock).catch(() => null)
                     const currentStat = await stat(paths.lock).catch(() => null)
@@ -748,7 +750,7 @@ const acquireLock = async paths => {
                         await rename(paths.lock, join(recovery, 'stale-lock'))
                     }
                 } finally {
-                    await rm(recovery, { recursive: true, force: true })
+                    await releaseRecovery()
                 }
                 continue
             } catch (error) {
