@@ -1,6 +1,6 @@
 ---
 name: file-pr
-description: File a PR for completed work, then follow its CI and review comments. Use when asked to open or file a PR.
+description: File a PR for completed work. Use when asked to open or file a PR.
 ---
 
 # File PR
@@ -14,9 +14,9 @@ description: File a PR for completed work, then follow its CI and review comment
 - Submit the complete body through the available PR tool or `github-stack`. With GitHub CLI, pass
   a temporary Markdown file with `--body-file`. Supplying a body bypasses the template.
   For screenshots and recordings, follow [PR evidence](#pr-evidence) when creating or updating the PR.
-- Watch CI and review comments. Validate each comment, address actionable ones, and repeat after
+- Watch CI and review comments. Use [address-review](../address-review/SKILL.md) to validate and address actionable findings, and repeat after
   pushing fixes. Replace any evidence that no longer shows the changed behavior. Finish when CI
-  passes and the available actionable comments are resolved. Report any review still pending.
+  passes and the comments are resolved/closed. Report any review still pending.
 
 ## PR evidence
 
