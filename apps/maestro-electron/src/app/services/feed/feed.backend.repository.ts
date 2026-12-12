@@ -71,7 +71,7 @@ export class FeedBackendRepository {
      * Saves imported items. An item that shares a release URL with stored items merges into the
      * oldest of them, which keeps its ID, source, viewed and snoozed state. The others are deleted
      * after their URLs and view history move to it, and their IDs stay addressable as aliases.
-     * A viewed item becomes unviewed again when an announcement newer than its event date arrives, or
+     * A viewed item becomes unviewed again when an announcement newer than all merged events arrives, or
      * when it absorbs an item the user has not seen. It then takes that email's date and source.
      *
      * Returns how many viewed items became unviewed again, which the feed shows like new ones.
@@ -159,16 +159,23 @@ export class FeedBackendRepository {
             )
             .orderBy(asc(feedItemsTable.ingestedAt), sql`rowid`)
             .all()
-            .map(row => feedItemMasterSchema.parse(row))
+            .map(row => ({
+                ...feedItemMasterSchema.parse(row),
+                latestMergedEventAt: row.latestMergedEventAt,
+            }))
         if (!retained) {
             tx.insert(feedItemsTable).values(incoming).run()
             return { id: incoming.id, wasResurfaced: false }
         }
-        // The next single or the album itself, announced after an earlier single was viewed. A reread
-        // of the same announcement carries the same date, so it leaves the viewed state alone.
+        // The retained card can still show an earlier single. Remember the dates of the other
+        // items too, so rereading an already viewed album never clears the single's snooze.
+        const latestMergedEventAt = [retained, ...absorbed].reduce((latest, item) => {
+            const covered = item.latestMergedEventAt ?? item.eventDate
+            return covered > latest ? covered : latest
+        }, retained.eventDate)
         const isNewerAnnouncement =
             incoming.source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' &&
-            storedSeconds(incoming.eventDate) > storedSeconds(retained.eventDate)
+            storedSeconds(incoming.eventDate) > storedSeconds(latestMergedEventAt)
         // An absorbed item the user has not seen, such as an album announced after its viewed single.
         const unseenAbsorbed =
             retained.lastViewedAt === null ? [] : absorbed.filter(item => !item.lastViewedAt)
@@ -195,6 +202,8 @@ export class FeedBackendRepository {
             .set({
                 dedupeIdentifier: release.dedupeIdentifier,
                 data: release.data,
+                latestMergedEventAt:
+                    latestMergedEventAt > (resurfacedBy ?? retained).eventDate ? latestMergedEventAt : null,
                 ...(resurfacedBy && {
                     lastViewedAt: null,
                     isSnoozed: false,
@@ -216,16 +225,24 @@ export class FeedBackendRepository {
         for (const purchase of purchases) {
             const boughtUrl = normalizeUrl(purchase.tralbumUrl)
             for (const fan of purchase.fans) {
+                const hasNewerPhoto = sql`excluded.image_reported_at is not null and
+                    (${feedFansTable.imageReportedAt} is null or excluded.image_reported_at >= ${feedFansTable.imageReportedAt})`
                 const { id: fanId } = tx
                     .insert(feedFansTable)
-                    .values({ id: crypto.randomUUID(), ...fan, reportedAt: eventDate })
+                    .values({
+                        id: crypto.randomUUID(),
+                        ...fan,
+                        reportedAt: eventDate,
+                        imageReportedAt: fan.imageUrl ? eventDate : null,
+                    })
                     .onConflictDoUpdate({
                         target: feedFansTable.profileUrl,
                         set: {
                             name: sql`case when excluded.reported_at >= ${feedFansTable.reportedAt} then excluded.name else ${feedFansTable.name} end`,
-                            imageUrl: sql`case when excluded.reported_at >= ${feedFansTable.reportedAt}
-                                then coalesce(excluded.image_url, ${feedFansTable.imageUrl})
-                                else coalesce(${feedFansTable.imageUrl}, excluded.image_url) end`,
+                            imageUrl: sql`case when ${hasNewerPhoto}
+                                then excluded.image_url else ${feedFansTable.imageUrl} end`,
+                            imageReportedAt: sql`case when ${hasNewerPhoto}
+                                then excluded.image_reported_at else ${feedFansTable.imageReportedAt} end`,
                             reportedAt: sql`max(${feedFansTable.reportedAt}, excluded.reported_at)`,
                         },
                     })

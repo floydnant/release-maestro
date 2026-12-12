@@ -104,8 +104,8 @@ purchase and its fan attribution available.
 **Fan**:
 A Bandcamp listener named in a purchase notification. The profile URL identifies the fan; display
 names are not unique. A fan has a display name and may have a profile photo. The app keeps each fan
-once, named and pictured by the newest notification, whatever order import reads mail in. A
-notification without a photo keeps the known one.
+once. The newest notification sets the name. The newest notification that includes a photo sets
+the photo, whatever order import reads mail in.
 Track portraits name their fans in a tooltip. Above a release, each fan's name links to their
 Bandcamp profile. A fan who bought a given release or track is its **buyer**; "Bought by" in the UI
 names them.
@@ -216,7 +216,8 @@ across both notification types. Album tracks use the parent album URL. Purchases
 item even when a release announcement supplied its source. When track entries collapse into an
 album, the first imported entry keeps its identity, source, viewed state and snooze state. The view
 history from every merged entry follows that identity. An announcement received after the feed
-item's event date, such as the album after one of its singles, makes the item unviewed again. So
+item's event date and every event it has absorbed, such as the album after one of its singles,
+makes the item unviewed again. Rereading a previously merged announcement preserves the view and snooze. So
 does absorbing an entry the user has not seen. The item then shows that email and takes its date.
 The same URL with a different feed item type would not collapse. Open windows can still mark a
 merged track as viewed or snoozed through its original ID until they close.

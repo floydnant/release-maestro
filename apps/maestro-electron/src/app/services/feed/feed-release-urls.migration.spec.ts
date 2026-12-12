@@ -18,9 +18,6 @@ const announcementOf = (id: string, url: string): FeedItemWithPurchases => {
     }
 }
 
-/** A feed item row as earlier versions stored it: purchases were not stored at all. */
-const legacyRow = ({ purchases: _purchases, ...item }: FeedItemWithPurchases) => item
-
 describe('feed release URLs migration', () => {
     it.each([
         'http://test.bandcamp.com/album/old',
@@ -30,10 +27,15 @@ describe('feed release URLs migration', () => {
     ])('lets a reimport find an announcement an earlier parser saved as %s', async legacyUrl => {
         const database = createTestDatabaseMigratedThrough(LAST_MIGRATION_BEFORE_RELEASE_URLS)
         try {
-            database.db
-                .insert(feedItemsTable)
-                .values(legacyRow(announcementOf('legacy', legacyUrl)))
-                .run()
+            // Seed the 0009 layout without relying on columns added by later migrations.
+            const item = announcementOf('legacy', legacyUrl)
+            database.sqlite
+                .prepare(
+                    `INSERT INTO feed_items
+                    (id, type, dedupe_identifier, data, source, ingested_at, event_date, is_snoozed)
+                    VALUES (?, ?, ?, ?, ?, 1, 1, 0)`,
+                )
+                .run(item.id, item.type, legacyUrl, JSON.stringify(item.data), JSON.stringify(item.source))
 
             database.migrateToLatest()
             await new FeedBackendRepository(database.client).ingestFeedItems([

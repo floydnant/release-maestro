@@ -182,6 +182,39 @@ describe('FeedBackendRepository album purchases', () => {
         }
     })
 
+    it.each(['purchase first', 'announcement first'])(
+        'preserves views and snooze across a merge and a reread in either order (%s)',
+        async order => {
+            const database = createMigratedTestDatabase()
+            try {
+                const repository = new FeedBackendRepository(database.client)
+                const singleUrl = 'https://test.bandcamp.com/track/second'
+                const album = bandcampFeedItem('first', new Date('2026-10-15'))
+                const single = bandcampFeedItem('single', new Date('2026-10-01'))
+                if (single.source.type !== 'EMAIL.BANDCAMP_NEW_RELEASE') throw new Error('Expected single')
+                single.source.releaseUrl = singleUrl
+                single.dedupeIdentifier = singleUrl
+                single.data = { tralbumType: 'track', tralbumUrl: singleUrl }
+                await repository.ingestFeedItems([single, album])
+                await repository.markFeedItemViewed(single.id, single.type, true)
+                await repository.markFeedItemViewed(album.id, album.type, false)
+
+                const purchase = {
+                    ...fansBoughtMusicFeedItem,
+                    purchases: [{ tralbumUrl: singleUrl, title: null, fans: [mayaFan] }],
+                }
+                const emails = order === 'purchase first' ? [purchase, album] : [album, purchase]
+                expect(await repository.ingestFeedItems(emails)).toBe(0)
+                expect(await new FeedBackendRepository(database.client).ingestFeedItems([album])).toBe(0)
+                expect(database.db.select().from(feedItemsTable).all()).toMatchObject([
+                    { id: single.id, isSnoozed: true, lastViewedAt: expect.any(Date), source: single.source },
+                ])
+            } finally {
+                database.sqlite.close()
+            }
+        },
+    )
+
     it('keeps an unseen album announcement unviewed when it merges into its viewed single', async () => {
         const database = createMigratedTestDatabase()
         try {

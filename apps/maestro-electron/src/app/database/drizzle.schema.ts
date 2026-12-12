@@ -54,6 +54,8 @@ export const feedItemsTable = sqliteTable(
         id: text('id').primaryKey(),
         ingestedAt: integer('ingested_at', { mode: 'timestamp' }).notNull(),
         eventDate: integer('event_date', { mode: 'timestamp' }).notNull(),
+        /** The newest event covered by a merge may be later than the email the item still shows. */
+        latestMergedEventAt: integer('latest_merged_event_at', { mode: 'timestamp' }),
         isSnoozed: integer('is_snoozed', { mode: 'boolean' }).notNull(),
         lastViewedAt: integer('last_viewed_at', { mode: 'timestamp' }),
         type: text('type').notNull(),
@@ -88,7 +90,8 @@ export const feedFansTable = sqliteTable(
         profileUrl: text('profile_url').notNull(),
         name: text('name').notNull(),
         imageUrl: text('image_url'),
-        /** When the notification that last set the name and photo arrived, so older mail cannot undo them. */
+        /** Photos can be absent, so the latest photo and name may come from different emails. */
+        imageReportedAt: integer('image_reported_at', { mode: 'timestamp' }),
         reportedAt: integer('reported_at', { mode: 'timestamp' })
             .notNull()
             .default(sql`0`),
