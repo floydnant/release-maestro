@@ -121,6 +121,27 @@ describe('LibraryBackendService', () => {
         expect(completed).toMatchObject({ missing: 0, errors: 1 })
     })
 
+    it('does not mark tracks missing when cancelled while waiting for the extractor version', async () => {
+        const repository = newRepositoryMock()
+        const abort = new AbortController()
+        const service = new LibraryBackendService(
+            fromPartial(repository),
+            fromPartial({
+                prescan: () => from<MetadataPrescanUpdate[]>([{ phase: 'completed', count: 0, errors: 0 }]),
+                ping: async () => {
+                    abort.abort()
+                    return { protocolVersion: 1, engineVersion: '0.1.0', extractorVersion: EXTRACTOR_VERSION }
+                },
+            }),
+        )
+
+        const updates = await firstValueFrom(service.scan(['/music'], abort.signal).pipe(toArray()))
+
+        expect(repository.markNotSeenPresent).not.toHaveBeenCalled()
+        expect(repository.removeUnusedCatalogEntities).not.toHaveBeenCalled()
+        expect(updates).toEqual([])
+    })
+
     it('skips absent-file reconciliation when cancelled during discovery', async () => {
         const repository = newRepositoryMock()
         const abortController = new AbortController()
