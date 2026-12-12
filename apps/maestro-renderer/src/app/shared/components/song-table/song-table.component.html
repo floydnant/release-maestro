@@ -18,7 +18,8 @@
         role="row"
         aria-rowindex="1"
     >
-        @if (shown().has('trackNumber')) {
+        @let numbered = shown().has('trackNumber');
+        @if (numbered) {
             <!-- `sortLabel` because `#` is a symbol, and "Sort by #" is not a sentence. -->
             <app-song-table-heading
                 class="shrink-0"
@@ -26,7 +27,7 @@
                 field="trackNumber"
                 label="#"
                 sortLabel="track number"
-                [numeric]="true"
+                align="center"
                 [sort]="sort()"
                 (sortChange)="sortChange.emit($event)"
             ></app-song-table-heading>
@@ -35,7 +36,7 @@
             <span
                 class="shrink-0 border-b border-border-subtle"
                 role="columnheader"
-                [style.width.px]="widths.cover"
+                [style.width.px]="numbered ? widths.cover.afterTrackNumber : widths.cover.leading"
             >
                 <span class="sr-only">Cover art</span>
             </span>
@@ -87,7 +88,7 @@
                 [style.width.px]="widths.bpm"
                 field="bpm"
                 label="BPM"
-                [numeric]="true"
+                align="end"
                 [sort]="sort()"
                 (sortChange)="sortChange.emit($event)"
             ></app-song-table-heading>
@@ -108,7 +109,7 @@
                 [style.width.px]="widths.duration"
                 field="duration"
                 label="Time"
-                [numeric]="true"
+                align="end"
                 [sort]="sort()"
                 (sortChange)="sortChange.emit($event)"
             ></app-song-table-heading>
@@ -119,7 +120,7 @@
                 [style.width.px]="widths.year"
                 field="year"
                 label="Year"
-                [numeric]="true"
+                align="end"
                 [sort]="sort()"
                 (sortChange)="sortChange.emit($event)"
             ></app-song-table-heading>
@@ -188,11 +189,12 @@
                 >
                     @if (groupAt().get(index); as group) {
                         <div
-                            class="song-table__group | flex h-6 w-full items-center gap-2 border-b border-border-subtle bg-background-surface px-6 type-body-sm text-content-secondary"
+                            class="song-table__group | flex h-6 w-full items-center gap-2 px-4 type-body-sm text-content-muted"
                             role="presentation"
                         >
-                            <span>{{ group.label }}</span>
-                            <span class="font-mono">{{ group.summary }}</span>
+                            <span class="type-label-md text-content-primary">{{ group.label }}</span>
+                            <span aria-hidden="true">•</span>
+                            <span>{{ group.summary }}</span>
                         </div>
                     }
                     <div

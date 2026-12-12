@@ -30,8 +30,10 @@ import { IconComponent } from '../icon/icon.component'
             variant="plain"
             size="none"
             type="button"
-            class="flex w-full items-center justify-start gap-1 p-2 type-label-sm text-content-muted"
-            [class.justify-end]="numeric()"
+            class="flex w-full items-center gap-1 p-2 type-label-sm text-content-muted"
+            [class.justify-start]="align() === 'start'"
+            [class.justify-center]="align() === 'center'"
+            [class.justify-end]="align() === 'end'"
             [class.text-content-primary]="isActive()"
             [attr.aria-label]="'Sort by ' + (sortLabel() ?? label())"
             (click)="sortChange.emit(field())"
@@ -57,8 +59,7 @@ export class SongTableHeadingComponent {
      */
     sortLabel = input<string>()
     sort = input.required<SongSort>()
-    /** Right-align the label, so it sits over the digits it describes. */
-    numeric = input(false)
+    align = input<'start' | 'center' | 'end'>('start')
 
     sortChange = output<SongSortField>()
 

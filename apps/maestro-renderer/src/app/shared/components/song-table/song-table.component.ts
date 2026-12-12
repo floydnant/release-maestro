@@ -80,9 +80,10 @@ import { SongTableRowComponent } from './song-table-row.component'
  * that survives.
  */
 export const SONG_TABLE_COLUMN_WIDTHS = {
-    /** Wide enough for three digits inside its padding — a track number never needs more. */
-    trackNumber: 56,
-    cover: 64,
+    /** Fits three digits in the row and the sort arrow beside the # heading. */
+    trackNumber: 44,
+    /** Only a leading cover needs the table's left inset. */
+    cover: { leading: 64, afterTrackNumber: 40 },
     title: 256,
     artist: 208,
     album: 208,
