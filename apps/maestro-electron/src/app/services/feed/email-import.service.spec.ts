@@ -1,6 +1,7 @@
 import { EmailImportProgress, EmailImportProgressUpdate } from '@release-maestro/core'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { Subject } from 'rxjs'
+import { DiContainer, PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { InMemoryStore } from '../../utils/persistent-store.util'
 import {
     deserializeEmailImportState,
@@ -230,6 +231,39 @@ describe('EmailImportService', () => {
         await service.stop()
         await service.start('manual')
         expect(triggerEmailImport).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['preloaded', 'lazy'])('drains the import before closing a %s database', async mode => {
+        class Database {}
+        const close = jest.fn()
+        const container = new DiContainer({
+            providers: [
+                {
+                    provide: EmailImportService,
+                    useFactory: async di => {
+                        await di.get(Database)
+                        return createService()
+                    },
+                },
+                { provide: Database, useValue: { [PROVIDER_DESTROY]: close } },
+            ],
+        })
+        if (mode === 'preloaded') await container.get(Database)
+        const service = await container.get(EmailImportService)
+        const importing = service.start('manual')
+
+        const shutdown = container.destroyAll()
+        await new Promise<void>(resolve => setImmediate(resolve))
+        expect(triggerEmailImport.mock.calls[0]?.[0].aborted).toBe(true)
+        expect(close).not.toHaveBeenCalled()
+
+        const duringShutdown = await container.get(EmailImportService)
+        void duringShutdown.start('manual')
+        expect(triggerEmailImport).toHaveBeenCalledTimes(1)
+
+        progress$.complete()
+        await Promise.all([importing, shutdown])
+        expect(close).toHaveBeenCalledTimes(1)
     })
 
     it('does not restart a queued mailbox takeover during shutdown', async () => {
