@@ -14,6 +14,7 @@ import {
     FeedLoadError,
     HydratedFeedItem,
     MainIpcContract,
+    mergeSettingsPatch,
     QueryAlbumsRequest,
     QuerySongsRequest,
     RendererIpcContract,
@@ -798,6 +799,7 @@ export const createRendererScenario = async (
 ): Promise<RendererScenarioController> => {
     const initializeScenario = (
         createRuntime: typeof createScenarioRuntime,
+        mergePatch: typeof mergeSettingsPatch,
         scenario: string,
         channels: {
             requests: typeof desktopRequests
@@ -852,14 +854,7 @@ export const createRendererScenario = async (
                 return Promise.resolve(state.settings)
             }
             if (behavior.kind === 'patch-settings') {
-                const patch = payload as Partial<AppSettings>
-                const current = state.settings
-                state.settings = {
-                    ...current,
-                    ...patch,
-                    library: { ...current.library, ...patch.library },
-                    ...(patch.feed && { feed: { ...current.feed, ...patch.feed } }),
-                }
+                state.settings = mergePatch(state.settings, payload as Partial<AppSettings>)
                 return Promise.resolve(state.settings)
             }
             if (behavior.kind === 'reject') {
@@ -961,7 +956,7 @@ export const createRendererScenario = async (
         subscriptions: desktopSubscriptions,
     }
     await page.addInitScript({
-        content: `(${initializeScenario.toString()})(${createScenarioRuntime.toString()}, ${JSON.stringify(serializeScenarioValue(scenario))}, ${JSON.stringify(channels)})`,
+        content: `(${initializeScenario.toString()})(${createScenarioRuntime.toString()}, ${mergeSettingsPatch.toString()}, ${JSON.stringify(serializeScenarioValue(scenario))}, ${JSON.stringify(channels)})`,
     })
     await page.addInitScript({
         content: `(${installFixtureCoverArt.toString()})(${coverArtSvg.toString()}, ${JSON.stringify(FIXTURE_COVER_ROOT)})`,

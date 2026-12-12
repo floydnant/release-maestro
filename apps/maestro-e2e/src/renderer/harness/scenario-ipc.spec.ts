@@ -19,6 +19,7 @@ test.describe('renderer scenario preload API', () => {
             })
             const patchResult = await window.maestro.patchSettings({
                 library: { folders: ['/archive', '/usb'] },
+                emailPluginConfig: { APPLE_MAIL: {} },
             })
             return { setResult, patchResult, require: typeof Reflect.get(window, 'require') }
         })

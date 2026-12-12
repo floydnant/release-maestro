@@ -1,4 +1,4 @@
-import { AppSettings, appSettingsSchema, storedAppSettingsSchema } from '@release-maestro/core'
+import { AppSettings, appSettingsSchema, mergeSettingsPatch, storedAppSettingsSchema } from '@release-maestro/core'
 import { PersistentStore } from '../utils/persistent-store.util'
 
 export class SettingsBackendService {
@@ -24,15 +24,6 @@ export class SettingsBackendService {
      * change individual fields — callers never read-modify-replace the whole store.
      */
     patchSettings(patch: Partial<AppSettings>): AppSettings {
-        const current = this.getSettings()
-        return this.setSettings({
-            ...current,
-            ...patch,
-            // Grouped settings merge one level deep: a narrow patch (say, only
-            // `onboardingSkipped`) must not drop its siblings the way a plain
-            // top-level spread would.
-            library: { ...current.library, ...patch.library },
-            ...(patch.feed && { feed: { ...current.feed, ...patch.feed } }),
-        })
+        return this.setSettings(mergeSettingsPatch(this.getSettings(), patch))
     }
 }

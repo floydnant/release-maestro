@@ -59,6 +59,21 @@ export const appSettingsSchema = settingsWriteSchema.extend({
 export const appSettingsPatchSchema = settingsWriteSchema.partial()
 export type AppSettings = z.infer<typeof appSettingsSchema>
 
+export function mergeSettingsPatch(current: AppSettings, patch: Partial<AppSettings>): AppSettings {
+    const appleMail = patch.emailPluginConfig?.APPLE_MAIL
+    return {
+        ...current,
+        ...patch,
+        library: { ...current.library, ...patch.library },
+        ...(patch.feed && { feed: { ...current.feed, ...patch.feed } }),
+        emailPluginConfig: {
+            ...current.emailPluginConfig,
+            ...patch.emailPluginConfig,
+            ...(appleMail && { APPLE_MAIL: { ...current.emailPluginConfig.APPLE_MAIL, ...appleMail } }),
+        },
+    }
+}
+
 export const resolveFeedSettings = (feed?: AppSettings['feed']) => ({
     hideUnplayableReleases: feed?.hideUnplayableReleases ?? true,
     snoozeHours: feed?.snoozeHours ?? DEFAULT_FEED_SNOOZE_HOURS,

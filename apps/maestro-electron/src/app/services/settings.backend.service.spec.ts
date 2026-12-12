@@ -27,6 +27,20 @@ describe('SettingsBackendService', () => {
         expect(service.getSettings()).toEqual(patched)
     })
 
+    it.each([{}, { APPLE_MAIL: {} }])(
+        'preserves the saved mailbox on an empty importer patch %j',
+        emailPluginConfig => {
+            service.setSettings({
+                library: {},
+                emailPluginConfig: { APPLE_MAIL: { mailboxName: 'Releases' } },
+            })
+
+            service.patchSettings({ emailPluginConfig })
+
+            expect(service.getSettings().emailPluginConfig.APPLE_MAIL?.mailboxName).toBe('Releases')
+        },
+    )
+
     it('patches merge into a settings group instead of replacing it', () => {
         service.setSettings({ library: { folders: ['/music'] }, emailPluginConfig: {} })
 
