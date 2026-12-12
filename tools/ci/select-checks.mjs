@@ -24,10 +24,11 @@ function rendererServeChanged(base) {
 }
 
 // Each entry narrows the checks for known inputs. New directories and shared build inputs get all checks.
-function checksForPath(path, pullRequest, base) {
+function checksForPath(path, pullRequest) {
     const matches = pattern => posix.matchesGlob(path, pattern)
     if (
-        matches('{docs,.agents,.claude/skills,.codex/skills}/**') ||
+        matches('{docs,.agents,.claude/skills,.codex/skills,.github/skills}/**') ||
+        path === 'skills-lock.json' ||
         matches('{AGENTS,CLAUDE,README,CONTEXT-MAP,CHANGELOG}.md') ||
         matches('{libs/*,apps/maestro-renderer/tools}/README.md') ||
         matches('{apps/maestro-e2e,apps/maestro-renderer/src/app,fixtures}/**/README.md') ||
@@ -37,16 +38,16 @@ function checksForPath(path, pullRequest, base) {
     }
 
     // Renderer Playwright ignores Jest tests. Electron Playwright can also collect *.test.ts.
-    // The development Electron config is only used locally.
+    // CI does not launch development Electron or run its debug-only spec.
     if (
         matches('apps/maestro-e2e/src/{renderer,support}/**/*.test.ts') ||
-        matches('apps/maestro-e2e/{jest.config.ts,tsconfig.spec.json,playwright.electron.config.ts}')
+        matches('apps/maestro-e2e/{jest.config.ts,tsconfig.spec.json,playwright.electron.config.ts}') ||
+        path === 'apps/maestro-e2e/src/support/prepare-electron.ts' ||
+        path === 'apps/maestro-e2e/src/electron/debug-library-scan.spec.ts'
     ) {
         return ['projects', 'typecheck-e2e']
     }
-    if (path === rendererProject) {
-        return pullRequest && rendererServeChanged(base) ? [...all, 'renderer-all'] : all
-    }
+    if (path === 'libs/maestro-core/src/utils/environment-port.ts') return [...all, 'renderer-all']
     if (path === 'apps/maestro-e2e/project.json') return ['projects', 'production', 'renderer-all']
     if (
         matches('apps/maestro-e2e/{playwright.renderer.config.ts,src/support/environment-port.ts}') ||
@@ -54,15 +55,26 @@ function checksForPath(path, pullRequest, base) {
     ) {
         return ['projects', 'renderer-all']
     }
-    if (matches('apps/maestro-e2e/src/renderer/**')) return ['projects', 'renderer']
-    if (matches('apps/maestro-e2e/{src/electron/**,playwright.electron.production.config.ts}')) {
+    if (
+        matches('apps/maestro-e2e/src/renderer/**') ||
+        matches('apps/maestro-e2e/src/fixtures/{audio,cover-art}.fixture.ts')
+    ) {
+        return ['projects', 'renderer']
+    }
+    if (
+        matches('apps/maestro-e2e/{src/electron/**,playwright.electron.production.config.ts}') ||
+        path === 'apps/maestro-e2e/src/fixtures/tagged-library.fixture.ts'
+    ) {
         return ['projects', 'production']
     }
+    if (matches('{apps/metadata-engine/tests,fixtures/metadata}/**')) return ['projects']
     if (matches('apps/maestro-e2e/**') || matches('fixtures/**')) {
         return ['projects', 'production', 'renderer']
     }
-    if (matches('apps/{maestro-electron,maestro-renderer}/src/**/*.spec.ts')) return ['projects']
-    if (matches('tools/**/*.test.mjs')) return ['tools']
+    if (matches('{apps/maestro-electron,apps/maestro-renderer,libs/maestro-core}/src/**/*.spec.ts')) {
+        return ['projects']
+    }
+    if (matches('tools/**/*.test.mjs') || matches('tools/fixtures/**')) return ['tools']
     if (matches('tools/dev-instance/**')) return ['tools', 'dev-instance', 'renderer-all']
     if (matches('.github/workflows/{pr-title,release-please,security,security-*}.yml')) return ['tools']
     if (
@@ -108,16 +120,14 @@ function changedFiles(base) {
     }
 }
 
-export function selectChecks(files, pullRequest, base) {
-    const checks = new Set(
-        files === null ? all : files.flatMap(path => checksForPath(path, pullRequest, base)),
-    )
+export function selectChecks(files, pullRequest, serveChanged = files?.includes(rendererProject)) {
+    const checks = new Set(files === null ? all : files.flatMap(path => checksForPath(path, pullRequest)))
     const launcherChanged = checks.delete('renderer-all')
     if (launcherChanged) checks.add('renderer')
     // Both Playwright targets already depend on the E2E type check.
     if (checks.has('renderer') || checks.has('production')) checks.delete('typecheck-e2e')
 
-    const fullRenderer = !pullRequest || files === null || launcherChanged
+    const fullRenderer = !pullRequest || files === null || launcherChanged || serveChanged
     const include = [
         { os: 'ubuntu-latest', suite: true },
         { os: 'windows-latest', suite: fullRenderer },
@@ -128,7 +138,9 @@ export function selectChecks(files, pullRequest, base) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const base = process.env.BASE_SHA
-    const selected = selectChecks(changedFiles(base), process.env.GITHUB_EVENT_NAME === 'pull_request', base)
+    const files = changedFiles(base)
+    const serveChanged = files?.includes(rendererProject) && rendererServeChanged(base)
+    const selected = selectChecks(files, process.env.GITHUB_EVENT_NAME === 'pull_request', serveChanged)
     for (const [name, value] of Object.entries(selected)) {
         const output = `${name}=${JSON.stringify(value)}`
         console.log(output)

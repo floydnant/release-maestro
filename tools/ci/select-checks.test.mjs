@@ -14,6 +14,7 @@ const portTest = 'apps/maestro-e2e/src/support/environment-port.test.ts'
 test.each([
     [['docs/security.md', '.agents/skills/security-automation/SKILL.md'], []],
     [['.github/copilot-instructions.md'], []],
+    [['.github/skills/code-review', 'skills-lock.json'], []],
     [
         [
             'libs/maestro-core/README.md',
@@ -27,6 +28,11 @@ test.each([
         ['projects', 'production', 'renderer'],
     ],
     [['apps/maestro-renderer/src/app/library/library.component.spec.ts'], ['projects']],
+    [['libs/maestro-core/src/utils/object.utils.spec.ts'], ['projects']],
+    [['apps/metadata-engine/tests/protocol.rs'], ['projects']],
+    [['fixtures/metadata/cases.json'], ['projects']],
+    [['apps/metadata-engine/src/protocol.rs'], all],
+    [['tools/fixtures/release.mjs'], ['tools']],
     [[portTest], ['projects', 'typecheck-e2e']],
     [['apps/maestro-e2e/src/renderer/scenario-runtime.test.ts'], ['projects', 'typecheck-e2e']],
     [['apps/maestro-e2e/jest.config.ts'], ['projects', 'typecheck-e2e']],
@@ -49,11 +55,18 @@ test.each([
     [['apps/maestro-renderer/proxy.conf.json'], ['projects', 'renderer']],
     [['apps/maestro-e2e/playwright.electron.production.config.ts'], ['projects', 'production']],
     [['apps/maestro-e2e/playwright.electron.config.ts'], ['projects', 'typecheck-e2e']],
+    [['apps/maestro-e2e/src/support/prepare-electron.ts'], ['projects', 'typecheck-e2e']],
+    [['apps/maestro-e2e/src/electron/debug-library-scan.spec.ts'], ['projects', 'typecheck-e2e']],
     [['apps/maestro-e2e/project.json'], ['projects', 'production', 'renderer']],
     [['apps/maestro-renderer/project.json'], all],
     [['apps/maestro-e2e/src/renderer/library/tracks.spec.ts'], ['projects', 'renderer']],
     [['apps/maestro-e2e/src/electron/library-import.spec.ts'], ['projects', 'production']],
-    [['apps/maestro-e2e/src/fixtures/audio.fixture.ts'], ['projects', 'production', 'renderer']],
+    [['apps/maestro-e2e/src/fixtures/audio.fixture.ts'], ['projects', 'renderer']],
+    [['apps/maestro-e2e/src/fixtures/cover-art.fixture.ts'], ['projects', 'renderer']],
+    [['apps/maestro-e2e/src/fixtures/tagged-library.fixture.ts'], ['projects', 'production']],
+    [['apps/maestro-e2e/src/fixtures/genres.fixture.ts'], ['projects', 'production', 'renderer']],
+    [['fixtures/06-karasu-ktmp3.mp3'], ['projects', 'production', 'renderer']],
+    [['apps/maestro-e2e/src/fixtures/new.fixture.ts'], ['projects', 'production', 'renderer']],
     [
         ['apps/maestro-electron/src/app/database/drizzle.schema.ts'],
         ['projects', 'dev-instance', 'production', 'database'],
@@ -73,6 +86,7 @@ test.each([
     [['pnpm-lock.yaml'], all],
     [['drizzle/0001_change.sql'], all],
     [['libs/maestro-core/src/index.ts'], all],
+    [['libs/maestro-core/src/utils/environment-port.ts'], all],
     [['docs/security.md', 'new-project/config.json'], all],
     [null, all],
 ])('selects PR checks for %j', (files, expected) => {
@@ -81,6 +95,12 @@ test.each([
 
 test('main builds installers for application changes', () => {
     assert.ok(selectChecks([component], false).checks.includes('installers'))
+})
+
+test('an unchanged serve target does not override a launcher change in the same PR', () => {
+    const files = ['apps/maestro-renderer/project.json', 'tools/dev-instance/cli.mjs']
+    const { renderer } = selectChecks(files, true, false)
+    assert.equal(renderer.include.filter(job => job.suite).length, 3)
 })
 
 test('renderer project edits expand the browser matrix unless the serve target is unchanged', () => {
@@ -142,6 +162,7 @@ test.each([
     [['tools/dev-instance/core.mjs'], true],
     [['apps/maestro-e2e/playwright.renderer.config.ts'], true],
     [['apps/maestro-e2e/src/support/environment-port.ts'], true],
+    [['libs/maestro-core/src/utils/environment-port.ts'], true],
     [['apps/maestro-e2e/project.json'], true],
     [['apps/maestro-renderer/project.json'], true],
     [['apps/maestro-renderer/proxy.conf.json'], true],
