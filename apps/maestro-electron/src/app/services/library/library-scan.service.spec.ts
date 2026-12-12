@@ -1,6 +1,8 @@
 import { Subject } from 'rxjs'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { LibraryFolderValidation, LibraryScanUpdate } from '@release-maestro/core'
+import { deferred } from '../../../test/fixtures/deferred.fixture'
+import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { InMemoryStore } from '../../utils/persistent-store.util'
 import { LibraryScanService, LibraryScanState } from './library-scan.service'
 
@@ -151,6 +153,38 @@ describe('LibraryScanService', () => {
         expect(status.phase).toBe('cancelled')
         expect(status.terminal).toMatchObject({ outcome: 'cancelled', error: null })
         expect(backend.scan).not.toHaveBeenCalled()
+    })
+
+    it('does not start discovery after shutdown while validation and a takeover are pending', async () => {
+        const validation = deferred()
+        folders.validate.mockImplementationOnce(() =>
+            validation.promise.then(() => [availableFolder('/music')]),
+        )
+        const starting = service.startScan('startup')
+        await jest.advanceTimersByTimeAsync(0)
+        expect(folders.validate).toHaveBeenCalledTimes(1)
+        const queued = service.startScan('manual', ['/other'])
+
+        const shutdown = service[PROVIDER_DESTROY]()
+        validation.resolve()
+        expect((await starting).phase).toBe('cancelled')
+        await expect(queued).rejects.toThrow(/shutting down/)
+        await shutdown
+        expect(backend.scan).not.toHaveBeenCalled()
+    })
+
+    it('aborts an active scan and waits for its stream to finish on shutdown', async () => {
+        const running = await service.startScan('startup')
+        const signal = backend.scan.mock.calls[0][1] as AbortSignal
+        const drained = jest.fn()
+        const shutdown = service[PROVIDER_DESTROY]().then(drained)
+        await jest.advanceTimersByTimeAsync(0)
+        expect(signal.aborted).toBe(true)
+        expect(drained).not.toHaveBeenCalled()
+
+        updates$.complete()
+        await shutdown
+        expect(running.phase).toBe('cancelled')
     })
 
     it('a completed scan produces a full terminal result and persists only the aggregate', async () => {

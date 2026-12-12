@@ -18,19 +18,12 @@ export class DatabaseClient {
         return this._db
     }
 
-    async [PROVIDER_INIT]() {
-        try {
-            await this.initialize()
-        } catch (error) {
-            console.error('Failed to initialize database:', error)
-        }
+    [PROVIDER_INIT](): Promise<void> {
+        return this.initialize()
     }
-    async [PROVIDER_DESTROY]() {
-        try {
-            await this.disconnect()
-        } catch (error) {
-            console.error('Error disconnecting from database:', error)
-        }
+
+    [PROVIDER_DESTROY](): Promise<void> {
+        return this.disconnect()
     }
 
     async initialize(): Promise<void> {

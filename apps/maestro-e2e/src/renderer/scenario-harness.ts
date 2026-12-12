@@ -85,6 +85,7 @@ type ScenarioState = {
             callId: number
             channel: string
             resolve: (value?: unknown) => void
+            reject: (error: Error) => void
         }[]
     >
 }
@@ -110,6 +111,7 @@ declare global {
             lastCall: (channel: string) => IpcCall | undefined
             setHandler: (channel: string, behavior: ScenarioBehavior) => void
             resolvePending: (channel: string, value?: IpcPayload) => void
+            rejectPending: (channel: string, message: string) => void
             resolveAllPending: (channel: string, value?: IpcPayload) => void
             emit: (channel: string, payload?: IpcPayload) => void
             deserialize: (value: ScenarioSerializedValue) => unknown
@@ -645,6 +647,13 @@ export class RendererScenarioController {
         )
     }
 
+    rejectPending(channel: MainIpcChannel, message: string): Promise<void> {
+        return this.page.evaluate(
+            args => window.__maestroScenario.rejectPending(args.channel, args.message),
+            { channel, message },
+        )
+    }
+
     /**
      * Resolve every outstanding call on a channel with the same value.
      *
@@ -825,8 +834,8 @@ export const createRendererScenario = async (
                         .then(parseScenarioValue)
                 }
 
-                return new Promise(resolve => {
-                    const pendingCall = { callId: call.id, channel, resolve }
+                return new Promise((resolve, reject) => {
+                    const pendingCall = { callId: call.id, channel, resolve, reject }
                     state.pending[channel] = [...(state.pending[channel] ?? []), pendingCall]
                 })
             },
@@ -868,6 +877,9 @@ export const createRendererScenario = async (
             },
             resolvePending: (channel, value) => {
                 settlePending(channel, pendingCall => pendingCall.resolve(value))
+            },
+            rejectPending: (channel, message) => {
+                settlePending(channel, pendingCall => pendingCall.reject(new Error(message)))
             },
             resolveAllPending: (channel, value) => {
                 const pending = state.pending[channel] ?? []

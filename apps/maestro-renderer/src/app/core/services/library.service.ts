@@ -65,7 +65,7 @@ export class LibraryService {
         return (status.readDone / status.readTotal) * 100
     })
 
-    /** Resolves once the initial status snapshot has been fetched from the main process. */
+    /** Resolves after the initial snapshot attempt, even if the user needs to retry a scan. */
     readonly synced: Promise<void>
 
     constructor() {
@@ -88,7 +88,13 @@ export class LibraryService {
     }
 
     async refreshSnapshot(): Promise<void> {
-        const snapshot = await this.electronService.ipcRenderer.invoke(LibraryIpcChannel.getScanStatus)
+        const snapshot = await this.electronService.ipcRenderer
+            .invoke(LibraryIpcChannel.getScanStatus)
+            .catch(error => {
+                // Folder selection and later scan events remain usable without an initial snapshot.
+                console.error('Failed to load the library scan status:', error)
+            })
+        if (!snapshot) return
         this.lastScan_.set(snapshot.lastScan)
         if (snapshot.status && this.applyStatus(snapshot.status)) {
             // The pulled snapshot is authoritative for this scan: reseed the mosaic

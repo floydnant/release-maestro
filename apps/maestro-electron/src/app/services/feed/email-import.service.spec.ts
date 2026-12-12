@@ -1,6 +1,7 @@
 import { EmailImportProgress, EmailImportProgressUpdate } from '@release-maestro/core'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { Subject } from 'rxjs'
+import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { InMemoryStore } from '../../utils/persistent-store.util'
 import {
     deserializeEmailImportState,
@@ -213,7 +214,7 @@ describe('EmailImportService', () => {
         await Promise.resolve()
         const drained = jest.fn()
 
-        const stopping = service.stop().then(drained)
+        const stopping = service[PROVIDER_DESTROY]().then(drained)
         expect(triggerEmailImport.mock.calls[0]?.[0].aborted).toBe(true)
         await Promise.resolve()
         expect(drained).not.toHaveBeenCalled()

@@ -16,13 +16,25 @@ import {
 } from '@release-maestro/core'
 import App from '../app'
 import { openUrlInNativeBrowser } from '../external-url'
+import { EmailImportService } from '../services/feed/email-import.service'
 import { LibraryBrowseRepository } from '../services/library/library-browse.repository'
 import { LibraryFoldersService } from '../services/library/library-folders.service'
 import { LibraryScanService } from '../services/library/library-scan.service'
 import { MetadataBackendService } from '../services/metadata/metadata.backend.service'
 import { SettingsBackendService } from '../services/settings.backend.service'
+import type { InjectionToken } from '../utils/dependency-injection.util'
 
 const ipc = asAppIpcMain(ipcMain)
+
+// Cancellation events have no reply channel and can arrive after a provider has stopped.
+async function cancelExisting(token: InjectionToken<{ cancel(): void }>): Promise<void> {
+    try {
+        const service = await diContainer.getExisting(token)
+        service?.cancel()
+    } catch (error) {
+        console.error(`Failed to cancel '${token.name}':`, error)
+    }
+}
 
 export default class AppEvents {
     static bootstrapAppEvents(): Electron.IpcMain {
@@ -60,16 +72,11 @@ ipc.handle('patch-settings', async (_event, patch) => {
 // `email-import-progress`)
 ipc.handle('trigger-email-import', async (_event, request) => {
     const trigger = emailImportTriggerSchema.parse(request?.trigger)
-    const { EmailImportService } = await import('../services/feed/email-import.service')
     const importService = await diContainer.get(EmailImportService)
     await importService.start(trigger)
 })
 
-ipc.on('email-import-abort', async () => {
-    const { EmailImportService } = await import('../services/feed/email-import.service')
-    const importService = await diContainer.get(EmailImportService)
-    importService.cancel()
-})
+ipc.on('email-import-abort', () => cancelExisting(EmailImportService))
 
 // Handle feed loading
 ipc.handle('load-feed', async (_event, { index, count, excludedIds }) => {
@@ -159,10 +166,7 @@ ipc.handle(LibraryIpcChannel.startScan, async (_event, request) => {
     return scanService.startScan(request.trigger, request.paths)
 })
 
-ipc.on(LibraryIpcChannel.cancelScan, async () => {
-    const scanService = await diContainer.get(LibraryScanService)
-    scanService.cancel()
-})
+ipc.on(LibraryIpcChannel.cancelScan, () => cancelExisting(LibraryScanService))
 
 ipc.handle(LibraryIpcChannel.getScanStatus, async () => {
     const scanService = await diContainer.get(LibraryScanService)

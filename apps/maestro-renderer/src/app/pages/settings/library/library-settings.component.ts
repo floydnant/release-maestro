@@ -1,4 +1,5 @@
 import {
+    afterRenderEffect,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -49,10 +50,12 @@ export class LibrarySettingsComponent {
     private readonly electronService = inject(ElectronService)
     readonly library = inject(LibraryService)
     private readonly addFoldersButton = viewChild.required<ElementRef<HTMLButtonElement>>('addFoldersButton')
+    private readonly saveButton = viewChild.required<ElementRef<HTMLButtonElement>>('saveButton')
 
     readonly folders = signal<string[]>([])
     private readonly savedFolders = signal<string[]>([])
     readonly saveInFlight = signal(false)
+    readonly actionError = signal<string | null>(null)
     readonly folderValidations = signal<LibraryFolderValidation[]>([])
     private validationToken = 0
     /** Scan whose completion already refreshed the last-scan panel. */
@@ -110,6 +113,12 @@ export class LibrarySettingsComponent {
 
     constructor() {
         void this.loadFolders()
+
+        afterRenderEffect(() => {
+            if (this.actionError() && document.activeElement === document.body) {
+                this.saveButton().nativeElement.focus()
+            }
+        })
 
         // Refresh the last-scan panel when a scan finishes — once per scan, since the
         // refresh itself feeds the signal this effect reads.
@@ -187,12 +196,21 @@ export class LibrarySettingsComponent {
     async saveAndRescan(): Promise<void> {
         if (this.saveInFlight() || this.library.isScanning()) return
         this.saveInFlight.set(true)
+        this.actionError.set(null)
+        const folders = this.folders()
+        let saving = this.isDirty()
         try {
-            if (this.isDirty()) {
-                await this.library.saveFolders(this.folders())
-                this.savedFolders.set(this.folders())
+            if (saving) {
+                await this.library.saveFolders(folders)
+                this.savedFolders.set(folders)
+                saving = false
             }
-            if (this.folders().length > 0) await this.library.startScan('manual')
+            if (folders.length > 0) await this.library.startScan('manual')
+        } catch (error) {
+            console.error('Failed to save library folders or start a scan:', error)
+            this.actionError.set(
+                saving ? 'Could not save your library folders.' : 'Could not start the library scan.',
+            )
         } finally {
             this.saveInFlight.set(false)
         }

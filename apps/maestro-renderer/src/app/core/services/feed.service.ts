@@ -6,7 +6,7 @@ import {
     HydratedFeedItem,
     USE_SAME_MESSAGE,
 } from '@release-maestro/core'
-import { EMPTY, fromEventPattern, map, share } from 'rxjs'
+import { EMPTY, fromEventPattern, map, merge, share, Subject } from 'rxjs'
 import { UiSideException } from '../../shared/ui-facing.exceptions'
 import { ElectronService } from './electron/electron.service'
 
@@ -15,6 +15,7 @@ import { ElectronService } from './electron/electron.service'
 })
 export class FeedService {
     private electronService = inject(ElectronService)
+    private readonly manualStartFailures = new Subject<EmailImportProgressUpdate>()
 
     emailImportProgress$ = this.electronService.isElectron
         ? fromEventPattern<[Electron.IpcRendererEvent, EmailImportProgressUpdate]>(
@@ -30,11 +31,25 @@ export class FeedService {
      * The latest update of the running or last import in this session. Held here, for the life of the
      * app, so a page that opens mid-import shows it at once rather than at the next update.
      */
-    readonly emailImportUpdate = toSignal(this.emailImportProgress$, { initialValue: null })
+    readonly emailImportUpdate = toSignal(merge(this.emailImportProgress$, this.manualStartFailures), {
+        initialValue: null,
+    })
 
     /** Resolves when the import settles. An `auto` request is a no-op unless the last import is stale. */
     async triggerEmailImport(trigger: EmailImportTrigger) {
-        await this.electronService.ipcRenderer.invoke('trigger-email-import', { trigger })
+        try {
+            await this.electronService.ipcRenderer.invoke('trigger-email-import', { trigger })
+        } catch (error) {
+            // Before the service starts, there is no progress event to report a failed manual request.
+            if (trigger === 'manual') {
+                this.manualStartFailures.next({
+                    phase: 'error',
+                    trigger,
+                    errorMessage: 'Could not start the import. Please try again.',
+                })
+            }
+            throw error
+        }
     }
     cancelEmailImport() {
         this.electronService.ipcRenderer.send('email-import-abort')

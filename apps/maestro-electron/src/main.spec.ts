@@ -1,12 +1,12 @@
 import { EventEmitter } from 'node:events'
+import { DiContainer, PROVIDER_DESTROY } from './app/utils/dependency-injection.util'
+import { deferred } from './test/fixtures/deferred.fixture'
 
 const mockApp = Object.assign(new EventEmitter(), {
     quit: jest.fn(),
     setName: jest.fn(),
 })
-const mockStop = jest.fn<Promise<void>, []>()
 const mockDestroyAll = jest.fn<Promise<void>, []>()
-const mockGet = jest.fn(async () => ({ stop: mockStop }))
 
 jest.mock('dotenv/config', () => ({}))
 jest.mock('electron', () => ({ app: mockApp, BrowserWindow: {} }))
@@ -31,98 +31,102 @@ jest.mock('./app/events/update.events', () => ({
     __esModule: true,
     default: { initAutoUpdateService: jest.fn() },
 }))
-jest.mock('./app/di', () => ({ diContainer: { get: mockGet, destroyAll: mockDestroyAll } }))
-jest.mock('./app/services/feed/email-import.service', () => ({ EmailImportService: class {} }))
+jest.mock('./app/di', () => ({ diContainer: { destroyAll: mockDestroyAll } }))
 
 describe('main-process shutdown', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         jest.resetModules()
         jest.resetAllMocks()
         mockApp.removeAllListeners()
-        mockGet.mockResolvedValue({ stop: mockStop })
-        mockStop.mockResolvedValue(undefined)
-        mockDestroyAll.mockResolvedValue(undefined)
+        await import('./main')
+        jest.useFakeTimers()
     })
 
-    afterEach(() => jest.restoreAllMocks())
+    afterEach(() => {
+        jest.useRealTimers()
+        jest.restoreAllMocks()
+    })
 
     it('keeps services alive when the last macOS window closes', async () => {
-        await import('./main')
-
         mockApp.emit('window-all-closed')
-        await new Promise<void>(resolve => setImmediate(resolve))
+        await jest.advanceTimersByTimeAsync(0)
 
         expect(mockDestroyAll).not.toHaveBeenCalled()
-        expect(mockStop).not.toHaveBeenCalled()
     })
 
-    it('prevents quitting until the import has drained and services have been destroyed', async () => {
-        await import('./main')
-        let finishStop: () => void = () => undefined
-        const draining = new Promise<void>(resolve => {
-            finishStop = resolve
-        })
-        const stopStarted = new Promise<void>(resolve => {
-            mockStop.mockImplementation(() => {
-                resolve()
-                return draining
-            })
-        })
-        let finishDestroy: () => void = () => undefined
-        const destroying = new Promise<void>(resolve => {
-            finishDestroy = resolve
-        })
-        const destroyStarted = new Promise<void>(resolve => {
-            mockDestroyAll.mockImplementation(() => {
-                resolve()
-                return destroying
-            })
-        })
+    it('holds repeated quit requests until the shared teardown finishes', async () => {
+        const finish = deferred()
+        mockDestroyAll.mockReturnValue(finish.promise)
         const event = { preventDefault: jest.fn() }
 
         mockApp.emit('before-quit', event)
-
-        expect(event.preventDefault).toHaveBeenCalledTimes(1)
-        await stopStarted
-        expect(mockDestroyAll).not.toHaveBeenCalled()
-
-        const repeatedQuit = { preventDefault: jest.fn() }
-        mockApp.emit('before-quit', repeatedQuit)
-        expect(repeatedQuit.preventDefault).toHaveBeenCalledTimes(1)
-        expect(mockStop).toHaveBeenCalledTimes(1)
-
-        finishStop()
-        await destroyStarted
+        await jest.advanceTimersByTimeAsync(0)
+        mockApp.emit('before-quit', event)
+        expect(event.preventDefault).toHaveBeenCalledTimes(2)
         expect(mockApp.quit).not.toHaveBeenCalled()
 
-        const quitRequested = new Promise<void>(resolve => {
-            mockApp.quit.mockImplementation(() => {
-                const finalQuit = { preventDefault: jest.fn() }
-                mockApp.emit('before-quit', finalQuit)
-                expect(finalQuit.preventDefault).not.toHaveBeenCalled()
-                resolve()
-            })
-        })
-        finishDestroy()
-        await quitRequested
-        expect(mockGet).toHaveBeenCalledTimes(1)
+        const finalQuit = { preventDefault: jest.fn() }
+        mockApp.quit.mockImplementationOnce(() => mockApp.emit('before-quit', finalQuit))
+        finish.resolve()
+        await jest.advanceTimersByTimeAsync(0)
         expect(mockDestroyAll).toHaveBeenCalledTimes(1)
         expect(mockApp.quit).toHaveBeenCalledTimes(1)
+        expect(finalQuit.preventDefault).not.toHaveBeenCalled()
+    })
+
+    it('bounds the whole quit without closing a dependency under a stalled destroy hook', async () => {
+        const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        const ready = deferred()
+        const drained = deferred()
+        const close = jest.fn()
+        class Database {}
+        class Importer {}
+        const container = new DiContainer({
+            providers: [
+                { provide: Database, useValue: { [PROVIDER_DESTROY]: close } },
+                {
+                    provide: Importer,
+                    useFactory: async () => {
+                        await ready.promise
+                        return { [PROVIDER_DESTROY]: () => drained.promise }
+                    },
+                },
+            ],
+        })
+        mockDestroyAll.mockImplementation(container.destroyAll.bind(container))
+        await container.get(Database)
+        const initializing = container.get(Importer)
+        mockApp.emit('before-quit', { preventDefault: jest.fn() })
+
+        await jest.advanceTimersByTimeAsync(6_000)
+        ready.resolve()
+        await initializing
+        mockApp.emit('before-quit', { preventDefault: jest.fn() })
+        await jest.advanceTimersByTimeAsync(3_999)
+        expect(mockApp.quit).not.toHaveBeenCalled()
+        expect(report).not.toHaveBeenCalled()
+
+        await jest.advanceTimersByTimeAsync(1)
+        expect(mockApp.quit).toHaveBeenCalledTimes(1)
+        expect(report).toHaveBeenCalledWith(expect.stringMatching(/timed out.*destroying 'Importer'/))
+        expect(close).not.toHaveBeenCalled()
+
+        drained.resolve()
+        await jest.advanceTimersByTimeAsync(0)
+        expect(close).toHaveBeenCalledTimes(1)
+        expect(mockApp.quit).toHaveBeenCalledTimes(1)
+        expect(mockDestroyAll).toHaveBeenCalledTimes(1)
+        expect(jest.getTimerCount()).toBe(0)
     })
 
     it('still quits if dependency cleanup fails', async () => {
-        await import('./main')
         const failure = new Error('database cleanup failed')
         mockDestroyAll.mockRejectedValue(failure)
-        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-        const quitRequested = new Promise<void>(resolve => {
-            mockApp.quit.mockImplementation(resolve)
-        })
+        const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
 
         mockApp.emit('before-quit', { preventDefault: jest.fn() })
-        await quitRequested
-
-        expect(consoleError).toHaveBeenCalledWith('Error during cleanup:', failure)
-        consoleError.mockRestore()
+        await jest.advanceTimersByTimeAsync(0)
+        expect(report).toHaveBeenCalledWith('Error during cleanup:', failure)
+        expect(mockApp.quit).toHaveBeenCalledTimes(1)
     })
 })

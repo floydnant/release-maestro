@@ -13,6 +13,7 @@ import {
     toRendererEmitter,
 } from '@release-maestro/core'
 import { BrowserWindow } from 'electron'
+import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { PersistentStore } from '../../utils/persistent-store.util'
 import { SettingsBackendService } from '../settings.backend.service'
 import { LibraryFoldersService } from './library-folders.service'
@@ -64,6 +65,7 @@ export class LibraryScanService {
     private scanSettled: Promise<void> = Promise.resolve()
     /** Serializes starts, so a takeover can never race a concurrent start into two live scans. */
     private startChain: Promise<unknown> = Promise.resolve()
+    private stopping = false
 
     constructor(
         private readonly library: LibraryBackendService,
@@ -82,6 +84,12 @@ export class LibraryScanService {
 
     get isScanning(): boolean {
         return this.status?.phase === 'discovering' || this.status?.phase === 'reading'
+    }
+
+    [PROVIDER_DESTROY](): Promise<void> {
+        this.stopping = true
+        this.cancel()
+        return this.scanSettled
     }
 
     /**
@@ -110,6 +118,9 @@ export class LibraryScanService {
             this.cancel()
             await this.scanSettled
         }
+
+        // A queued takeover can resume after shutdown has cancelled the previous scan.
+        if (this.stopping) throw new Error('Library scan service is shutting down')
 
         const configuredFolders = paths ?? this.settings.getSettings().library?.folders ?? []
         const status = this.newStatus(trigger, configuredFolders)
