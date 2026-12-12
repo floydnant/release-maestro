@@ -8,6 +8,7 @@ import { FeedService } from '../../core/services/feed.service'
 import { SettingsService } from '../../core/settings/settings.service'
 import { provideWebAudioPlayerMock } from '../../../test/mocks'
 import { FeedComponent } from './feed.component'
+import { INITIAL_FEED_STATE, releasesToReloadOnReconnect } from './feed-state'
 
 const createRelease = (id: string, linkUrls: string[]): HydratedFeedItem => ({
     id,
@@ -317,9 +318,11 @@ describe(FeedComponent.name, () => {
 
         it('never marks a failed release viewed, but marks it once it has loaded', async () => {
             const broken = failedToLoad(createRelease('broken', []), { message: 'Could not reach Bandcamp' })
-            const healthy = createRelease('healthy', [])
+            const healthy = withPlayableTrack(createRelease('healthy', []), 'Healthy Opener')
             feedService.loadFeed.mockResolvedValueOnce([broken, healthy])
-            feedService.reloadFeedItems.mockResolvedValueOnce([createRelease('broken', [])])
+            feedService.reloadFeedItems.mockResolvedValueOnce([
+                withPlayableTrack(createRelease('broken', []), 'Broken Opener'),
+            ])
             const { feed, settle } = await renderFeed()
 
             feed.onIntersectionChange(true, broken, 0)
@@ -344,6 +347,29 @@ describe(FeedComponent.name, () => {
                 'BANDCAMP.TRALBUM',
                 false,
             )
+        })
+
+        it('reloads releases that failed offline once the connection returns', async () => {
+            const offline = failedToLoad(createRelease('offline', []), {
+                message: 'Could not reach Bandcamp',
+            })
+            const gone = failedToLoad(createRelease('gone', []), { message: 'Not found', isPermanent: true })
+            feedService.loadFeed.mockResolvedValueOnce([offline, gone])
+            feedService.reloadFeedItems.mockResolvedValueOnce([createRelease('offline', [])])
+            const { feed, settle } = await renderFeed()
+
+            window.dispatchEvent(new Event('online'))
+            await settle()
+
+            expect(feedService.reloadFeedItems.mock.calls).toEqual([[['offline']]])
+            expect(feed.feedState()?.items[0]?.error).toBeNull()
+
+            // A rate-limited release keeps its own schedule instead.
+            const waiting = failedToLoad(createRelease('waiting', []), {
+                message: 'Bandcamp is limiting requests.',
+                retryAt: Date.now() + 60_000,
+            })
+            expect(releasesToReloadOnReconnect({ ...INITIAL_FEED_STATE, items: [waiting] })).toEqual([])
         })
 
         it('marks a release Bandcamp refused viewed, so a deleted release can leave the feed', async () => {
