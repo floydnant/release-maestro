@@ -1029,7 +1029,7 @@ test.describe('the album detail page', () => {
 
     test('Home and End keep focus visible across more than 500 disc headings', async ({ page }) => {
         const total = 1000
-        await openDetail(
+        const controller = await openDetail(
             page,
             scenarioBuilder()
                 .albumDetail(createAlbumDetail({ songCount: total }))
@@ -1073,6 +1073,17 @@ test.describe('the album detail page', () => {
             await expect(selected).toContainText(`Song ${index}`)
             await expect(selected).toBeInViewport()
             await expect(table).toHaveAttribute('aria-activedescendant', new RegExp(`-${index}$`))
+            await expect
+                .poll(async () => {
+                    const window = (await lastSongQuery(controller))?.window
+                    return (
+                        window &&
+                        window.offset <= index &&
+                        index < window.offset + window.limit &&
+                        window.limit <= 60
+                    )
+                })
+                .toBe(true)
         }
     })
 
