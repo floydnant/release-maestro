@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm'
 import {
     BandcampPurchase,
     EmailVendor,
@@ -79,9 +79,11 @@ export class FeedBackendRepository {
 
         const aliases = new Map<string, string>()
         this.db.db.transaction(tx => {
+            const itemsWithoutUrls = this.itemsWithoutUrls(tx)
             for (const incoming of feedItemsToIngest) {
                 const urls = releaseUrlsOf(incoming)
-                const id = this.saveFeedItem(tx, incoming, urls, aliases)
+                const legacyIds = urls.flatMap(url => itemsWithoutUrls.get(url) ?? [])
+                const id = this.saveFeedItem(tx, incoming, urls, legacyIds, aliases)
                 // URLs the item already owns are kept as they are.
                 tx.insert(feedReleaseUrlsTable)
                     .values(urls.map(url => ({ url, feedItemId: id })))
@@ -95,13 +97,38 @@ export class FeedBackendRepository {
     }
 
     /**
-     * Inserts the item, or merges it into the oldest stored item that owns one of its URLs, and
-     * returns the ID it is saved under.
+     * Legacy items that own no release URLs, by their normalized dedupe identifier. The migration
+     * gave each URL to the oldest item naming it in any form, so a newer duplicate kept none. Import
+     * absorbs such an item into the release it names; every item it saves owns its URLs.
+     */
+    private itemsWithoutUrls(tx: Transaction): Map<string, string[]> {
+        const rows = tx
+            .select({ id: feedItemsTable.id, dedupeIdentifier: feedItemsTable.dedupeIdentifier })
+            .from(feedItemsTable)
+            .where(
+                notInArray(
+                    feedItemsTable.id,
+                    tx.select({ id: feedReleaseUrlsTable.feedItemId }).from(feedReleaseUrlsTable),
+                ),
+            )
+            .all()
+        const byUrl = new Map<string, string[]>()
+        for (const { id, dedupeIdentifier } of rows) {
+            const url = normalizeUrl(dedupeIdentifier)
+            byUrl.set(url, [...(byUrl.get(url) ?? []), id])
+        }
+        return byUrl
+    }
+
+    /**
+     * Inserts the item, or merges it into the oldest stored item that owns one of its URLs or is a
+     * legacy item naming one of them, and returns the ID it is saved under.
      */
     private saveFeedItem(
         tx: Transaction,
         { purchases: _purchases, ...incoming }: FeedItemWithPurchases,
         urls: string[],
+        legacyIds: string[],
         aliases: Map<string, string>,
     ): string {
         const [retained, ...absorbed] = tx
@@ -118,10 +145,9 @@ export class FeedBackendRepository {
                                 .from(feedReleaseUrlsTable)
                                 .where(inArray(feedReleaseUrlsTable.url, urls)),
                         ),
-                        // A legacy item can own no URL rows when an older item claimed its URL in a
-                        // different form. Absorb it here, before its dedupe identifier collides with
-                        // the one the merge writes.
-                        inArray(feedItemsTable.dedupeIdentifier, [...urls, incoming.dedupeIdentifier]),
+                        // Absorbing it also keeps its dedupe identifier from colliding with the one
+                        // the merge writes.
+                        inArray(feedItemsTable.id, legacyIds),
                     ),
                 ),
             )

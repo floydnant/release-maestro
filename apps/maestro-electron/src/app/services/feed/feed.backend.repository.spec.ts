@@ -230,36 +230,49 @@ describe('FeedBackendRepository album purchases', () => {
         }
     })
 
-    it('absorbs a legacy item that owns no release URLs instead of colliding with its identifier', async () => {
-        const database = createMigratedTestDatabase()
-        try {
-            const repository = new FeedBackendRepository(database.client)
-            const url = 'https://test.bandcamp.com/album/legacy'
-            const legacy = (id: string, dedupeIdentifier: string, eventDate: Date) => {
-                const { purchases: _purchases, ...item } = bandcampFeedItem(id, eventDate)
-                return { ...item, dedupeIdentifier }
-            }
-            // The migration gave the normalized URL to the older item, stored in another form.
-            database.db
-                .insert(feedItemsTable)
-                .values([
-                    legacy('older', 'http://test.bandcamp.com/album/legacy/', new Date('2026-09-01')),
-                    legacy('newer', url, new Date('2026-09-02')),
+    it.each([
+        ['the older item stored another form', 'http://test.bandcamp.com/album/legacy/', undefined],
+        ['the newer item stored another form', undefined, 'http://test.bandcamp.com/album/legacy/'],
+    ])(
+        'absorbs a legacy duplicate that owns no release URLs, with its history: %s',
+        async (_name, olderForm, newerForm) => {
+            const database = createMigratedTestDatabase()
+            try {
+                const repository = new FeedBackendRepository(database.client)
+                const url = 'https://test.bandcamp.com/album/legacy'
+                const legacy = (id: string, dedupeIdentifier: string, eventDate: Date) => {
+                    const { purchases: _purchases, ...item } = bandcampFeedItem(id, eventDate)
+                    return { ...item, dedupeIdentifier }
+                }
+                // The migration gave the normalized URL to the older item, whichever form it stored.
+                database.db
+                    .insert(feedItemsTable)
+                    .values([
+                        legacy('older', olderForm ?? url, new Date('2026-09-01')),
+                        legacy('newer', newerForm ?? url, new Date('2026-09-02')),
+                    ])
+                    .run()
+                database.db.insert(feedReleaseUrlsTable).values({ url, feedItemId: 'older' }).run()
+                database.db
+                    .insert(feedItemHistoryEntriesTable)
+                    .values({ id: 'viewed-newer', ts: new Date('2026-09-02'), feedItemId: 'newer' })
+                    .run()
+
+                await repository.ingestFeedItems([
+                    { ...bandcampFeedItem('reimport', new Date('2026-09-03')), dedupeIdentifier: url },
                 ])
-                .run()
-            database.db.insert(feedReleaseUrlsTable).values({ url, feedItemId: 'older' }).run()
 
-            await repository.ingestFeedItems([
-                { ...bandcampFeedItem('reimport', new Date('2026-09-03')), dedupeIdentifier: url },
-            ])
-
-            expect(database.db.select().from(feedItemsTable).all()).toMatchObject([
-                { id: 'older', dedupeIdentifier: url },
-            ])
-        } finally {
-            database.sqlite.close()
-        }
-    })
+                expect(database.db.select().from(feedItemsTable).all()).toMatchObject([
+                    { id: 'older', dedupeIdentifier: url },
+                ])
+                expect(database.db.select().from(feedItemHistoryEntriesTable).all()).toMatchObject([
+                    { id: 'viewed-newer', feedItemId: 'older' },
+                ])
+            } finally {
+                database.sqlite.close()
+            }
+        },
+    )
 
     it('merges fans across notifications and reimports using their profile identity', async () => {
         const database = createMigratedTestDatabase()
