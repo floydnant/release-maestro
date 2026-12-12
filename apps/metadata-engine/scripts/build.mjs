@@ -12,6 +12,10 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { platform } from 'node:os'
 
+/**
+ * @param {string} command
+ * @param {string[]} args
+ */
 const run = (command, args) => execFileSync(command, args, { stdio: 'inherit' })
 
 const OUTPUT = 'target/release/metadata-engine'

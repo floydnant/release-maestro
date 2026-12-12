@@ -3,15 +3,22 @@ const valueParser = require('postcss-value-parser')
 const ts = require('typescript')
 
 const tokenPrefix = /^--(?:color|foundation|type)-/
+/** @typedef {'css-syntax'|'bare-design-token'|'unknown-token'|'dynamic-styles'} StyleRule */
+/** @typedef {{ file: string, line: number, column: number, rule: StyleRule, message: string }} StyleDiagnostic */
+
+/** @param {string} message */
 const red = message => `\u001B[31m${message}\u001B[39m`
 
 // Read declarations from the expected generated output, never from product CSS overrides.
+/** @param {string} css */
 const tokenPolicy = css => {
+    /** @type {Set<string>} */
     const tokens = new Set()
+    /** @type {Map<string, string>} */
     const replacements = new Map()
     postcss.parse(css).walkDecls(declaration => {
         if (tokenPrefix.test(declaration.prop)) tokens.add(declaration.prop)
-        if (declaration.parent.type !== 'atrule' || declaration.parent.name !== 'theme') return
+        if (!(declaration.parent instanceof postcss.AtRule) || declaration.parent.name !== 'theme') return
         const match = /^var\((--[^)]+)\)$/.exec(declaration.value)
         if (match && !match[1].startsWith('--foundation-color-')) {
             // Component CSS keeps the public motion alias used before the v4 migration.
@@ -26,6 +33,7 @@ const tokenPolicy = css => {
     return { tokens, replacements }
 }
 
+/** @param {string} file */
 const allowsBareTokens = file =>
     file === 'src/styles/design-tokens.generated.css' ||
     file === 'src/styles.css' ||
@@ -33,6 +41,7 @@ const allowsBareTokens = file =>
 
 // TypeScript cooks string escapes before Angular sees CSS. Preserve a source offset for every
 // cooked UTF-16 code unit so diagnostics still point into the original .ts file.
+/** @param {ts.StringLiteralLike} literal @param {ts.SourceFile} sourceFile */
 const literalOffsets = (literal, sourceFile) => {
     const start = literal.getStart(sourceFile) + 1
     const raw = sourceFile.text.slice(start, literal.end - 1)
@@ -52,13 +61,17 @@ const literalOffsets = (literal, sourceFile) => {
     return offsets
 }
 
+/** @param {{ file: string, source: string, policy: ReturnType<typeof tokenPolicy> }} input */
 const scanStyleSource = ({ file, source, policy }) => {
+    /** @type {StyleDiagnostic[]} */
     const diagnostics = []
     const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
+    /** @param {number} offset @param {StyleRule} rule @param {string} message */
     const report = (offset, rule, message) => {
         const { line, character } = sourceFile.getLineAndCharacterOfPosition(offset)
         diagnostics.push({ file, line: line + 1, column: character + 1, rule, message })
     }
+    /** @param {string} css @param {(offset: number) => number} sourceOffset */
     const scanCss = (css, sourceOffset) => {
         let root
         try {
@@ -69,6 +82,7 @@ const scanStyleSource = ({ file, source, policy }) => {
             report(sourceOffset(offset), 'css-syntax', error.reason)
             return
         }
+        /** @param {string} value @param {number} offset */
         const scanValue = (value, offset) => {
             valueParser(value).walk(node => {
                 if (node.type !== 'function' || !/^[vV][aA][rR]$/.test(node.value)) return
@@ -100,13 +114,15 @@ const scanStyleSource = ({ file, source, policy }) => {
             const value = declaration.raws.value?.raw ?? declaration.value
             scanValue(
                 value,
-                declaration.source.start.offset + declaration.prop.length + declaration.raws.between.length,
+                declaration.positionBy().offset +
+                    declaration.prop.length +
+                    (declaration.raws.between ?? ':').length,
             )
         })
         root.walkAtRules(rule => {
             scanValue(
                 rule.raws.params?.raw ?? rule.params,
-                rule.source.start.offset + 1 + rule.name.length + (rule.raws.afterName ?? '').length,
+                rule.positionBy().offset + 1 + rule.name.length + (rule.raws.afterName ?? '').length,
             )
         })
     }
@@ -115,10 +131,16 @@ const scanStyleSource = ({ file, source, policy }) => {
         return diagnostics
     }
 
+    /** @type {Set<string>} */
     const componentImports = new Set()
+    /** @type {Set<string>} */
     const namespaces = new Set()
     for (const statement of sourceFile.statements) {
-        if (!ts.isImportDeclaration(statement) || statement.moduleSpecifier.text !== '@angular/core') continue
+        if (
+            !ts.isImportDeclaration(statement) ||
+            !ts.isStringLiteral(statement.moduleSpecifier) ||
+            statement.moduleSpecifier.text !== '@angular/core'
+        ) continue
         const bindings = statement.importClause?.namedBindings
         if (bindings && ts.isNamedImports(bindings)) {
             for (const binding of bindings.elements) {
@@ -127,6 +149,7 @@ const scanStyleSource = ({ file, source, policy }) => {
             }
         } else if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text)
     }
+    /** @param {ts.Expression} expression */
     const scanLiteral = expression => {
         if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) {
             const offsets = literalOffsets(expression, sourceFile)
@@ -139,12 +162,14 @@ const scanStyleSource = ({ file, source, policy }) => {
             )
         }
     }
+    /** @param {ts.Node} expression */
     const reportDynamicMetadata = expression =>
         report(
             expression.getStart(sourceFile),
             'dynamic-styles',
             'Use literal component metadata without spreads or dynamic keys so design-tokens-check can validate styles.',
         )
+    /** @param {ts.Node} node */
     const visit = node => {
         if (ts.isDecorator(node) && ts.isCallExpression(node.expression)) {
             const call = node.expression
@@ -156,9 +181,7 @@ const scanStyleSource = ({ file, source, policy }) => {
                     namespaces.has(callee.expression.text) &&
                     callee.name.text === 'Component')
             const metadata = call.arguments[0]
-            if (isComponent && metadata && !ts.isObjectLiteralExpression(metadata)) {
-                reportDynamicMetadata(metadata)
-            } else if (isComponent && metadata) {
+            if (isComponent && metadata && ts.isObjectLiteralExpression(metadata)) {
                 for (const property of metadata.properties) {
                     if (ts.isSpreadAssignment(property)) {
                         reportDynamicMetadata(property)
@@ -175,7 +198,10 @@ const scanStyleSource = ({ file, source, policy }) => {
                         reportDynamicMetadata(property)
                         continue
                     }
-                    if (!propertyName || propertyName.text !== 'styles') continue
+                    if (
+                        !(ts.isIdentifier(propertyName) || ts.isStringLiteralLike(propertyName)) ||
+                        propertyName.text !== 'styles'
+                    ) continue
                     if (ts.isShorthandPropertyAssignment(property)) {
                         scanLiteral(property.name)
                         continue
@@ -188,6 +214,8 @@ const scanStyleSource = ({ file, source, policy }) => {
                         property.initializer.elements.forEach(scanLiteral)
                     else scanLiteral(property.initializer)
                 }
+            } else if (isComponent && metadata) {
+                reportDynamicMetadata(metadata)
             }
         }
         ts.forEachChild(node, visit)
@@ -196,6 +224,7 @@ const scanStyleSource = ({ file, source, policy }) => {
     return diagnostics
 }
 
+/** @param {StyleDiagnostic[]} diagnostics @param {(message: string) => void} write */
 const reportStyleDiagnostics = (diagnostics, write) => {
     for (const { file, line, column, rule, message } of diagnostics) {
         write(red(`${file}:${line}:${column}: error [${rule}] ${message}`))

@@ -1,4 +1,11 @@
+/** @returns {{ bom: {components: import('../security/package-graphs.mjs').Component[]}; documents: import('../security/package-graphs.mjs').Lockfile[]; metadata: import('../security/package-graphs.mjs').CargoMetadata<{pkg: string}> }} */
 export const snapshotInputs = () => {
+    /**
+     * @param {string} name
+     * @param {string} version
+     * @param {string} ecosystem
+     * @param {string} scope
+     */
     const component = (name, version, ecosystem, scope) => ({
         name,
         version,

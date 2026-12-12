@@ -179,9 +179,10 @@ A candidate that the rescan, pnpm policy, or the repository policy check rejects
 next eligible version. A network error or a scanner failure marks the package as failed instead,
 because it says nothing about the candidate. A failed run restores the inputs it started from,
 including when it cannot write its reports.
-Each run clears earlier remediation and scan reports before preflight. A failed apply run removes
-reports that describe discarded changes. Scanner failures include the command's stdout and stderr in their
-diagnostics when no valid findings report was written.
+Each run clears earlier remediation and scan reports before preflight. The planner also clears the
+findings before each scan so a startup failure cannot reuse an earlier report. A failed apply run
+removes reports that describe discarded changes. The planner includes the command's stdout and stderr
+in the diagnostics when the scanner fails to write a valid findings report.
 When a fix replaces a version with a local patch, the run unregisters that patch from
 `pnpm-workspace.yaml`, because pnpm rejects unused patches. It also removes the version's patch-bound
 allowance, the patch file and its regression tests, and the final scan verifies that nothing the
@@ -191,9 +192,12 @@ Reports name the versions actually resolved. Findings without an eligible fix, i
 installed prereleases, remain visible; the remediation workflow never extends exceptions.
 
 CI reads open Dependabot PR lockfiles without executing their code. Only heads that contain the
-scanned main revision can cover findings. It defers packages already covered by a PR only when none
-of their proposed versions have known OSV vulnerabilities. Missing fixes and failures appear in the
-run summary and uploaded artifacts. Daily runs retry after releases age.
+scanned main revision can cover findings. An empty lockfile or a document without a `packages` map
+stops preparation before publication. The planner defers packages only when no proposed version has
+an active OSV advisory. It ignores a withdrawn advisory only after its withdrawal time. The planner
+marks the package as failed if OSV returns an invalid response or a different advisory ID.
+Missing fixes and failures appear in the run summary and uploaded artifacts. Daily runs retry
+after releases age.
 
 After verification, the workflow creates a Release Maestro CI App token using `RELEASE_APP_CLIENT_ID`
 and `RELEASE_APP_PRIVATE_KEY`, the same credentials as release-please. The token grants contents and

@@ -11,6 +11,8 @@
  *
  * Run with `pnpm exec nx test eslint-plugin-design-system`.
  */
+/** @import { ClassCheckerOptions } from './lib/class-checker.cjs' */
+
 const path = require('node:path')
 const { mkdtempSync, rmSync, writeFileSync } = require('node:fs')
 const { ESLint, RuleTester } = require('eslint')
@@ -34,6 +36,7 @@ const TAILWIND_STYLESHEET = path.join(FIXTURES, 'tailwind.css')
 /**
  * The authorities are addressed absolutely so the corpus does not depend on the directory Jest
  * happens to be launched from.
+ * @satisfies {ClassCheckerOptions}
  */
 const authorities = {
     tailwindStylesheet: TAILWIND_STYLESHEET,
@@ -42,15 +45,19 @@ const authorities = {
 
 const settings = [authorities]
 /** The unsupported cases are noisy by default; silencing them isolates the case under test. */
+/** @satisfies {ClassCheckerOptions[]} */
 const quiet = [{ ...authorities, reportDynamic: false }]
 /**
  * The typed tier of member resolution. Kept to the cases that need it so the rest of the corpus
  * keeps proving the syntactic tier answers on its own — and so one `ts.Program` is built for this
  * file rather than one per case.
  */
+/** @satisfies {ClassCheckerOptions[]} */
 const typed = [{ ...authorities, resolveTypes: true }]
 const innerClassAttributes = ['innerClass', 'iconClass']
+/** @satisfies {ClassCheckerOptions[]} */
 const innerClasses = [{ ...authorities, additionalClassAttributes: innerClassAttributes }]
+/** @satisfies {ClassCheckerOptions[]} */
 const typedInnerClasses = [{ ...authorities, resolveTypes: true, additionalClassAttributes: innerClassAttributes }]
 
 /** @param {string} className */
@@ -691,7 +698,7 @@ describe('S1 nearest-value suggestions in the utility’s own scale', () => {
 
 describe('the Angular compiler types', () => {
     /**
-     * `types.d.ts` derives the AST shapes from this package. It was previously
+     * `types.ts` derives the AST shapes from this package. It was previously
      * `@angular-eslint/bundled-angular-compiler`, which npm hoists on some installs and nests under
      * its dependents on others — so the types resolved on a developer machine and not on a clean
      * `npm ci`, and `skipLibCheck` turned that into one baffling error in an unrelated file.

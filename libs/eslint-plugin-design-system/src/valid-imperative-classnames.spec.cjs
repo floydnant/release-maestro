@@ -1,3 +1,5 @@
+/** @import { ClassCheckerOptions } from './lib/class-checker.cjs' */
+
 const path = require('node:path')
 const { RuleTester } = require('eslint')
 const typescriptParser = require('@typescript-eslint/parser')
@@ -6,6 +8,7 @@ const rule = require('./rules/valid-imperative-classnames.cjs')
 const FIXTURES = path.join(__dirname, 'fixtures')
 const FIXTURE_COMPONENT = path.join(FIXTURES, 'specimen.component.ts')
 
+/** @satisfies {ClassCheckerOptions[]} */
 const options = [
     {
         tailwindStylesheet: path.join(FIXTURES, 'tailwind.css'),

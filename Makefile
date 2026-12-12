@@ -1,4 +1,4 @@
-.PHONY: dev dev-allocate dev-release dev-reallocate dev-status dev-list dev-stop dev-recover dev-log dev-instance-self-test serve-renderer build build-prod build-engine generate-icons package package-dir run-packaged install-packaged test test-tools test-watch test-core test-electron test-renderer test-engine design-tokens design-tokens-watch design-tokens-check e2e e2e-production e2e-renderer e2e-show-report typecheck-e2e lint format f format-check dependency-policy-check agents-check sure affected db-generate db-studio db-check db-truncate-library clean install rebuild-electron rebuild-node help
+.PHONY: dev dev-allocate dev-release dev-reallocate dev-status dev-list dev-stop dev-recover dev-log dev-instance-self-test serve-renderer build build-prod build-engine generate-icons package package-dir run-packaged install-packaged test test-tools test-watch test-core test-electron test-renderer test-engine design-tokens design-tokens-watch design-tokens-check e2e e2e-production e2e-renderer e2e-show-report typecheck-e2e typecheck-js lint format f format-check dependency-policy-check agents-check sure affected db-generate db-studio db-check db-truncate-library clean install rebuild-electron rebuild-node help
 
 ICON_DIR := apps/maestro-renderer/src/assets/icons
 ICON_SOURCE := $(ICON_DIR)/app-icon.png
@@ -99,7 +99,7 @@ install-dmg: package ## Install the packaged app (macOS) using the DMG
 # Test
 test: test-tools ## Run all tests
 	$(PNPM) exec nx run-many -t test --skipNxCache=$(SKIP_NX_CACHE)
-test-tools: ## Run repository tools tests
+test-tools: typecheck-js ## Type-check JavaScript and run repository tools tests
 	NODE_OPTIONS='--experimental-vm-modules --disable-warning=ExperimentalWarning' $(PNPM) exec jest --config tools/jest.config.cjs --runInBand $(TOOLS_TEST_ARGS)
 test-watch: ## Run all tests in watch mode
 	$(PNPM) exec nx run-many -t test -- --watch
@@ -130,7 +130,9 @@ e2e-show-report: ## Show an e2e report (E2E_REPORT=electron, renderer, or produc
 # Code Quality
 typecheck-e2e: ## Type-check the end-to-end test suite (also runs automatically before e2e)
 	$(PNPM) exec nx run maestro-e2e:typecheck
-lint: ## Lint all projects
+typecheck-js: ## Type-check all repository JavaScript with JSDoc
+	node tools/typecheck-javascript.mjs
+lint: typecheck-js ## Type-check JavaScript and lint all projects
 	$(PNPM) exec nx run-many -t lint --output-style=stream --skipNxCache=$(SKIP_NX_CACHE)
 format: ## Format all files
 	$(PNPM) exec prettier --write "./**/*.ts" "./**/*.html" "./**/*.css" "./**/*.json" "./**/*.md" "./**/*.yaml" "./**/*.yml" "./**/*.mjs"
@@ -150,7 +152,7 @@ sure: format test-tools ## Format, lint, build, unit test, and development E2E; 
 	$(PNPM) exec nx run-many -t build -c development --exclude=maestro-electron --skipNxCache=$(SKIP_NX_CACHE)
 	$(PNPM) exec nx run-many -t lint,test -c development --skipNxCache=$(SKIP_NX_CACHE)
 	$(PNPM) exec nx run-many -t e2e,e2e-renderer -c development --skipNxCache=$(SKIP_NX_CACHE)
-affected: ## Run checks only on affected projects based on git changes
+affected: typecheck-js ## Type-check JavaScript and run checks on affected projects
 	$(PNPM) exec nx affected -t build --exclude=maestro-electron --skipNxCache=$(SKIP_NX_CACHE)
 	$(PNPM) exec nx affected -t lint,test --skipNxCache=$(SKIP_NX_CACHE)
 	$(PNPM) exec nx affected -t e2e,e2e-renderer --skipNxCache=$(SKIP_NX_CACHE)

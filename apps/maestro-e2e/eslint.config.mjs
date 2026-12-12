@@ -1,7 +1,8 @@
 import playwright from 'eslint-plugin-playwright'
 import baseConfig from '../../eslint.config.mjs'
 
-export default [
+/** @satisfies {import('../../eslint.config.mjs').FlatConfig[]} */
+const config = [
     ...baseConfig,
     {
         ...playwright.configs['flat/recommended'],
@@ -13,3 +14,5 @@ export default [
         rules: {},
     },
 ]
+
+export default config

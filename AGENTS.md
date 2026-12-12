@@ -52,6 +52,7 @@ intentional convenience summaries.
 - `make sure` formats, lints, builds, unit-tests, and runs development Electron and renderer E2E. It
   also runs `make test-tools` and mutates formatting. Use `make e2e` or `make e2e-renderer` when only
   one E2E layer is relevant.
+- `make typecheck-js` checks repository JavaScript. CI, `make lint`, `make test-tools`, and `make affected` run it.
 - `make test-tools` runs the repository tools suite. `make test` includes it; `make agents-check`
   checks only agent skills and harness adapters.
 - `make security` scans npm and Rust lockfiles against current advisories. `make sbom` generates

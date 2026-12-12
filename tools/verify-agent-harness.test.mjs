@@ -7,6 +7,7 @@ import { afterEach, test } from '@jest/globals'
 import { fixture, skill, sidecar } from './fixtures/agent-harness.mjs'
 
 const verifier = fileURLToPath(new URL('./verify-agent-harness.mjs', import.meta.url))
+/** @type {string[]} */
 const temporaryDirectories = []
 
 afterEach(() => {
@@ -15,6 +16,11 @@ afterEach(() => {
     }
 })
 
+/**
+ * @param {Parameters<typeof fixture>[0]} options
+ * @param {(f: ReturnType<typeof fixture>) => void} [mutate]
+ * @param {RegExp} [expected]
+ */
 function check(options, mutate, expected) {
     const f = fixture(options)
     temporaryDirectories.push(f.root)
@@ -50,7 +56,7 @@ for (const contents of [
 for (const divergent of [false, true]) {
     const options = { divergent }
     const path = divergent ? '.claude/skills/example/SKILL.md' : '.agents/skills/example/SKILL.md'
-    for (const [label, contents, expected] of [
+    for (const [label, contents, expected] of /** @type {const} */ ([
         ['empty', '', /frontmatter/],
         ['unclosed frontmatter', '---\nname: example', /frontmatter/],
         ['wrong name', skill.replace('name: example', 'name: wrong'), /declares name/],
@@ -59,7 +65,7 @@ for (const divergent of [false, true]) {
         ['invalid mapping', skill.replace('description:', 'description'), /invalid YAML/],
         ['duplicate key', skill.replace('description:', 'name: duplicate\ndescription:'), /invalid YAML/],
         ['broken link', skill + '\n[Missing](references/missing.md)\n', /does not resolve/],
-    ])
+    ]))
         test(`${divergent ? 'divergent' : 'canonical'} ${label} fails`, () =>
             check(options, f => f.write(path, contents), expected))
 }

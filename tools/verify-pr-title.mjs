@@ -19,6 +19,7 @@ const types = [
 ]
 const pattern = new RegExp(`^(${types.join('|')})(\\([A-Za-z0-9._/-]+\\))?!?: .*\\S.*$`)
 
+/** @param {string} title */
 export function isValidPrTitle(title) {
     return !/[\r\n]/.test(title) && pattern.test(title)
 }

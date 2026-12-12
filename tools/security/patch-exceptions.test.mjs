@@ -1,3 +1,5 @@
+/** @typedef {{patch: string | null; workspace: {patchedDependencies: Record<string,string>}; lock: {patchedDependencies: Record<string,string>; snapshots: Record<string,unknown>}; files: Record<string,string>}} PatchFixture */
+
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,6 +29,10 @@ const exception = {
 }
 const modified = exception.patch.advisoryModified
 
+/**
+ * @param {(state: PatchFixture) => void} change
+ * @param {(verify: () => void) => void} check
+ */
 function withRepository(change, check) {
     const root = mkdtempSync(join(tmpdir(), 'patch-exception-'))
     const workspace = { patchedDependencies: { 'client@1.0.0': 'patches/client.patch' } }
@@ -34,6 +40,7 @@ function withRepository(change, check) {
         patchedDependencies: { 'client@1.0.0': digest },
         snapshots: { [`client@1.0.0(patch_hash=${digest})`]: {} },
     }
+    /** @type {PatchFixture} */
     const state = { patch, workspace, lock, files: { 'tools/security-patches/client.test.mjs': 'test' } }
     try {
         change(state)
@@ -59,7 +66,8 @@ test('verifies reviewed patch bytes, workspace registration and locked applicati
     )
 })
 
-test.each([
+/** @type {((state: PatchFixture) => void)[]} */
+const changedEvidence = [
     state => {
         state.patch = 'changed bytes'
     },
@@ -81,7 +89,8 @@ test.each([
     state => {
         state.lock.snapshots['client@1.0.0(patch_hash=wrong)'] = {}
     },
-])('fails closed when patch evidence changes (%#)', change => {
+]
+test.each(changedEvidence)('fails closed when patch evidence changes (%#)', change => {
     withRepository(change, verify => assert.throws(verify, /patch verification failed/))
 })
 
@@ -167,6 +176,7 @@ test('rejects unsafe patch paths, malformed hashes and non-npm bindings', () => 
 })
 
 test('an advisory amended after the patch review blocks again with the reason', () => {
+    /** @param {string} advisoryModified */
     const scan = advisoryModified => ({
         results: [
             {
@@ -188,7 +198,7 @@ test('an advisory amended after the patch review blocks again with the reason', 
     assert.equal(evaluateScan(scan(modified), [exception], now)[0].status, 'accepted')
     const [finding] = evaluateScan(scan('2026-11-11T08:00:00Z'), [exception], now)
     assert.equal(finding.status, 'blocked')
-    assert.match(finding.reason, /after the patch review/)
+    assert.match(finding.reason ?? '', /after the patch review/)
 })
 
 test('patch allowances expire and never accept another advisory or version', () => {

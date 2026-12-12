@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseAllDocuments } from 'yaml'
+import { errorMessage } from './errors.mjs'
 import { installTool, sha256 } from './install.mjs'
 import { evaluateScan, validateExceptions } from './policy.mjs'
 import { verifyPatchExceptions } from './patch-exceptions.mjs'
@@ -12,15 +13,24 @@ import { dependencySnapshot } from './snapshot.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const output = join(root, 'dist/security')
+/** @param {string} path */
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'))
+/**
+ * @param {string} path
+ * @param {unknown} value
+ */
 const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
-const exceptions = () => readJson(join(root, 'tools/security/exceptions.json'))
+const exceptions = () => {
+    /** @type {unknown} */
+    const value = readJson(join(root, 'tools/security/exceptions.json'))
+    validateExceptions(value)
+    return value
+}
 
 const security = async () => {
     mkdirSync(output, { recursive: true })
     for (const file of ['osv.json', 'findings.json']) rmSync(join(output, file), { force: true })
     const accepted = exceptions()
-    validateExceptions(accepted)
     verifyPatchExceptions(accepted, root)
     const tool = await installTool('osv-scanner', root)
     const reportPath = join(output, 'osv.json')
@@ -48,7 +58,7 @@ const security = async () => {
             { cwd: root, stdio: 'inherit' },
         )
         if (result.error) throw result.error
-        if (![0, 1].includes(result.status))
+        if (result.status !== 0 && result.status !== 1)
             throw new Error(`OSV scan failed: exit ${result.status}, signal ${result.signal}`)
         const findings = evaluateScan(readJson(reportPath), accepted)
         writeJson(join(output, 'findings.json'), findings)
@@ -67,6 +77,7 @@ const security = async () => {
     }
 }
 
+/** @param {string} [artifactDirectory] */
 const sbom = async artifactDirectory => {
     // Only stage authoritative inputs. Installed modules and previous build outputs cannot pollute the source inventory.
     const tool = await installTool('syft', root)
@@ -93,6 +104,11 @@ const sbom = async artifactDirectory => {
             cpSync(join(root, file), destination)
         }
         const manifest = readJson(join(root, 'package.json'))
+        /**
+         * @param {string} source
+         * @param {string} destination
+         * @param {string} name
+         */
         const runSyft = (source, destination, name) =>
             execFileSync(
                 tool.path,
@@ -172,7 +188,7 @@ const sbom = async artifactDirectory => {
             const path = resolve(root, artifactDirectory)
             if (!statSync(path).isDirectory()) throw new Error(`Not a packaged artifact directory: ${path}`)
             runSyft(path, join(output, 'artifact.cdx.json'), 'release-maestro-package')
-            provenance.artifactDirectory = artifactDirectory
+            Object.assign(provenance, { artifactDirectory })
         }
         writeJson(join(output, 'provenance.json'), provenance)
         console.log(
@@ -193,7 +209,6 @@ try {
             await sbom(process.argv[3])
             break
         case 'policy':
-            validateExceptions(exceptions())
             verifyPatchExceptions(exceptions(), root)
             console.log('Security exception policy passed')
             break
@@ -204,6 +219,6 @@ try {
             throw new Error('Usage: security/cli.mjs scan|sbom [artifact-directory]|policy|install')
     }
 } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error))
+    console.error(errorMessage(error))
     process.exitCode = 1
 }

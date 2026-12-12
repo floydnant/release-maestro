@@ -1,6 +1,10 @@
 const { join } = require('node:path')
 const { readFileSync, writeFileSync } = require('node:fs')
 
+/**
+ * @param {ReturnType<typeof import('nx-electron/src/utils/electron.config').getElectronWebpackConfig>} config
+ * @param {{ normalizedOptions: import('nx-electron/src/executors/build/executor').NormalizedBuildElectronBuilderOptions }} context
+ */
 module.exports = (config, { normalizedOptions }) => {
     config.context = join(__dirname, '../..')
 
@@ -14,7 +18,8 @@ module.exports = (config, { normalizedOptions }) => {
     }
 
     for (const rule of config.module?.rules ?? []) {
-        if (rule.loader?.includes('ts-loader')) {
+        if (rule && typeof rule === 'object' && rule.loader?.includes('ts-loader')) {
+            if (typeof rule.options === 'string') throw new Error('Expected ts-loader options as an object')
             rule.options = {
                 ...rule.options,
                 context: config.context,

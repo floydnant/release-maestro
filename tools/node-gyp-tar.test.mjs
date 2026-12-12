@@ -20,8 +20,9 @@ for (const corruptChecksum of [false, true]) {
         const archiveName = `node-v${version}-headers.tar.gz`
         const header = `node-v${version}/include/node/node.h`
         const library = Buffer.from('test import library')
+        /** @param {Buffer} value */
         const digest = value => createHash('sha256').update(value).digest('hex')
-        let server
+        const server = createServer()
         try {
             await mkdir(join(root, `node-v${version}/include/node`), { recursive: true })
             await writeFile(join(root, header), '// fixture header\n')
@@ -32,16 +33,18 @@ for (const corruptChecksum of [false, true]) {
                 `${corruptChecksum ? '0'.repeat(64) : digest(archive)}  ${archiveName}`,
                 ...['x64', 'arm64', 'x86'].map(arch => `${digest(library)}  win-${arch}/node.lib`),
             ].join('\n')
-            server = createServer((request, response) => {
-                if (request.url.endsWith(archiveName)) response.end(archive)
-                else if (request.url.endsWith('SHASUMS256.txt')) response.end(checksums)
-                else if (request.url.endsWith('/node.lib')) response.end(library)
+            server.on('request', (request, response) => {
+                if (request.url?.endsWith(archiveName)) response.end(archive)
+                else if (request.url?.endsWith('SHASUMS256.txt')) response.end(checksums)
+                else if (request.url?.endsWith('/node.lib')) response.end(library)
                 else {
                     response.statusCode = 404
                     response.end()
                 }
             })
-            await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+            await new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(undefined)))
+            const address = server.address()
+            assert.ok(address && typeof address === 'object')
             const result = await new Promise((resolve, reject) => {
                 const child = spawn(
                     process.execPath,
@@ -49,7 +52,7 @@ for (const corruptChecksum of [false, true]) {
                         gypEntry,
                         'install',
                         version,
-                        `--dist-url=http://127.0.0.1:${server.address().port}`,
+                        `--dist-url=http://127.0.0.1:${address.port}`,
                         `--devdir=${join(root, 'cache')}`,
                     ],
                     {
@@ -79,7 +82,7 @@ for (const corruptChecksum of [false, true]) {
                 )
             }
         } finally {
-            if (server) await new Promise(resolve => server.close(resolve))
+            if (server.listening) await new Promise(resolve => server.close(resolve))
             await rm(root, { recursive: true, force: true })
         }
     }, 20000)

@@ -10,6 +10,7 @@ import {
     verifyDependencyPolicy,
 } from './verify-dependency-policy.mjs'
 
+/** @type {string[]} */
 const temporaryDirectories = []
 const testOnNonWindows = process.platform === 'win32' ? test.skip : test
 
@@ -76,6 +77,7 @@ test('accepts exact dependency versions only', () => {
     assert.equal(isExactDependencySpecifier('^1.2.3'), false)
     assert.equal(isExactDependencySpecifier('*'), false)
     assert.equal(isExactDependencySpecifier('latest'), false)
+    assert.equal(isExactDependencySpecifier(['1.2.3']), false)
 })
 
 test('accepts immutable action references and local actions', () => {
@@ -97,13 +99,14 @@ test('requires one exact pnpm version across package-manager declarations', () =
     const workspace = createWorkspace()
     const manifestPath = join(workspace, 'package.json')
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    manifest.packageManager = 'pnpm@^1.2.3'
-    writeFileSync(manifestPath, JSON.stringify(manifest))
-
-    assert.match(
-        verifyDependencyPolicy(workspace).join('\n'),
-        /packageManager must pin pnpm by exact version/,
-    )
+    for (const invalid of ['pnpm@^1.2.3', ['pnpm@1.2.3']]) {
+        manifest.packageManager = invalid
+        writeFileSync(manifestPath, JSON.stringify(manifest))
+        assert.match(
+            verifyDependencyPolicy(workspace).join('\n'),
+            /packageManager must pin pnpm by exact version/,
+        )
+    }
 
     manifest.packageManager = 'pnpm@1.2.4'
     writeFileSync(manifestPath, JSON.stringify(manifest))
@@ -153,6 +156,16 @@ test('rejects Node ranges that admit unsupported releases', () => {
         verifyDependencyPolicy(workspace).join('\n'),
         /engines\.node must require Node 22\.23\.4–22\.x or Node 24\.22\.1–24\.x/,
     )
+})
+
+test('a supplied trustPolicyExclude must be an empty array, including for a bare YAML key', () => {
+    const workspace = createWorkspace()
+    const path = join(workspace, 'pnpm-workspace.yaml')
+    const settings = readFileSync(path, 'utf8')
+    writeFileSync(path, `${settings}\ntrustPolicyExclude:\n`)
+    assert.match(verifyDependencyPolicy(workspace).join('\n'), /trustPolicyExclude must be empty/)
+    writeFileSync(path, `${settings}\ntrustPolicyExclude: []\n`)
+    assert.deepEqual(verifyDependencyPolicy(workspace), [])
 })
 
 test('rejects broad security exceptions and unreviewed build-script changes', () => {

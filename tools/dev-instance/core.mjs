@@ -33,10 +33,45 @@ const windowsCimTimeoutMs = 15_000
  *   processGroup?: boolean
  * }} ProcessHolder
  */
+/** @typedef {Awaited<ReturnType<typeof resolveWorktree>>} Worktree */
+/** @typedef {ReturnType<typeof getStatePaths>} StatePaths */
+/** @typedef {Pick<ProcessHolder, 'pid' | 'startIdentity'>} ProcessIdentity */
+/** @typedef {ProcessIdentity & {depth: number}} ProcessSnapshotEntry */
+/** @typedef {{worktreeId: string, worktreeIdentity?: string, path: string, bundle: PortBundle}} AllocationLocation */
+/** @typedef {AllocationLocation & {version: number, registryGeneration: number, branch: string}} Manifest */
+/**
+ * @typedef {AllocationLocation & {
+ *   branch: string, generation: number, appDataPath: string, claims: string[], holders: ProcessHolder[],
+ *   createdAt: string, updatedAt: string, inactiveSince: string | null, missingSince?: string,
+ *   releaseWhenIdle: boolean, wasActive: boolean, unverifiedPorts?: number[]
+ * }} DevelopmentAllocation
+ */
+/**
+ * @typedef {AllocationLocation & {
+ *   id: string, workflow: string, createdAt: string, appDataPath?: string, claims: string[],
+ *   holder: ProcessHolder, childHolder?: ProcessHolder, listenerHolder?: ProcessHolder
+ * }} TransientAllocation
+ */
+/**
+ * @typedef {{
+ *   version: number, generation: number, allocations: Record<string, DevelopmentAllocation>,
+ *   transients: Record<string, TransientAllocation>
+ * }} Registry
+ */
+/** @typedef {import('node:child_process').ChildProcess & {releaseMaestroStartIdentity: string | null, releaseMaestroIdentityError?: unknown}} ManagedChild */
+/** @typedef {ProcessIdentity & {path: string, role: string, ports: number[], stoppable: boolean}} UnmanagedProcess */
+
+/** @param {unknown} error */
+export const errorCode = error =>
+    error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined
+
+/** @param {number} ms */
 const sleep = ms => new Promise(done => setTimeout(done, ms))
+/** @param {number} value */
 const iso = value => new Date(value).toISOString()
 const nowMs = () => Date.now()
 
+/** @param {PortBundle} bundle */
 export const developmentSlot = bundle => {
     const offsets = [
         bundle.renderer - defaultPorts.renderer,
@@ -47,6 +82,7 @@ export const developmentSlot = bundle => {
 }
 
 export class InstanceError extends Error {
+    /** @param {string} message */
     constructor(message, code = 'INSTANCE_ERROR') {
         super(message)
         this.name = 'InstanceError'
@@ -70,17 +106,22 @@ export const getStatePaths = () => {
     }
 }
 
+/**
+ * @param {string} cwd
+ * @param {string[]} args
+ */
 const runGit = (cwd, args) => {
     const result = spawnSync('git', ['-C', cwd, ...args], {
         encoding: 'utf8',
         timeout: processInspectionTimeoutMs,
     })
-    if (result.status !== 0) {
+    if (result.error || result.status !== 0) {
         throw new InstanceError(`Not a Git worktree: ${cwd}`, 'NOT_A_WORKTREE')
     }
     return result.stdout.trim()
 }
 
+/** @param {string} root */
 const worktreeIdentityAt = async root => {
     const gitEntry = await stat(join(root, '.git'))
     return `${gitEntry.dev}:${gitEntry.ino}:${gitEntry.birthtimeMs}`
@@ -93,19 +134,29 @@ export const resolveWorktree = async (cwd = process.cwd()) => {
     return { root, branch, identity, manifestPath: join(root, manifestName) }
 }
 
+/** @param {string} output */
 export const parseUnixProcessIdentity = output => {
     const [state, ...started] = output.trim().split(/\s+/)
     if (!state || started.length === 0 || /[ZE]/.test(state)) return null
     return started.join(' ')
 }
 
+// Node accepts signed 32-bit process IDs. Only positive IDs identify individual processes.
+/**
+ * @param {unknown} value
+ * @returns {value is number}
+ */
+const isProcessId = value =>
+    typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 2_147_483_647
+
+/** @param {number} pid */
 const processExists = pid => {
     try {
         process.kill(pid, 0)
         return true
     } catch (error) {
-        if (error?.code === 'ESRCH') return false
-        if (error?.code === 'EPERM' || error?.code === 'EACCES') {
+        if (errorCode(error) === 'ESRCH') return false
+        if (errorCode(error) === 'EPERM' || errorCode(error) === 'EACCES') {
             throw new InstanceError(
                 `Could not verify process identity for PID ${pid}`,
                 'PROCESS_IDENTITY_UNKNOWN',
@@ -115,8 +166,9 @@ const processExists = pid => {
     }
 }
 
+/** @param {number} pid */
 const processStartIdentity = pid => {
-    if (!Number.isSafeInteger(pid) || pid <= 0) return null
+    if (!isProcessId(pid)) return null
     let started = ''
     if (process.platform === 'linux') {
         try {
@@ -128,9 +180,9 @@ const processStartIdentity = pid => {
             if (/[ZX]/.test(afterName[0] ?? '')) return null
             started = afterName[19] ?? ''
         } catch (error) {
-            if (error?.code === 'ESRCH') return null
-            if (error?.code === 'ENOENT' && !processExists(pid)) return null
-            if (error?.code === 'EACCES' || error?.code === 'EPERM') {
+            if (errorCode(error) === 'ESRCH') return null
+            if (errorCode(error) === 'ENOENT' && !processExists(pid)) return null
+            if (errorCode(error) === 'EACCES' || errorCode(error) === 'EPERM') {
                 throw new InstanceError(
                     `Could not verify process identity for PID ${pid}`,
                     'PROCESS_IDENTITY_UNKNOWN',
@@ -151,7 +203,7 @@ const processStartIdentity = pid => {
         )
         if (result.status !== 0) {
             if (!processExists(pid)) return null
-            const reason = result.error?.code ?? `PowerShell exit ${result.status}`
+            const reason = errorCode(result.error) ?? `PowerShell exit ${result.status}`
             throw new InstanceError(
                 `Could not read process start identity for PID ${pid} (${reason})`,
                 'PROCESS_IDENTITY_UNKNOWN',
@@ -189,20 +241,26 @@ export const currentProcessIdentity = () => {
     return { pid: process.pid, startIdentity }
 }
 
+/** @param {ProcessIdentity} holder */
 export const holderIsLive = holder => {
     try {
         return processStartIdentity(holder.pid) === holder.startIdentity
     } catch (error) {
-        if (error?.code === 'PROCESS_IDENTITY_UNKNOWN') return true
+        if (errorCode(error) === 'PROCESS_IDENTITY_UNKNOWN') return true
         throw error
     }
 }
 
+/**
+ * @template {{id: string, parentHolderId?: string}} T
+ * @param {T[]} holders
+ */
 export const rootProcessHolders = holders => {
     const holderIds = new Set(holders.map(holder => holder.id))
     return holders.filter(holder => !holder.parentHolderId || !holderIds.has(holder.parentHolderId))
 }
 
+/** @returns {{pid: number, parentPid: number, startIdentity?: string | null}[]} */
 const processTable = () => {
     if (process.platform === 'win32') {
         const result = spawnSync(
@@ -247,16 +305,23 @@ const processTable = () => {
         .filter(row => Number.isSafeInteger(row.pid) && Number.isSafeInteger(row.parentPid))
 }
 
+/** @param {number} rootPid */
 export const snapshotProcessTree = rootPid => {
     const rows = processTable()
     const rowsByPid = new Map(rows.map(row => [row.pid, row]))
+    /** @type {Map<number, number[]>} */
     const childrenByParent = new Map()
     for (const row of rows) {
         const children = childrenByParent.get(row.parentPid) ?? []
         children.push(row.pid)
         childrenByParent.set(row.parentPid, children)
     }
+    /** @type {ProcessSnapshotEntry[]} */
     const result = []
+    /**
+     * @param {number} pid
+     * @param {number} depth
+     */
     const visit = (pid, depth) => {
         const record = rowsByPid.get(pid)
         const startIdentity = record?.startIdentity ?? processStartIdentity(pid)
@@ -268,17 +333,22 @@ export const snapshotProcessTree = rootPid => {
     return result.sort((left, right) => right.depth - left.depth)
 }
 
+/**
+ * @param {ProcessSnapshotEntry[]} snapshot
+ * @param {NodeJS.Signals} signal
+ */
 const signalProcessSnapshot = (snapshot, signal) => {
     for (const processRecord of snapshot) {
         if (processStartIdentity(processRecord.pid) !== processRecord.startIdentity) continue
         try {
             process.kill(processRecord.pid, signal)
         } catch (error) {
-            if (error?.code !== 'ESRCH') throw error
+            if (errorCode(error) !== 'ESRCH') throw error
         }
     }
 }
 
+/** @param {ProcessSnapshotEntry[]} snapshot */
 const snapshotHasLiveProcess = snapshot => {
     if (process.platform === 'darwin') {
         const identities = new Map(processTable().map(record => [record.pid, record.startIdentity]))
@@ -287,6 +357,11 @@ const snapshotHasLiveProcess = snapshot => {
     return snapshot.some(record => processStartIdentity(record.pid) === record.startIdentity)
 }
 
+/**
+ * @param {number} rootPid
+ * @param {NodeJS.Signals} signal
+ * @param {string | null} expectedStartIdentity
+ */
 export const signalProcessTree = (rootPid, signal, expectedStartIdentity) => {
     if (!expectedStartIdentity) return
     const snapshot = snapshotProcessTree(rootPid)
@@ -301,6 +376,11 @@ export const signalProcessTree = (rootPid, signal, expectedStartIdentity) => {
     signalProcessSnapshot(snapshot, signal)
 }
 
+/**
+ * @param {number} rootPid
+ * @param {string | null} expectedStartIdentity
+ * @param {NodeJS.Signals} [signal]
+ */
 export const stopProcessTree = async (rootPid, expectedStartIdentity, signal = 'SIGTERM') => {
     if (!expectedStartIdentity) return
     const snapshot = snapshotProcessTree(rootPid)
@@ -331,6 +411,10 @@ export const stopProcessTree = async (rootPid, expectedStartIdentity, signal = '
     signalProcessSnapshot(snapshot, 'SIGKILL')
 }
 
+/**
+ * @param {number} rootPid
+ * @param {string | null} expectedStartIdentity
+ */
 export const stopProcessGroup = async (rootPid, expectedStartIdentity) => {
     if (process.platform === 'win32') {
         if (expectedStartIdentity && processStartIdentity(rootPid) === expectedStartIdentity) {
@@ -343,12 +427,13 @@ export const stopProcessGroup = async (rootPid, expectedStartIdentity) => {
     }
     const currentStartIdentity = processStartIdentity(rootPid)
     if (currentStartIdentity && currentStartIdentity !== expectedStartIdentity) return
+    /** @param {NodeJS.Signals} signal */
     const signalGroup = signal => {
         try {
             process.kill(-rootPid, signal)
             return true
         } catch (error) {
-            if (error?.code !== 'ESRCH') throw error
+            if (errorCode(error) !== 'ESRCH') throw error
             return false
         }
     }
@@ -358,17 +443,31 @@ export const stopProcessGroup = async (rootPid, expectedStartIdentity) => {
         try {
             process.kill(-rootPid, 0)
         } catch (error) {
-            if (error?.code === 'ESRCH') return
-            if (error?.code !== 'EPERM') throw error
+            if (errorCode(error) === 'ESRCH') return
+            if (errorCode(error) !== 'EPERM') throw error
         }
         await sleep(50)
     }
     signalGroup('SIGKILL')
 }
 
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
-const isPort = value => Number.isSafeInteger(value) && value >= 1024 && value <= 65535
+/**
+ * @param {unknown} value
+ * @returns {value is number}
+ */
+const isPort = value =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 1024 && value <= 65535
+/** @param {unknown} value */
 const isTimestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
+/**
+ * @param {unknown} value
+ * @returns {value is PortBundle}
+ */
 const isBundle = value =>
     isRecord(value) &&
     isPort(value.renderer) &&
@@ -376,11 +475,16 @@ const isBundle = value =>
     isPort(value.inspector) &&
     new Set([value.renderer, value.cdp, value.inspector]).size === 3
 
+/**
+ * @param {unknown} value
+ * @returns {Manifest}
+ */
 const parseManifest = value => {
     if (
         !isRecord(value) ||
         value.version !== manifestVersion ||
         typeof value.worktreeId !== 'string' ||
+        typeof value.registryGeneration !== 'number' ||
         !Number.isSafeInteger(value.registryGeneration) ||
         value.registryGeneration < 0 ||
         typeof value.path !== 'string' ||
@@ -390,9 +494,10 @@ const parseManifest = value => {
     ) {
         throw new InstanceError('Invalid worktree manifest', 'CORRUPT_MANIFEST')
     }
-    return value
+    return /** @type {Manifest} */ (value)
 }
 
+/** @returns {Registry} */
 const emptyRegistry = () => ({
     version: registryVersion,
     generation: 0,
@@ -400,24 +505,33 @@ const emptyRegistry = () => ({
     transients: {},
 })
 
+/**
+ * @param {unknown} value
+ * @returns {ProcessHolder}
+ */
 const parseHolder = value => {
     if (
         !isRecord(value) ||
         typeof value.id !== 'string' ||
         typeof value.role !== 'string' ||
-        !Number.isSafeInteger(value.pid) ||
+        !isProcessId(value.pid) ||
         typeof value.startIdentity !== 'string' ||
         !isTimestamp(value.heartbeatAt) ||
-        typeof value.worktreeId !== 'string'
+        typeof value.worktreeId !== 'string' ||
+        (value.parentHolderId !== undefined && typeof value.parentHolderId !== 'string')
     ) {
         throw new InstanceError('Invalid holder', 'CORRUPT_REGISTRY')
     }
     if (value.processGroup !== undefined && typeof value.processGroup !== 'boolean') {
         throw new InstanceError('Invalid holder process group', 'CORRUPT_REGISTRY')
     }
-    return value
+    return /** @type {ProcessHolder} */ (value)
 }
 
+/**
+ * @param {unknown} value
+ * @returns {DevelopmentAllocation}
+ */
 const parseAllocation = value => {
     if (
         !isRecord(value) ||
@@ -427,6 +541,7 @@ const parseAllocation = value => {
         typeof value.branch !== 'string' ||
         !isTimestamp(value.createdAt) ||
         !isTimestamp(value.updatedAt) ||
+        typeof value.generation !== 'number' ||
         !Number.isSafeInteger(value.generation) ||
         value.generation < 0 ||
         !isBundle(value.bundle) ||
@@ -434,9 +549,6 @@ const parseAllocation = value => {
         !Array.isArray(value.holders) ||
         !Array.isArray(value.claims) ||
         !value.claims.every(claim => typeof claim === 'string') ||
-        (value.unverifiedPorts !== undefined &&
-            (!Array.isArray(value.unverifiedPorts) ||
-                !value.unverifiedPorts.every(port => Object.values(value.bundle).includes(port)))) ||
         !(value.inactiveSince === null || isTimestamp(value.inactiveSince)) ||
         (value.missingSince !== undefined && !isTimestamp(value.missingSince)) ||
         typeof value.releaseWhenIdle !== 'boolean' ||
@@ -452,9 +564,20 @@ const parseAllocation = value => {
     ) {
         throw new InstanceError('Invalid allocation', 'CORRUPT_REGISTRY')
     }
-    return value
+    const ports = Object.values(value.bundle)
+    if (
+        value.unverifiedPorts !== undefined &&
+        (!Array.isArray(value.unverifiedPorts) || !value.unverifiedPorts.every(port => ports.includes(port)))
+    ) {
+        throw new InstanceError('Invalid allocation', 'CORRUPT_REGISTRY')
+    }
+    return /** @type {DevelopmentAllocation} */ (value)
 }
 
+/**
+ * @param {unknown} value
+ * @returns {TransientAllocation}
+ */
 const parseTransient = value => {
     if (
         !isRecord(value) ||
@@ -467,6 +590,7 @@ const parseTransient = value => {
         !isBundle(value.bundle) ||
         !Array.isArray(value.claims) ||
         !value.claims.every(claim => typeof claim === 'string') ||
+        (value.appDataPath !== undefined && typeof value.appDataPath !== 'string') ||
         !isRecord(value.holder)
     ) {
         throw new InstanceError('Invalid transient allocation', 'CORRUPT_REGISTRY')
@@ -474,13 +598,18 @@ const parseTransient = value => {
     parseHolder(value.holder)
     if (value.childHolder !== undefined) parseHolder(value.childHolder)
     if (value.listenerHolder !== undefined) parseHolder(value.listenerHolder)
-    return value
+    return /** @type {TransientAllocation} */ (value)
 }
 
+/**
+ * @param {unknown} value
+ * @returns {Registry}
+ */
 const parseRegistry = value => {
     if (
         !isRecord(value) ||
         value.version !== registryVersion ||
+        typeof value.generation !== 'number' ||
         !Number.isSafeInteger(value.generation) ||
         value.generation < 0 ||
         !isRecord(value.allocations) ||
@@ -488,13 +617,13 @@ const parseRegistry = value => {
     ) {
         throw new InstanceError('Invalid instance registry', 'CORRUPT_REGISTRY')
     }
-    Object.entries(value.allocations).forEach(([id, allocation]) => {
-        parseAllocation(allocation)
+    Object.entries(value.allocations).forEach(([id, entry]) => {
+        const allocation = parseAllocation(entry)
         if (allocation.worktreeId !== id)
             throw new InstanceError('Allocation key mismatch', 'CORRUPT_REGISTRY')
     })
-    Object.entries(value.transients).forEach(([id, transient]) => {
-        parseTransient(transient)
+    Object.entries(value.transients).forEach(([id, entry]) => {
+        const transient = parseTransient(entry)
         if (
             transient.id !== id ||
             transient.holder.worktreeId !== transient.worktreeId ||
@@ -504,11 +633,16 @@ const parseRegistry = value => {
             throw new InstanceError('Transient key mismatch', 'CORRUPT_REGISTRY')
         }
     })
-    return value
+    return /** @type {Registry} */ (value)
 }
 
+/**
+ * @param {string} path
+ * @returns {Promise<unknown>}
+ */
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'))
 
+/** @param {string} path */
 const quarantine = async path => {
     if (!existsSync(path)) return null
     const quarantined = `${path}.corrupt-${Date.now()}-${randomUUID()}`
@@ -516,6 +650,10 @@ const quarantine = async path => {
     return quarantined
 }
 
+/**
+ * @param {string} path
+ * @param {unknown} value
+ */
 const atomicWriteJson = async (path, value) => {
     await mkdir(dirname(path), { recursive: true })
     const temporary = `${path}.tmp-${process.pid}-${randomUUID()}`
@@ -539,10 +677,27 @@ const configuredLockWaitMs = () => {
     return parsed
 }
 
-const acquireLock = async paths => {
+/** @param {string} lock */
+const readLockOwner = async lock => {
+    const value = await readJson(join(lock, 'owner.json'))
+    if (
+        !isRecord(value) ||
+        typeof value.token !== 'string' ||
+        // The recovery directory name includes this UUID.
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value.token) ||
+        !isProcessId(value.pid) ||
+        typeof value.startIdentity !== 'string'
+    )
+        return null
+    return { token: value.token, pid: value.pid, startIdentity: value.startIdentity }
+}
+
+/**
+ * @param {StatePaths} paths
+ * @returns {Promise<() => Promise<void>>}
+ */
+const acquireLock = async (paths, deadline = nowMs() + configuredLockWaitMs()) => {
     await mkdir(paths.root, { recursive: true })
-    const waitMs = configuredLockWaitMs()
-    const deadline = nowMs() + waitMs
     const owner = { token: randomUUID(), ...currentProcessIdentity(), acquiredAt: iso(nowMs()) }
     for (;;) {
         try {
@@ -550,43 +705,41 @@ const acquireLock = async paths => {
             await atomicWriteJson(join(paths.lock, 'owner.json'), owner)
             return async () => {
                 try {
-                    const current = await readJson(join(paths.lock, 'owner.json'))
-                    if (current.token === owner.token) {
+                    const current = await readLockOwner(paths.lock)
+                    if (current?.token === owner.token) {
                         await rm(paths.lock, { recursive: true, force: true })
                     }
                 } catch (error) {
-                    if (error?.code !== 'ENOENT') throw error
+                    if (errorCode(error) !== 'ENOENT') throw error
                 }
             }
         } catch (error) {
-            if (error?.code !== 'EEXIST') throw error
+            if (errorCode(error) !== 'EEXIST') throw error
         }
 
         let staleOwner = null
         try {
-            staleOwner = await readJson(join(paths.lock, 'owner.json'))
+            staleOwner = await readLockOwner(paths.lock)
         } catch (error) {
-            if (error?.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
+            if (errorCode(error) !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
         }
         let lockStat
         try {
             lockStat = await stat(paths.lock)
         } catch (error) {
-            if (error?.code === 'ENOENT') continue
+            if (errorCode(error) === 'ENOENT') continue
             throw error
         }
-        const ownerIsDead =
-            staleOwner &&
-            typeof staleOwner.token === 'string' &&
-            processStartIdentity(staleOwner.pid) !== staleOwner.startIdentity
+        const ownerIsDead = staleOwner && processStartIdentity(staleOwner.pid) !== staleOwner.startIdentity
         const corruptAndStale = !staleOwner && nowMs() - lockStat.mtimeMs >= lockStaleMs
         if (ownerIsDead || corruptAndStale) {
             const observed = staleOwner?.token ?? `${lockStat.dev}-${lockStat.ino}`
             const recovery = `${paths.lock}.recover-${observed}`
             try {
-                await mkdir(recovery)
+                // A recovery can itself be interrupted. Apply the same owner checks and wait deadline.
+                const releaseRecovery = await acquireLock({ ...paths, lock: recovery }, deadline)
                 try {
-                    const current = await readJson(join(paths.lock, 'owner.json')).catch(() => null)
+                    const current = await readLockOwner(paths.lock).catch(() => null)
                     const currentStat = await stat(paths.lock).catch(() => null)
                     const unchanged = staleOwner
                         ? current?.token === staleOwner.token
@@ -597,11 +750,11 @@ const acquireLock = async paths => {
                         await rename(paths.lock, join(recovery, 'stale-lock'))
                     }
                 } finally {
-                    await rm(recovery, { recursive: true, force: true })
+                    await releaseRecovery()
                 }
                 continue
             } catch (error) {
-                if (error?.code !== 'EEXIST' && error?.code !== 'ENOENT') throw error
+                if (errorCode(error) !== 'EEXIST' && errorCode(error) !== 'ENOENT') throw error
             }
         }
         if (nowMs() >= deadline) {
@@ -614,12 +767,13 @@ const acquireLock = async paths => {
     }
 }
 
+/** @param {string} path */
 const readRegistryCopy = async path => {
     try {
         return parseRegistry(await readJson(path))
     } catch (error) {
-        if (error?.code === 'ENOENT') return null
-        if (error instanceof SyntaxError || error?.code === 'CORRUPT_REGISTRY') {
+        if (errorCode(error) === 'ENOENT') return null
+        if (error instanceof SyntaxError || errorCode(error) === 'CORRUPT_REGISTRY') {
             await quarantine(path)
             return null
         }
@@ -627,6 +781,7 @@ const readRegistryCopy = async path => {
     }
 }
 
+/** @param {StatePaths} paths */
 const readRegistry = async paths => {
     if (existsSync(paths.registryFailure)) {
         throw new InstanceError(
@@ -639,19 +794,16 @@ const readRegistry = async paths => {
         readRegistryCopy(paths.registry),
         readRegistryCopy(paths.registryBackup),
     ])
-    if (!primary && !backup) {
-        if (hadRegistryCopy) {
-            await atomicWriteJson(paths.registryFailure, { detectedAt: iso(nowMs()) })
-            throw new InstanceError(
-                `No valid instance registry copy remains. Stop live processes, inspect the quarantined state, then run make dev-recover to reset it. Recovery marker: ${paths.registryFailure}.`,
-                'REGISTRY_UNRECOVERABLE',
-            )
-        }
-        return emptyRegistry()
+    if (primary && (!backup || primary.generation >= backup.generation)) return primary
+    if (backup) return backup
+    if (hadRegistryCopy) {
+        await atomicWriteJson(paths.registryFailure, { detectedAt: iso(nowMs()) })
+        throw new InstanceError(
+            `No valid instance registry copy remains. Stop live processes, inspect the quarantined state, then run make dev-recover to reset it. Recovery marker: ${paths.registryFailure}.`,
+            'REGISTRY_UNRECOVERABLE',
+        )
     }
-    if (!primary) return backup
-    if (!backup) return primary
-    return primary.generation >= backup.generation ? primary : backup
+    return emptyRegistry()
 }
 
 export const recoverRegistry = async () => {
@@ -667,6 +819,7 @@ export const recoverRegistry = async () => {
     }
 }
 
+/** @param {string} path */
 const rotateLog = async path => {
     const configuredLimit = Number(
         process.env['RELEASE_MAESTRO_INSTANCE_LOG_LIMIT_BYTES'] ?? defaultLogLimitBytes,
@@ -676,7 +829,7 @@ const rotateLog = async path => {
     try {
         if ((await stat(path)).size < logLimitBytes) return
     } catch (error) {
-        if (error?.code === 'ENOENT') return
+        if (errorCode(error) === 'ENOENT') return
         throw error
     }
     await rm(`${path}.${retainedLogs}`, { force: true })
@@ -686,11 +839,15 @@ const rotateLog = async path => {
         try {
             await rename(source, target)
         } catch (error) {
-            if (error?.code !== 'ENOENT') throw error
+            if (errorCode(error) !== 'ENOENT') throw error
         }
     }
 }
 
+/**
+ * @param {unknown} value
+ * @returns {unknown}
+ */
 const redact = value => {
     if (typeof value === 'string') {
         return value
@@ -707,6 +864,11 @@ const redact = value => {
     )
 }
 
+/**
+ * @param {StatePaths} paths
+ * @param {string} event
+ * @param {Record<string, unknown>} [details]
+ */
 const appendEvent = async (paths, event, details = {}) => {
     await mkdir(paths.root, { recursive: true })
     await rotateLog(paths.log)
@@ -714,6 +876,10 @@ const appendEvent = async (paths, event, details = {}) => {
     await appendFile(paths.log, `${JSON.stringify(entry)}\n`, { mode: 0o600 })
 }
 
+/**
+ * @param {string} event
+ * @param {Record<string, unknown>} [details]
+ */
 export const logDiagnostic = async (event, details = {}) => {
     const paths = getStatePaths()
     const releaseLock = await acquireLock(paths)
@@ -724,8 +890,10 @@ export const logDiagnostic = async (event, details = {}) => {
     }
 }
 
+/** @param {string} path */
 const canonicalizePath = async path => {
     let cursor = resolve(path)
+    /** @type {string[]} */
     const tail = []
     for (;;) {
         try {
@@ -733,7 +901,7 @@ const canonicalizePath = async path => {
             const canonical = join(existing, ...tail.reverse())
             return process.platform === 'win32' ? canonical.toLowerCase() : canonical
         } catch (error) {
-            if (error?.code !== 'ENOENT') throw error
+            if (errorCode(error) !== 'ENOENT') throw error
             const parent = dirname(cursor)
             if (parent === cursor) {
                 const canonical = resolve(path)
@@ -745,12 +913,18 @@ const canonicalizePath = async path => {
     }
 }
 
+/**
+ * @param {string} left
+ * @param {string} right
+ */
 const sameCanonicalPath = (left, right) =>
     process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
 
+/** @param {Worktree} worktree */
 const appDataFor = worktree =>
     canonicalizePath(process.env['RELEASE_MAESTRO_APP_DATA_DIR'] ?? join(worktree.root, '.app-data.dev'))
 
+/** @param {DevelopmentAllocation} allocation */
 const allocationState = (allocation, at = nowMs(), graceMs = defaultGraceMs) => {
     if (allocation.holders.length > 0) return 'active'
     if (allocation.unverifiedPorts?.length) return 'unverified-listener'
@@ -760,9 +934,11 @@ const allocationState = (allocation, at = nowMs(), graceMs = defaultGraceMs) => 
     return 'reserved'
 }
 
+/** @param {ProcessHolder[]} holders */
 const holdersHealth = holders =>
     holders.every(holder => nowMs() - Date.parse(holder.heartbeatAt) < 60_000) ? 'healthy' : 'degraded'
 
+/** @param {DevelopmentAllocation} allocation */
 const describeDevelopmentAllocation = allocation => ({
     ...allocation,
     state: allocationState(allocation, nowMs(), configuredGraceMs()),
@@ -784,6 +960,10 @@ const describeDevelopmentAllocation = allocation => ({
 
 // Discover bypasses of the supervisor without adopting arbitrary processes as holders.
 // A listener's cwd is useful for diagnostics; only an exact local Nx serve command is stoppable.
+/**
+ * @param {Worktree | null} worktree
+ * @param {ReturnType<typeof describeInstances>} instances
+ */
 const discoverUnmanagedProcesses = async (worktree, instances) => {
     try {
         return await readUnmanagedProcesses(worktree, instances)
@@ -793,6 +973,10 @@ const discoverUnmanagedProcesses = async (worktree, instances) => {
     }
 }
 
+/**
+ * @param {Worktree | null} worktree
+ * @param {ReturnType<typeof describeInstances>} instances
+ */
 const readUnmanagedProcesses = async (worktree, instances) => {
     if (process.platform === 'win32') return { unmanagedProcesses: [], processDiscovery: 'unsupported' }
     const lsof = process.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof'
@@ -801,9 +985,10 @@ const readUnmanagedProcesses = async (worktree, instances) => {
         timeout: 3_000,
     })
     const commands = spawnSync('ps', ['-axo', 'pid=,args='], { encoding: 'utf8', timeout: 3_000 })
-    if (listeners.error || commands.error || commands.status !== 0 || listeners.status > 1) {
+    if (listeners.error || commands.error || commands.status !== 0 || (listeners.status ?? 2) > 1) {
         return { unmanagedProcesses: [], processDiscovery: 'unavailable' }
     }
+    /** @type {Map<number, Set<number>>} */
     const portsByPid = new Map()
     let pid
     for (const line of listeners.stdout.split('\n')) {
@@ -816,6 +1001,7 @@ const readUnmanagedProcesses = async (worktree, instances) => {
             portsByPid.set(pid, ports)
         }
     }
+    /** @type {Map<number, {command: string, target: string}>} */
     const nxCommands = new Map()
     for (const line of commands.stdout.split('\n')) {
         const match = line.trim().match(/^(\d+)\s+(.+)$/)
@@ -839,6 +1025,7 @@ const readUnmanagedProcesses = async (worktree, instances) => {
     const rows = processTable()
     const parents = new Map(rows.map(row => [row.pid, row.parentPid]))
     const managed = new Set(instances.flatMap(instance => instance.holders.map(holder => holder.pid)))
+    /** @param {number | undefined} candidate */
     const isManaged = candidate => {
         const visited = new Set()
         while (candidate && !visited.has(candidate)) {
@@ -855,6 +1042,7 @@ const readUnmanagedProcesses = async (worktree, instances) => {
     // Capture identities before reading cwd, then verify again before publishing the snapshot.
     const identities = new Map(candidates.map(candidate => [candidate, processStartIdentity(candidate)]))
     // Bracket command evidence with identity checks so PID reuse cannot confer stale ownership.
+    /** @type {Map<number, string>} */
     const verifiedCommands = new Map()
     const nxPids = candidates.filter(candidate => nxCommands.has(candidate))
     if (nxPids.length) {
@@ -862,7 +1050,7 @@ const readUnmanagedProcesses = async (worktree, instances) => {
             encoding: 'utf8',
             timeout: processInspectionTimeoutMs,
         })
-        if (verification.error || verification.status > 1) {
+        if (verification.error || (verification.status ?? 2) > 1) {
             return { unmanagedProcesses: [], processDiscovery: 'unavailable' }
         }
         for (const line of verification.stdout.split('\n')) {
@@ -874,24 +1062,17 @@ const readUnmanagedProcesses = async (worktree, instances) => {
         encoding: 'utf8',
         timeout: 3_000,
     })
-    if (directories.error || directories.status > 1)
+    if (directories.error || (directories.status ?? 2) > 1)
         return { unmanagedProcesses: [], processDiscovery: 'unavailable' }
-    const roots = spawnSync(
-        'git',
-        ['-C', worktree?.root ?? process.cwd(), 'worktree', 'list', '--porcelain'],
-        {
-            encoding: 'utf8',
-            timeout: 3_000,
-        },
-    )
+    const roots = runGit(worktree?.root ?? process.cwd(), ['worktree', 'list', '--porcelain'])
     const paths = new Set([...(worktree ? [worktree.root] : []), ...instances.map(instance => instance.path)])
-    for (const line of (roots.stdout ?? '').split('\n')) {
+    for (const line of roots.split('\n')) {
         if (line.startsWith('worktree ')) paths.add(await canonicalizePath(line.slice(9)))
     }
     const unmanagedProcesses = []
     for (const line of directories.stdout.split('\n')) {
         if (line.startsWith('p')) pid = Number(line.slice(1))
-        if (!line.startsWith('n') || !paths.has(line.slice(1))) continue
+        if (!pid || !line.startsWith('n') || !paths.has(line.slice(1))) continue
         const path = line.slice(1)
         const startIdentity = identities.get(pid)
         if (!startIdentity || !holderIsLive({ pid, startIdentity })) continue
@@ -899,7 +1080,7 @@ const readUnmanagedProcesses = async (worktree, instances) => {
         const nx = candidate && verifiedCommands.get(pid) === candidate.command ? candidate : null
         const script = nx?.command.match(/^\S+(?:\s+--\S+)*\s+(.+?\/node_modules\/.+?\/nx\.js)\s/)
         const scriptRoot = script?.[1].slice(0, script[1].indexOf('/node_modules/'))
-        const localNx = Boolean(scriptRoot && (await canonicalizePath(scriptRoot)) === path)
+        const localNx = nx && scriptRoot && (await canonicalizePath(scriptRoot)) === path
         unmanagedProcesses.push({
             pid,
             startIdentity,
@@ -912,8 +1093,10 @@ const readUnmanagedProcesses = async (worktree, instances) => {
     return { unmanagedProcesses, processDiscovery: 'available' }
 }
 
+/** @param {Pick<ProcessHolder, 'role'>} holder */
 const isDevelopmentHolder = holder => ['dev-supervisor', 'dev-renderer', 'dev-electron'].includes(holder.role)
 
+/** @param {Registry} registry */
 const activeClaims = registry => {
     const claims = []
     for (const allocation of Object.values(registry.allocations)) {
@@ -941,7 +1124,9 @@ const activeClaims = registry => {
                 workflow: transient.workflow,
                 worktreeId: transient.worktreeId,
                 path: transient.path,
-                holders: [transient.listenerHolder, transient.childHolder, transient.holder].filter(Boolean),
+                holders: [transient.listenerHolder, transient.childHolder, transient.holder].filter(
+                    holder => holder !== undefined,
+                ),
                 startedAt: transient.createdAt,
             })
         }
@@ -949,12 +1134,13 @@ const activeClaims = registry => {
     return claims
 }
 
+/** @param {ReturnType<typeof activeClaims>[number]} conflict */
 const describeConflict = conflict => {
     const holder = conflict.holders[0]
     if (!holder) {
         return (
             `Resource ${conflict.resource} remains claimed by unverified listeners on ports ` +
-            `${conflict.unverifiedPorts.join(', ')} in ${conflict.path}. Stop those listeners manually before retrying.`
+            `${conflict.unverifiedPorts?.join(', ')} in ${conflict.path}. Stop those listeners manually before retrying.`
         )
     }
     return (
@@ -963,6 +1149,12 @@ const describeConflict = conflict => {
     )
 }
 
+/**
+ * @param {Registry} registry
+ * @param {string[]} claims
+ * @param {string} worktreeId
+ * @param {string | null} [allowedWorkflow]
+ */
 const assertClaimsAvailable = (registry, claims, worktreeId, allowedWorkflow = null) => {
     const conflict = activeClaims(registry).find(
         active =>
@@ -976,6 +1168,7 @@ const assertClaimsAvailable = (registry, claims, worktreeId, allowedWorkflow = n
     if (conflict) throw new InstanceError(describeConflict(conflict), 'RESOURCE_CONFLICT')
 }
 
+/** @param {DevelopmentAllocation} allocation */
 const checkoutPathIsStale = async allocation => {
     try {
         if (!allocation.worktreeIdentity) {
@@ -984,17 +1177,19 @@ const checkoutPathIsStale = async allocation => {
         }
         return (await worktreeIdentityAt(allocation.path)) !== allocation.worktreeIdentity
     } catch (error) {
-        if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return true
+        if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') return true
         // An unreadable checkout is not proof that its owner left.
         return false
     }
 }
 
+/** @param {Registry} registry */
 const reconcileRegistry = async (registry, at = nowMs(), graceMs = configuredGraceMs()) => {
     const processIdentities =
         process.platform === 'darwin'
             ? new Map(processTable().map(row => [row.pid, row.startIdentity]))
             : null
+    /** @param {ProcessHolder} holder */
     const isLive = holder =>
         processIdentities?.get(holder.pid)
             ? processIdentities.get(holder.pid) === holder.startIdentity
@@ -1059,6 +1254,7 @@ const reconcileRegistry = async (registry, at = nowMs(), graceMs = configuredGra
 }
 
 const configuredGraceMs = () => {
+    /** @type {unknown} */
     let value = process.env['RELEASE_MAESTRO_INSTANCE_GRACE_MS']
     if (value === undefined) {
         const settingsPath = getStatePaths().settings
@@ -1088,6 +1284,10 @@ const configuredGraceMs = () => {
     return parsed
 }
 
+/**
+ * @template T
+ * @param {(registry: Registry, paths: StatePaths) => Promise<T>} action
+ */
 const withRegistry = async action => {
     const paths = getStatePaths()
     const releaseLock = await acquireLock(paths)
@@ -1103,6 +1303,7 @@ const withRegistry = async action => {
     }
 }
 
+/** @param {unknown} source */
 export const reconcileInstances = async source => {
     const worktree = await resolveWorktree()
     await withRegistry(async (registry, paths) => {
@@ -1115,12 +1316,13 @@ export const reconcileInstances = async source => {
     })
 }
 
+/** @param {Worktree} worktree */
 const readManifest = async worktree => {
     try {
         return parseManifest(await readJson(worktree.manifestPath))
     } catch (error) {
-        if (error?.code === 'ENOENT') return null
-        if (error instanceof SyntaxError || error?.code === 'CORRUPT_MANIFEST') {
+        if (errorCode(error) === 'ENOENT') return null
+        if (error instanceof SyntaxError || errorCode(error) === 'CORRUPT_MANIFEST') {
             await quarantine(worktree.manifestPath)
             return null
         }
@@ -1128,6 +1330,11 @@ const readManifest = async worktree => {
     }
 }
 
+/**
+ * @param {Worktree} worktree
+ * @param {DevelopmentAllocation} allocation
+ * @param {number} generation
+ */
 const writeManifest = async (worktree, allocation, generation) =>
     atomicWriteJson(worktree.manifestPath, {
         version: manifestVersion,
@@ -1163,22 +1370,29 @@ const manualBundle = () => {
     return bundle
 }
 
+/**
+ * @param {number} port
+ * @param {string} host
+ * @returns {Promise<boolean>}
+ */
 const canBind = (port, host) =>
     new Promise(resolvePromise => {
         const server = net.createServer()
         server.unref()
-        server.once('error', error => resolvePromise(error?.code === 'EADDRNOTAVAIL'))
+        server.once('error', error => resolvePromise(errorCode(error) === 'EADDRNOTAVAIL'))
         server.listen({ port, host, exclusive: true, ipv6Only: host.includes(':') }, () =>
             server.close(() => resolvePromise(true)),
         )
     })
 
+/** @param {number} port */
 export const portIsAvailable = async port =>
     (await canBind(port, '127.0.0.1')) &&
     (await canBind(port, '::1')) &&
     (await canBind(port, '0.0.0.0')) &&
     (await canBind(port, '::'))
 
+/** @param {PortBundle} bundle */
 const bundleIsAvailable = async bundle => {
     for (const port of Object.values(bundle)) {
         if (!(await portIsAvailable(port))) return false
@@ -1186,6 +1400,7 @@ const bundleIsAvailable = async bundle => {
     return true
 }
 
+/** @param {number} port */
 const listenerPids = port => {
     if (process.platform === 'win32') {
         const result = spawnSync('netstat.exe', ['-ano', '-p', 'tcp'], {
@@ -1193,7 +1408,7 @@ const listenerPids = port => {
             windowsHide: true,
             timeout: processInspectionTimeoutMs,
         })
-        if (result.error || typeof result.stdout !== 'string') return []
+        if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return []
         return result.stdout
             .split('\n')
             .map(line => line.trim().split(/\s+/))
@@ -1206,7 +1421,7 @@ const listenerPids = port => {
         encoding: 'utf8',
         timeout: processInspectionTimeoutMs,
     })
-    if (result.error?.code === 'ENOENT' && process.platform === 'linux') {
+    if (errorCode(result.error) === 'ENOENT' && process.platform === 'linux') {
         const hexPort = port.toString(16).toUpperCase().padStart(4, '0')
         const socketInodes = new Set()
         for (const table of ['/proc/net/tcp', '/proc/net/tcp6']) {
@@ -1238,7 +1453,7 @@ const listenerPids = port => {
         }
         return pids
     }
-    if (result.error || typeof result.stdout !== 'string') return []
+    if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return []
     return result.stdout
         .split('\n')
         .filter(line => line.startsWith('p'))
@@ -1246,9 +1461,14 @@ const listenerPids = port => {
         .filter(Number.isSafeInteger)
 }
 
+/** @param {number} port */
 const portIsOccupied = async (port, listenersFor = listenerPids, portAvailable = portIsAvailable) =>
     listenersFor(port).length > 0 || !(await portAvailable(port))
 
+/**
+ * @param {Pick<DevelopmentAllocation,'bundle'|'unverifiedPorts'> & {holders: Pick<ProcessHolder,'role'>[]}} allocation
+ * @param {boolean} lostDevelopmentHolder
+ */
 export const unverifiedDevelopmentPorts = async (
     allocation,
     lostDevelopmentHolder,
@@ -1263,9 +1483,15 @@ export const unverifiedDevelopmentPorts = async (
     return ports.filter((_, index) => occupied[index])
 }
 
+/** @param {DevelopmentAllocation} allocation */
 const unverifiedListenerMessage = allocation =>
-    `Development ports ${allocation.unverifiedPorts.map(port => `${port} (PIDs ${listenerPids(port).join(', ') || 'unknown'})`).join('; ')} remain occupied without a verified holder. Stop these listeners manually; dev-stop will not signal an unverified PID.`
+    `Development ports ${(allocation.unverifiedPorts ?? []).map(port => `${port} (PIDs ${listenerPids(port).join(', ') || 'unknown'})`).join('; ')} remain occupied without a verified holder. Stop these listeners manually; dev-stop will not signal an unverified PID.`
 
+/**
+ * @param {number} rootPid
+ * @param {string | null} rootStartIdentity
+ * @param {number[]} ports
+ */
 const ownedListenerProcess = (rootPid, rootStartIdentity, ports) => {
     const candidates = ports
         .map(port => new Set(listenerPids(port)))
@@ -1278,11 +1504,16 @@ const ownedListenerProcess = (rootPid, rootStartIdentity, ports) => {
     return snapshot.find(record => candidates.has(record.pid)) ?? null
 }
 
+/**
+ * @param {DevelopmentAllocation} allocation
+ * @param {ProcessHolder} registeringHolder
+ */
 const assertPersistedBundleUsable = async (allocation, registeringHolder) => {
     const liveHolders = [
         ...allocation.holders.filter(holderIsLive),
         ...(registeringHolder ? [registeringHolder] : []),
     ]
+    /** @type {Map<string, Set<number>>} */
     const ownedListenerPids = new Map()
     for (const holder of liveHolders) {
         if (!['dev-renderer', 'dev-electron'].includes(holder.role)) continue
@@ -1306,7 +1537,9 @@ const assertPersistedBundleUsable = async (allocation, registeringHolder) => {
     }
 }
 
+/** @param {Registry} registry */
 const occupiedPorts = registry => {
+    /** @type {Set<number>} */
     const ports = new Set()
     for (const allocation of Object.values(registry.allocations)) {
         Object.values(allocation.bundle).forEach(port => ports.add(port))
@@ -1317,6 +1550,11 @@ const occupiedPorts = registry => {
     return ports
 }
 
+/**
+ * @param {Registry} registry
+ * @param {PortBundle | null} [requested]
+ * @param {string | null} [excludeWorktreeId]
+ */
 const allocateBundle = async (registry, requested = null, excludeWorktreeId = null) => {
     const reserved = occupiedPorts({
         ...registry,
@@ -1348,6 +1586,13 @@ const allocateBundle = async (registry, requested = null, excludeWorktreeId = nu
     throw new InstanceError('No complete loopback port bundle is available.', 'PORT_EXHAUSTED')
 }
 
+/**
+ * @param {string} worktreeId
+ * @param {string} role
+ * @param {string | null} [parentHolderId]
+ * @param {string | null} [knownStartIdentity]
+ * @returns {Promise<ProcessHolder>}
+ */
 const newHolder = async (
     worktreeId,
     role,
@@ -1370,15 +1615,24 @@ const newHolder = async (
     }
 }
 
+/**
+ * @param {Manifest | null} manifest
+ * @param {Worktree} worktree
+ */
 const manifestPathBelongsElsewhere = (manifest, worktree) =>
     manifest &&
     ((manifest.worktreeIdentity && manifest.worktreeIdentity !== worktree.identity) ||
         (!sameCanonicalPath(manifest.path, worktree.root) && existsSync(manifest.path)))
 
+/**
+ * @param {Registry} registry
+ * @param {Manifest | null} manifest
+ * @param {Worktree} worktree
+ */
 const allocationForManifest = (registry, manifest, worktree, rejectCopied = true) => {
     const allocation = manifest ? registry.allocations[manifest.worktreeId] : null
     if (!allocation) {
-        if (rejectCopied && manifestPathBelongsElsewhere(manifest, worktree)) {
+        if (rejectCopied && manifest && manifestPathBelongsElsewhere(manifest, worktree)) {
             throw new InstanceError(
                 `Manifest belongs to ${manifest.path}, not ${worktree.root}. Allocate a new instance in this worktree.`,
                 'MANIFEST_OWNERSHIP_CONFLICT',
@@ -1401,6 +1655,11 @@ const allocationForManifest = (registry, manifest, worktree, rejectCopied = true
     return allocation
 }
 
+/**
+ * @param {Registry} registry
+ * @param {Manifest | null} manifest
+ * @param {Worktree} worktree
+ */
 const allocationForWorktree = (registry, manifest, worktree, rejectCopied = true) => {
     if (manifest) {
         const ownedByManifest = allocationForManifest(registry, manifest, worktree, rejectCopied)
@@ -1415,6 +1674,10 @@ const allocationForWorktree = (registry, manifest, worktree, rejectCopied = true
     return matches[0] ?? null
 }
 
+/**
+ * @param {DevelopmentAllocation} allocation
+ * @param {Worktree} worktree
+ */
 const updateAllocationLocation = async (allocation, worktree) => {
     if (!sameCanonicalPath(allocation.path, worktree.root)) {
         const oldDefaultAppDataPath = await canonicalizePath(join(allocation.path, '.app-data.dev'))
@@ -1437,9 +1700,7 @@ const allocateDevelopmentWithResult = async ({ reallocate = false } = {}) => {
     const initialManifest = await readManifest(worktree)
     const requestedAppDataPath = await appDataFor(worktree)
     const hasAppDataOverride = process.env['RELEASE_MAESTRO_APP_DATA_DIR'] !== undefined
-    let result
-    let created = false
-    await withRegistry(async (registry, paths) => {
+    return withRegistry(async (registry, paths) => {
         const manifest = (await readManifest(worktree)) ?? initialManifest
         const manifestId = manifest?.worktreeId
         const persisted = manifestId ? registry.allocations[manifestId] : null
@@ -1448,7 +1709,7 @@ const allocateDevelopmentWithResult = async ({ reallocate = false } = {}) => {
             manifest?.worktreeIdentity === worktree.identity &&
             !manifestPathBelongsElsewhere(manifest, worktree) &&
             !persisted
-        const worktreeId = existing?.worktreeId ?? (reusableManifest ? manifestId : randomUUID())
+        const worktreeId = existing?.worktreeId ?? (reusableManifest ? manifest.worktreeId : randomUUID())
         const oldDefaultAppDataPath = existing
             ? await canonicalizePath(join(existing.path, '.app-data.dev'))
             : null
@@ -1475,14 +1736,13 @@ const allocateDevelopmentWithResult = async ({ reallocate = false } = {}) => {
             existing.claims = [`electron-development-bundle:${worktreeId}`, appDataClaim]
             existing.updatedAt = iso(nowMs())
             existing.generation = registry.generation + 1
-            result = existing
             await writeManifest(worktree, existing, registry.generation + 1)
             await appendEvent(paths, 'dev-allocation-reused', {
                 worktreeId,
                 path: worktree.root,
                 ports: existing.bundle,
             })
-            return
+            return { allocation: existing, created: false }
         }
 
         if (existing?.unverifiedPorts?.length) {
@@ -1516,41 +1776,43 @@ const allocateDevelopmentWithResult = async ({ reallocate = false } = {}) => {
             wasActive: false,
         }
         registry.allocations[worktreeId] = allocation
-        result = allocation
-        created = !existing
         await writeManifest(worktree, allocation, registry.generation + 1)
         await appendEvent(paths, reallocate ? 'dev-allocation-reallocated' : 'dev-allocation-created', {
             worktreeId,
             path: worktree.root,
             ports: bundle,
         })
+        return { allocation, created: !existing }
     })
-    return { allocation: result, created }
 }
 
+/** @param {{reallocate?: boolean}} [options] */
 export const allocateDevelopment = async options => (await allocateDevelopmentWithResult(options)).allocation
 
 export const getDevelopment = async ({ allocate = false } = {}) => {
     const worktree = await resolveWorktree()
     const manifest = await readManifest(worktree)
     if (!manifest) return allocate ? allocateDevelopment() : null
-    let result = null
-    let generation = null
-    await withRegistry(async registry => {
+    const result = await withRegistry(async registry => {
         const allocation = allocationForManifest(registry, manifest, worktree)
         if (!allocation) return
         await updateAllocationLocation(allocation, worktree)
         allocation.updatedAt = iso(nowMs())
         allocation.generation = registry.generation + 1
-        result = allocation
-        generation = registry.generation + 1
+        return allocation
     })
     if (!result && allocate) return allocateDevelopment()
-    if (result && manifest.registryGeneration !== generation)
-        await writeManifest(worktree, result, generation)
-    return result
+    if (result && manifest.registryGeneration !== result.generation)
+        await writeManifest(worktree, result, result.generation)
+    return result ?? null
 }
 
+/**
+ * @param {string} role
+ * @param {string | null} [parentHolderId]
+ * @param {string | null} [knownStartIdentity]
+ * @param {DevelopmentAllocation | null} [parentAllocation]
+ */
 export const registerDevelopmentHolder = async (
     role,
     pid = process.pid,
@@ -1623,6 +1885,15 @@ export const registerDevelopmentHolder = async (
     return { allocation, holder }
 }
 
+/**
+ * @param {string} role
+ * @param {number[]} ports
+ * @param {number} launcherPid
+ * @param {string} launcherStartIdentity
+ * @param {string} parentHolderId
+ * @param {AbortSignal | null} [signal]
+ * @param {DevelopmentAllocation | null} [parentAllocation]
+ */
 export const registerDevelopmentListenerHolder = async (
     role,
     ports,
@@ -1641,7 +1912,7 @@ export const registerDevelopmentListenerHolder = async (
             if (processStartIdentity(launcherPid) !== launcherStartIdentity) break
             listener = ownedListenerProcess(launcherPid, launcherStartIdentity, ports)
         } catch (error) {
-            if (error?.code !== 'PROCESS_IDENTITY_UNKNOWN') throw error
+            if (errorCode(error) !== 'PROCESS_IDENTITY_UNKNOWN') throw error
         }
         if (listener) {
             if (signal?.aborted) return null
@@ -1664,10 +1935,12 @@ export const registerDevelopmentListenerHolder = async (
     )
 }
 
+/** @param {string} holderId */
 export const heartbeatDevelopmentHolder = async holderId => {
     await heartbeatDevelopmentHolders([holderId])
 }
 
+/** @param {string[]} holderIds */
 export const heartbeatDevelopmentHolders = async holderIds => {
     const ids = new Set(holderIds)
     await withRegistry(async registry => {
@@ -1681,6 +1954,7 @@ export const heartbeatDevelopmentHolders = async holderIds => {
     })
 }
 
+/** @param {string} holderId */
 export const removeDevelopmentHolder = async holderId => {
     await withRegistry(async (registry, paths) => {
         for (const allocation of Object.values(registry.allocations)) {
@@ -1766,22 +2040,20 @@ export const releaseDevelopment = async ({ force = false, requestWhenIdle = fals
 export const statusDevelopment = async () => {
     const worktree = await resolveWorktree()
     const manifest = await readManifest(worktree)
-    let status
-    let instances
-    await withRegistry(async registry => {
-        instances = describeInstances(registry)
+    const { status, instances } = await withRegistry(async registry => {
+        const instances = describeInstances(registry)
         const allocation = allocationForWorktree(registry, manifest, worktree)
         if (!allocation) {
-            status = manifest
+            const status = manifest
                 ? { state: 'reclaimable', path: worktree.root, branch: worktree.branch, manifest }
                 : { state: 'unallocated', path: worktree.root, branch: worktree.branch }
-            return
+            return { status, instances }
         }
         await updateAllocationLocation(allocation, worktree)
         allocation.updatedAt = iso(nowMs())
         allocation.generation = registry.generation + 1
         await writeManifest(worktree, allocation, registry.generation + 1)
-        status = describeDevelopmentAllocation(allocation)
+        return { status: describeDevelopmentAllocation(allocation), instances }
     })
     const discovered = await discoverUnmanagedProcesses(worktree, instances)
     return {
@@ -1793,16 +2065,19 @@ export const statusDevelopment = async () => {
     }
 }
 
+/** @param {Registry} registry */
 const describeInstances = registry => {
     const development = Object.values(registry.allocations).map(allocation => ({
-        kind: 'development',
+        kind: /** @type {const} */ ('development'),
         ...describeDevelopmentAllocation(allocation),
     }))
     const workflows = Object.values(registry.transients).map(transient => {
-        const holders = [transient.holder, transient.childHolder, transient.listenerHolder].filter(Boolean)
+        const holders = [transient.holder, transient.childHolder, transient.listenerHolder].filter(
+            holder => holder !== undefined,
+        )
         return {
             ...transient,
-            kind: 'workflow',
+            kind: /** @type {const} */ ('workflow'),
             state: 'active',
             health: holdersHealth(holders),
             ageMs: nowMs() - Date.parse(transient.createdAt),
@@ -1814,10 +2089,7 @@ const describeInstances = registry => {
 }
 
 export const listInstances = async () => {
-    let instances
-    await withRegistry(async registry => {
-        instances = describeInstances(registry)
-    })
+    const instances = await withRegistry(async registry => describeInstances(registry))
     const worktree = await resolveWorktree().catch(error => {
         if (error.code === 'NOT_A_WORKTREE') return null
         throw error
@@ -1829,14 +2101,8 @@ export const stopDevelopment = async () => {
     const worktree = await resolveWorktree()
     const manifest = await readManifest(worktree)
     const stopped = []
-    let holders = []
-    let targets = []
-    let unverifiedMessage = null
-    await withRegistry(async (registry, paths) => {
+    const registered = await withRegistry(async (registry, paths) => {
         const allocation = allocationForWorktree(registry, manifest, worktree)
-        if (allocation?.unverifiedPorts?.length) {
-            unverifiedMessage = unverifiedListenerMessage(allocation)
-        }
         const developmentHolders = allocation
             ? allocation.holders.filter(holder => holder.worktreeId === allocation.worktreeId)
             : []
@@ -1845,21 +2111,24 @@ export const stopDevelopment = async () => {
                 transient =>
                     transient.worktreeIdentity === worktree.identity && !holderIsLive(transient.holder),
             )
-            .flatMap(transient => [transient.childHolder, transient.listenerHolder].filter(Boolean))
-        holders = [...developmentHolders, ...orphanedWorkflowHolders]
-        if (holders.length === 0) return
-        targets = rootProcessHolders(holders)
+            .flatMap(transient =>
+                [transient.childHolder, transient.listenerHolder].filter(holder => holder !== undefined),
+            )
+        const holders = [...developmentHolders, ...orphanedWorkflowHolders]
+        const targets = rootProcessHolders(holders)
+        if (!holders.length) return { holders, targets }
         await appendEvent(paths, 'dev-stop-requested', {
             worktreeId: holders[0].worktreeId,
             targets: targets.map(({ role, pid, startIdentity }) => ({ role, pid, startIdentity })),
         })
+        return { holders, targets }
     })
     const listed = await listInstances()
     const unmanaged = listed.unmanagedProcesses.filter(
         candidate => candidate.path === worktree.root && candidate.stoppable,
     )
-    holders.push(...unmanaged)
-    targets.push(...unmanaged)
+    const holders = [...registered.holders, ...unmanaged]
+    const targets = [...registered.targets, ...unmanaged]
     if (unmanaged.length) {
         await withRegistry(async (_, paths) =>
             appendEvent(paths, 'unmanaged-dev-stop-requested', {
@@ -1885,9 +2154,9 @@ export const stopDevelopment = async () => {
     while (survivors.some(holderIsLive) && nowMs() < hardStopDeadline) {
         await sleep(25)
     }
-    await withRegistry(async registry => {
+    const unverifiedMessage = await withRegistry(async registry => {
         const allocation = allocationForWorktree(registry, manifest, worktree)
-        unverifiedMessage = allocation?.unverifiedPorts?.length ? unverifiedListenerMessage(allocation) : null
+        return allocation?.unverifiedPorts?.length ? unverifiedListenerMessage(allocation) : null
     })
     const failed = holders.filter(holderIsLive)
     if (failed.length > 0) {
@@ -1901,6 +2170,11 @@ export const stopDevelopment = async () => {
     return stopped
 }
 
+/**
+ * @param {string} workflow
+ * @param {string} appDataPath
+ * @param {string} worktreeId
+ */
 const workflowClaims = (workflow, appDataPath, worktreeId) => {
     switch (workflow) {
         case 'electron-e2e':
@@ -1912,20 +2186,22 @@ const workflowClaims = (workflow, appDataPath, worktreeId) => {
     }
 }
 
+/** @param {string} workflow */
 export const allocateTransient = async workflow => {
     const worktree = await resolveWorktree()
     const appDataPath = await canonicalizePath(join(worktree.root, '.app-data.e2e', workflow))
-    let manifest = await readManifest(worktree)
-    const copiedManifest = manifest
-        ? manifestPathBelongsElsewhere(manifest, worktree) ||
+    const initialManifest = await readManifest(worktree)
+    const copiedManifest = initialManifest
+        ? manifestPathBelongsElsewhere(initialManifest, worktree) ||
           (await withRegistry(async registry =>
               Boolean(
-                  registry.allocations[manifest.worktreeId] &&
-                  !allocationForManifest(registry, manifest, worktree, false),
+                  registry.allocations[initialManifest.worktreeId] &&
+                  !allocationForManifest(registry, initialManifest, worktree, false),
               ),
           ))
         : false
-    if (!manifest || copiedManifest) {
+    let selectedManifest = initialManifest
+    if (!initialManifest || copiedManifest) {
         const { allocation, created } = await allocateDevelopmentWithResult()
         if (created) {
             await withRegistry(async (registry, paths) => {
@@ -1938,11 +2214,11 @@ export const allocateTransient = async workflow => {
                 })
             })
         }
-        manifest = await readManifest(worktree)
+        selectedManifest = await readManifest(worktree)
     }
+    const manifest = selectedManifest
     if (!manifest) throw new InstanceError('Could not create the worktree identity manifest')
-    let transient
-    await withRegistry(async (registry, paths) => {
+    return withRegistry(async (registry, paths) => {
         const allocation = allocationForWorktree(registry, manifest, worktree)
         const worktreeId = allocation?.worktreeId ?? manifest.worktreeId
         if (allocation) {
@@ -1954,7 +2230,7 @@ export const allocateTransient = async workflow => {
         const claims = workflowClaims(workflow, appDataPath, worktreeId)
         assertClaimsAvailable(registry, claims, worktreeId)
         const id = randomUUID()
-        transient = {
+        const transient = {
             id,
             worktreeId,
             worktreeIdentity: worktree.identity,
@@ -1973,10 +2249,11 @@ export const allocateTransient = async workflow => {
             workflow,
             ports: transient.bundle,
         })
+        return transient
     })
-    return transient
 }
 
+/** @param {string} id */
 export const heartbeatTransient = async id => {
     await withRegistry(async registry => {
         const transient = registry.transients[id]
@@ -1990,6 +2267,11 @@ export const heartbeatTransient = async id => {
     })
 }
 
+/**
+ * @param {string} id
+ * @param {number} pid
+ * @param {string | null} [startIdentity]
+ */
 export const setTransientChildHolder = async (id, pid, startIdentity = null) => {
     const childStartIdentity = startIdentity ?? processStartIdentity(pid)
     if (!childStartIdentity) return false
@@ -2008,22 +2290,26 @@ export const setTransientChildHolder = async (id, pid, startIdentity = null) => 
     return true
 }
 
+/**
+ * @param {string} id
+ * @param {number} launcherPid
+ * @param {string | null} launcherStartIdentity
+ * @param {number} port
+ */
 export const registerTransientListenerHolder = async (id, launcherPid, launcherStartIdentity, port) => {
     const listener = ownedListenerProcess(launcherPid, launcherStartIdentity, [port])
     if (!listener) return null
-    let holder = null
-    await withRegistry(async registry => {
+    return withRegistry(async registry => {
         const transient = registry.transients[id]
-        if (!transient) return
-        if (processStartIdentity(listener.pid) !== listener.startIdentity) return
+        if (!transient) return null
+        if (processStartIdentity(listener.pid) !== listener.startIdentity) return null
         if (
             transient.listenerHolder?.pid === listener.pid &&
             transient.listenerHolder.startIdentity === listener.startIdentity
         ) {
-            holder = transient.listenerHolder
-            return
+            return transient.listenerHolder
         }
-        holder = await newHolder(
+        const holder = await newHolder(
             transient.worktreeId,
             `workflow-listener:${transient.workflow}`,
             listener.pid,
@@ -2032,10 +2318,11 @@ export const registerTransientListenerHolder = async (id, launcherPid, launcherS
             listener.startIdentity,
         )
         transient.listenerHolder = holder
+        return holder
     })
-    return holder
 }
 
+/** @param {string} id */
 export const releaseTransient = async id => {
     return withRegistry(async (registry, paths) => {
         const transient = registry.transients[id]
@@ -2068,6 +2355,10 @@ export const releaseTransient = async id => {
     })
 }
 
+/**
+ * @param {PortBundle} bundle
+ * @param {string | null} [appDataPath]
+ */
 export const bundleEnvironment = (bundle, appDataPath = null) => ({
     RELEASE_MAESTRO_RENDERER_PORT: String(bundle.renderer),
     RELEASE_MAESTRO_CDP_PORT: String(bundle.cdp),
@@ -2076,7 +2367,12 @@ export const bundleEnvironment = (bundle, appDataPath = null) => ({
 })
 
 const windowsMetaCharacters = /([()\][%!^"`<>&|;, *?])/g
+/** @param {string} command */
 const escapeWindowsCommand = command => command.replace(windowsMetaCharacters, '^$1')
+/**
+ * @param {string} argument
+ * @param {boolean} doubleEscape
+ */
 const escapeWindowsArgument = (argument, doubleEscape) => {
     let value = String(argument)
     value = value.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"')
@@ -2086,6 +2382,7 @@ const escapeWindowsArgument = (argument, doubleEscape) => {
     return value
 }
 
+/** @param {string} command */
 const resolveWindowsCommand = command => {
     if (command.includes('/') || command.includes('\\')) return command
     const extensions = (process.env['PATHEXT'] ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
@@ -2113,6 +2410,11 @@ const resolveWindowsCommand = command => {
     return command
 }
 
+/**
+ * @param {string} command
+ * @param {string[]} args
+ * @param {import('node:child_process').SpawnOptions} options
+ */
 const spawnPortable = (command, args, options) => {
     if (process.platform !== 'win32') return spawn(command, args, options)
     const resolved = resolveWindowsCommand(command)
@@ -2136,6 +2438,12 @@ const spawnPortable = (command, args, options) => {
     })
 }
 
+/**
+ * @param {string} command
+ * @param {string[]} args
+ * @param {import('node:child_process').SpawnOptions} [options]
+ * @returns {ManagedChild}
+ */
 export const spawnManaged = (command, args, options = {}) => {
     const child = spawnPortable(command, args, {
         stdio: 'inherit',
@@ -2143,15 +2451,20 @@ export const spawnManaged = (command, args, options = {}) => {
         ...options,
     })
     try {
-        child.releaseMaestroStartIdentity = processStartIdentity(child.pid)
+        return Object.assign(child, {
+            releaseMaestroStartIdentity: child.pid ? processStartIdentity(child.pid) : null,
+        })
     } catch (error) {
-        child.releaseMaestroStartIdentity = null
-        child.releaseMaestroIdentityError = error
         if (child.pid) child.kill('SIGKILL')
+        return Object.assign(child, { releaseMaestroStartIdentity: null, releaseMaestroIdentityError: error })
     }
-    return child
 }
 
+/**
+ * @param {string} binary
+ * @param {string[]} args
+ * @param {import('node:child_process').SpawnOptions} [options]
+ */
 export const spawnPackageBinary = (binary, args, options = {}) => {
     const configured = process.env['RELEASE_MAESTRO_PNPM_COMMAND']?.trim()
     if (configured) return spawnManaged(configured, ['exec', binary, ...args], options)
@@ -2179,9 +2492,13 @@ export const spawnPackageBinary = (binary, args, options = {}) => {
     return spawnManaged('pnpm', ['exec', binary, ...args], options)
 }
 
+/**
+ * @param {() => ManagedChild[]} children
+ * @param {(signal: NodeJS.Signals) => void} [onSignal]
+ */
 export const forwardSignals = (children, onSignal = () => {}) => {
     const listeners = new Map()
-    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) {
         const listener = () => {
             onSignal(signal)
             for (const child of children()) {
@@ -2199,12 +2516,17 @@ export const forwardSignals = (children, onSignal = () => {}) => {
     return () => listeners.forEach((listener, signal) => process.off(signal, listener))
 }
 
+/** @param {() => Promise<unknown>} callback */
 export const startHeartbeat = callback => {
     const timer = setInterval(() => void callback().catch(() => {}), 15_000)
     timer.unref()
     return () => clearInterval(timer)
 }
 
+/**
+ * @param {number} port
+ * @param {AbortSignal | null} [signal]
+ */
 export const waitForPort = async (port, timeoutMs = 120_000, signal = null) => {
     const deadline = nowMs() + timeoutMs
     while (nowMs() < deadline) {
@@ -2213,6 +2535,7 @@ export const waitForPort = async (port, timeoutMs = 120_000, signal = null) => {
             const connected = await new Promise(resolvePromise => {
                 const socket = net.connect({ host, port })
                 let settled = false
+                /** @param {boolean} connectedValue */
                 const finish = connectedValue => {
                     if (settled) return
                     settled = true
@@ -2235,7 +2558,7 @@ export const waitForPort = async (port, timeoutMs = 120_000, signal = null) => {
             const finish = () => {
                 clearTimeout(timer)
                 signal?.removeEventListener('abort', finish)
-                resolvePromise()
+                resolvePromise(undefined)
             }
             const timer = setTimeout(finish, 100)
             signal?.addEventListener('abort', finish, { once: true })
@@ -2248,6 +2571,7 @@ export const waitForPort = async (port, timeoutMs = 120_000, signal = null) => {
 export const followLog = async ({ follow = false, json = false, color = false } = {}) => {
     const { log } = getStatePaths()
     let offset = 0
+    /** @type {string | null} */
     let fileIdentity = null
     const printNew = async () => {
         let content = ''
@@ -2263,7 +2587,7 @@ export const followLog = async ({ follow = false, json = false, color = false } 
                 await handle.close()
             }
         } catch (error) {
-            if (error?.code !== 'ENOENT') throw error
+            if (errorCode(error) !== 'ENOENT') throw error
             fileIdentity = null
             offset = 0
         }
@@ -2289,6 +2613,11 @@ export const followLog = async ({ follow = false, json = false, color = false } 
     }
 }
 
+/**
+ * @param {Registry} registry
+ * @param {string} canonical
+ * @param {string | null} worktreeId
+ */
 const allocationAtWorktreePath = async (registry, canonical, worktreeId) => {
     for (const allocation of Object.values(registry.allocations)) {
         if (
@@ -2301,6 +2630,10 @@ const allocationAtWorktreePath = async (registry, canonical, worktreeId) => {
     return null
 }
 
+/**
+ * @param {string} worktreePath
+ * @param {string | null} [worktreeId]
+ */
 export const releaseRemovedWorktree = async (worktreePath, worktreeId = null) => {
     const canonical = await canonicalizePath(worktreePath)
     if (existsSync(canonical)) return { released: false, reason: 'worktree-still-exists' }

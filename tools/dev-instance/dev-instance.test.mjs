@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import {
     chmod,
     cp,
@@ -21,6 +22,7 @@ import net from 'node:net'
 import { afterEach, jest, test } from '@jest/globals'
 import {
     currentProcessIdentity,
+    errorCode,
     holderIsLive,
     parseUnixProcessIdentity,
     portIsAvailable,
@@ -28,6 +30,20 @@ import {
     spawnManaged,
     unverifiedDevelopmentPorts,
 } from './core.mjs'
+
+/** @import {DevelopmentAllocation, ProcessHolder, Registry} from './core.mjs' */
+/** @typedef {Awaited<ReturnType<typeof createFixture>>} Fixture */
+/**
+ * @typedef {{
+ * 'dev-allocate': DevelopmentAllocation,
+ * 'dev-reallocate': DevelopmentAllocation,
+ * 'dev-status': Awaited<ReturnType<typeof import('./core.mjs').statusDevelopment>>,
+ * 'dev-list': Awaited<ReturnType<typeof import('./core.mjs').listInstances>>,
+ * 'dev-stop': {stopped: Awaited<ReturnType<typeof import('./core.mjs').stopDevelopment>>},
+ * 'dev-recover': Awaited<ReturnType<typeof import('./core.mjs').recoverRegistry>>,
+ * 'dev-release': Awaited<ReturnType<typeof import('./core.mjs').releaseDevelopment>>
+ * }} CommandResults
+ */
 
 jest.setTimeout(30_000)
 
@@ -48,12 +64,14 @@ test('process shutdown starts with supervisors and orphaned holders', () => {
 })
 
 test('occupied dev ports survive a missing listener PID lookup', async () => {
+    /** @type {Pick<DevelopmentAllocation,'bundle'|'holders'|'unverifiedPorts'>} */
     const allocation = {
         bundle: { renderer: 4200, cdp: 9222, inspector: 5858 },
         holders: [],
         unverifiedPorts: [],
     }
     const noPids = () => []
+    /** @param {number} port */
     const onlyRendererOccupied = async port => port !== allocation.bundle.renderer
     assert.deepEqual(await unverifiedDevelopmentPorts(allocation, true, noPids, onlyRendererOccupied), [
         allocation.bundle.renderer,
@@ -72,9 +90,7 @@ test('readable process identity wins over a denied existence probe', () => {
     const originalKill = process.kill
     const kill = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
         if (pid === process.pid && signal === 0) {
-            const error = new Error('permission denied')
-            error.code = 'EPERM'
-            throw error
+            throw Object.assign(new Error('permission denied'), { code: 'EPERM' })
         }
         return originalKill(pid, signal)
     })
@@ -90,9 +106,7 @@ test('spawned child identity remains readable when its existence probe is denied
     const originalKill = process.kill
     const kill = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
         if (pid !== process.pid && signal === 0) {
-            const error = new Error('permission denied')
-            error.code = 'EPERM'
-            throw error
+            throw Object.assign(new Error('permission denied'), { code: 'EPERM' })
         }
         return originalKill(pid, signal)
     })
@@ -118,8 +132,11 @@ const coreModule = new URL('./core.mjs', import.meta.url).href
 const cli = join(repositoryRoot, 'tools/dev-instance/cli.mjs')
 const mcpWrapper = join(repositoryRoot, 'tools/dev-instance/mcp-wrapper.mjs')
 const hook = join(repositoryRoot, 'tools/dev-instance/hook.mjs')
+/** @type {string[]} */
 const temporaryDirectories = []
+/** @type {import('node:child_process').ChildProcess[]} */
 const liveChildren = []
+/** @type {net.Server[]} */
 const liveServers = []
 
 afterEach(async () => {
@@ -137,6 +154,10 @@ afterEach(async () => {
     }
 })
 
+/**
+ * @param {string} cwd
+ * @param {string[]} args
+ */
 const git = (cwd, args) => {
     const result = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
     assert.equal(result.status, 0, result.stderr)
@@ -164,12 +185,22 @@ const createFixture = async ({ worktrees = 1 } = {}) => {
     return { base, main, roots, state }
 }
 
+/**
+ * @param {Fixture} fixture
+ * @param {NodeJS.ProcessEnv} [extra]
+ */
 const environmentFor = (fixture, extra = {}) => ({
     ...process.env,
     RELEASE_MAESTRO_INSTANCE_STATE_DIR: fixture.state,
     ...extra,
 })
 
+/**
+ * @param {Fixture} fixture
+ * @param {string} cwd
+ * @param {string[]} args
+ * @param {NodeJS.ProcessEnv} [extra]
+ */
 const run = (fixture, cwd, args, extra = {}) =>
     spawnSync(process.execPath, [cli, ...args], {
         cwd,
@@ -178,6 +209,14 @@ const run = (fixture, cwd, args, extra = {}) =>
         timeout: 15_000,
     })
 
+/**
+ * @template {keyof CommandResults} C
+ * @param {Fixture} fixture
+ * @param {string} cwd
+ * @param {[C, ...string[]]} args
+ * @param {NodeJS.ProcessEnv} [extra]
+ * @returns {CommandResults[C]}
+ */
 const runJson = (fixture, cwd, args, extra = {}) => {
     const result = run(fixture, cwd, args, extra)
     assert.equal(result.status, 0, result.stderr)
@@ -200,6 +239,12 @@ test('CLI and MCP errors are red when terminal color is requested', async () => 
     assert.match(wrapperError.stderr, /\u001b\[31mUsage: mcp-wrapper\.mjs .*\u001b\[0m/)
 })
 
+/**
+ * @template T
+ * @param {() => Promise<T> | T} read
+ * @param {(value: T) => unknown} predicate
+ * @param {string} message
+ */
 const waitFor = async (read, predicate, message, timeoutMs = 15_000) => {
     const deadline = Date.now() + timeoutMs
     let value
@@ -207,7 +252,7 @@ const waitFor = async (read, predicate, message, timeoutMs = 15_000) => {
         try {
             value = await read()
         } catch (error) {
-            if (error?.code !== 'ENOENT') throw error
+            if (errorCode(error) !== 'ENOENT') throw error
             await new Promise(resolve => setTimeout(resolve, 50))
             continue
         }
@@ -217,6 +262,39 @@ const waitFor = async (read, predicate, message, timeoutMs = 15_000) => {
     assert.fail(`${message}: ${JSON.stringify(value)}`)
 }
 
+/**
+ * @param {Fixture} fixture
+ * @param {string} cwd
+ * @param {NodeJS.ProcessEnv} [extra]
+ */
+const readAllocatedStatus = (fixture, cwd, extra = {}) => {
+    const status = runJson(fixture, cwd, ['dev-status', '--json'], extra)
+    assert.ok('bundle' in status, `Expected an allocation in ${cwd}, got ${status.state}`)
+    return status
+}
+
+/**
+ * @param {() => Promise<CommandResults['dev-status']>} read
+ * @param {(status: ReturnType<typeof readAllocatedStatus>) => unknown} predicate
+ * @param {string} message
+ * @param {number} [timeoutMs]
+ */
+const waitForAllocatedStatus = async (read, predicate, message, timeoutMs) => {
+    const status = await waitFor(read, value => 'bundle' in value && predicate(value), message, timeoutMs)
+    assert.ok('bundle' in status)
+    return status
+}
+
+/**
+ * @param {CommandResults['dev-list']['instances'][number]} instance
+ * @returns {instance is Extract<CommandResults['dev-list']['instances'][number], {kind: 'workflow'}> & {workflow: 'renderer-e2e'}} */
+const isRendererWorkflow = instance => instance.kind === 'workflow' && instance.workflow === 'renderer-e2e'
+
+/**
+ * @param {string} host
+ * @param {number} port
+ * @returns {Promise<net.Server>}
+ */
 const listen = (host, port) =>
     new Promise((resolve, reject) => {
         const server = net.createServer(socket => socket.destroy())
@@ -227,6 +305,7 @@ const listen = (host, port) =>
         })
     })
 
+/** @param {Fixture} fixture */
 const createFakePnpm = async (fixture, directoryName = 'bin') => {
     const bin = join(fixture.base, directoryName)
     const executable = join(bin, 'pnpm')
@@ -287,6 +366,12 @@ setTimeout(() => finish(''), delay)
     return bin
 }
 
+/**
+ * @param {Fixture} fixture
+ * @param {string} cwd
+ * @param {string} bin
+ * @param {NodeJS.ProcessEnv} [extra]
+ */
 const spawnMcp = (fixture, cwd, bin, server = 'chrome-devtools', extra = {}) => {
     const child = spawn(process.execPath, [mcpWrapper, server], {
         cwd,
@@ -301,6 +386,10 @@ const spawnMcp = (fixture, cwd, bin, server = 'chrome-devtools', extra = {}) => 
     return child
 }
 
+/**
+ * @param {import('node:child_process').ChildProcess} child
+ * @returns {Promise<{code:number | null, signal:NodeJS.Signals | null, stdout:string, stderr:string}>}
+ */
 const childResult = child =>
     new Promise(resolve => {
         let stdout = ''
@@ -346,6 +435,7 @@ require('node:net').createServer().listen(Number(process.argv.at(-1).split('=')[
 })
 `,
     )
+    /** @param {number} port */
     const launch = port => {
         const child = spawn(
             process.execPath,
@@ -364,10 +454,13 @@ require('node:net').createServer().listen(Number(process.argv.at(-1).split('=')[
         liveChildren.push(child)
         return child
     }
+    /** @type {number[]} */
     const ports = []
     for (let index = 0; index < 2; index += 1) {
         const server = await listen('127.0.0.1', 0)
-        ports.push(server.address().port)
+        const address = server.address()
+        assert.ok(address && typeof address !== 'string')
+        ports.push(address.port)
         await new Promise(resolve => server.close(resolve))
         liveServers.splice(liveServers.indexOf(server), 1)
     }
@@ -406,6 +499,11 @@ require('node:net').createServer().listen(0, '127.0.0.1', function () {
 })
 `,
     )
+    /**
+     * @param {string} cwd
+     * @param {string[]} args
+     * @param {string} name
+     */
     const launch = (cwd, args, name) => {
         const ready = join(fixture.base, name)
         const child = spawn(process.execPath, [script, ...args], {
@@ -439,6 +537,25 @@ require('node:net').createServer().listen(0, '127.0.0.1', function () {
     )
     const psBin = join(fixture.base, 'ps-bin')
     await mkdir(psBin)
+    const gitProbe = join(psBin, 'git')
+    await writeFile(
+        gitProbe,
+        `#!/bin/sh
+if [ "$3" = worktree ] && [ "$4" = list ]; then
+    echo "worktree $2"
+    kill -TERM $$
+fi
+PATH="$ORIGINAL_PATH" exec git "$@"
+`,
+        { mode: 0o755 },
+    )
+    const interrupted = runJson(fixture, fixture.main, ['dev-list', '--json'], {
+        PATH: `${psBin}:${process.env.PATH}`,
+        ORIGINAL_PATH: process.env.PATH,
+    })
+    assert.equal(interrupted.processDiscovery, 'unavailable')
+    assert.deepEqual(interrupted.unmanagedProcesses, [])
+    await rm(gitProbe)
     await writeFile(
         join(psBin, 'ps'),
         `#!/usr/bin/env node
@@ -488,15 +605,13 @@ test('make dev registers its supervisor before a stuck Nx startup and dev-stop c
     liveChildren.push(dev)
     const result = childResult(dev)
     await waitFor(() => Promise.resolve(existsSync(launched)), Boolean, 'make dev did not launch Nx')
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const status = readAllocatedStatus(fixture, fixture.main)
     assert.ok(status.holders.some(holder => holder.role === 'dev-supervisor'))
     assert.ok(status.holders.some(holder => holder.role === 'dev-renderer'))
     runJson(fixture, fixture.main, ['dev-stop'])
     await result
     assert.ok(
-        !runJson(fixture, fixture.main, ['dev-status', '--json']).holders.some(holder =>
-            holder.role.startsWith('dev-'),
-        ),
+        !readAllocatedStatus(fixture, fixture.main).holders.some(holder => holder.role.startsWith('dev-')),
     )
 })
 
@@ -511,7 +626,7 @@ test('failed or stalled process discovery preserves registered status and dev-st
     })
     liveChildren.push(dev)
     const result = childResult(dev)
-    await waitFor(
+    await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role === 'dev-renderer'),
         'dev launcher did not register',
@@ -544,7 +659,7 @@ if (fail) {
         FAKE_PS_FAIL_AT: process.platform === 'darwin' ? '2' : '1',
     }
     await writeFile(counter, '0')
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'], extra)
+    const status = readAllocatedStatus(fixture, fixture.main, extra)
     assert.equal(status.processDiscovery, 'unavailable')
     assert.ok(status.holders.some(holder => holder.role === 'dev-supervisor'))
     const started = Date.now()
@@ -626,7 +741,7 @@ test('allocator detects an IPv6-only listener', async () => {
     try {
         await listen('::1', 4200)
     } catch (error) {
-        if (error?.code === 'EADDRNOTAVAIL') return
+        if (errorCode(error) === 'EADDRNOTAVAIL') return
         throw error
     }
     const allocation = runJson(fixture, fixture.main, ['dev-allocate'])
@@ -726,7 +841,7 @@ test('loss of both registry copies cannot silently discard a live holder', async
     const fixture = await createFixture({ worktrees: 2 })
     const bin = await createFakePnpm(fixture)
     const wrapper = spawnMcp(fixture, fixture.roots[0], bin)
-    await waitFor(
+    await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.roots[0], ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.pid === wrapper.pid),
         'MCP holder did not register',
@@ -748,18 +863,55 @@ test('loss of both registry copies cannot silently discard a live holder', async
     assert.ok(runJson(fixture, fixture.roots[1], ['dev-allocate']).worktreeId)
 })
 
-test('an abandoned registry lock is recovered after its heartbeat becomes stale', async () => {
+test.each([
+    { reason: 'missing owner', owner: undefined },
+    { reason: 'invalid owner', owner: {} },
+    { reason: 'out-of-range PID', owner: { token: randomUUID(), startIdentity: 'old', pid: 2_147_483_648 } },
+    { reason: 'invalid token', owner: { token: 'stale/owner', startIdentity: 'old', pid: 2_147_483_647 } },
+])('recovers a stale registry lock ($reason)', async ({ owner }) => {
     const fixture = await createFixture()
     const lock = join(fixture.state, 'registry.lock')
     await mkdir(lock, { recursive: true })
+    if (owner) await writeFile(join(lock, 'owner.json'), JSON.stringify(owner))
     const staleAt = new Date(Date.now() - 20_000)
     await utimes(lock, staleAt, staleAt)
 
-    const allocation = runJson(fixture, fixture.main, ['dev-allocate'])
+    const allocation = runJson(fixture, fixture.main, ['dev-allocate'], {
+        RELEASE_MAESTRO_INSTANCE_LOCK_WAIT_MS: '500',
+    })
 
     assert.ok(allocation.worktreeId)
     assert.equal(existsSync(lock), false)
 })
+
+test.each(['missing', 'dead', 'live'])(
+    'resumes stale-lock recovery only after its owner exits (%s)',
+    async state => {
+        const fixture = await createFixture()
+        const lock = join(fixture.state, 'registry.lock')
+        const stale = { token: randomUUID(), pid: process.pid, startIdentity: 'old' }
+        const recovery = `${lock}.recover-${stale.token}`
+        await mkdir(lock, { recursive: true })
+        await writeFile(join(lock, 'owner.json'), JSON.stringify(stale))
+        await mkdir(recovery)
+        if (state !== 'missing') {
+            const owner = state === 'live' ? currentProcessIdentity() : stale
+            await writeFile(join(recovery, 'owner.json'), JSON.stringify({ ...owner, token: randomUUID() }))
+        }
+        const expired = new Date(Date.now() - 20_000)
+        await utimes(recovery, expired, expired)
+        const result = run(fixture, fixture.main, ['dev-allocate'], {
+            RELEASE_MAESTRO_INSTANCE_LOCK_WAIT_MS: '250',
+        })
+        if (state === 'live') {
+            assert.match(result.stderr, /LOCK_TIMEOUT/)
+            assert.ok(existsSync(lock) && existsSync(recovery))
+        } else {
+            assert.equal(result.status, 0, result.stderr)
+            assert(!existsSync(lock) && !existsSync(recovery))
+        }
+    },
+)
 
 test('invalid registry copies are quarantined without replacing allocation state', async () => {
     const fixture = await createFixture()
@@ -797,7 +949,7 @@ test('unreadable state fails without quarantining or replacing the registry', as
         await chmod(backupPath, 0o600)
     }
     assert.equal(await readFile(registryPath, 'utf8'), before)
-    assert.equal(runJson(fixture, fixture.main, ['dev-status', '--json']).worktreeId, allocation.worktreeId)
+    assert.equal(readAllocatedStatus(fixture, fixture.main).worktreeId, allocation.worktreeId)
 })
 
 test('forced release finds its allocation when the worktree manifest is missing', async () => {
@@ -815,14 +967,14 @@ test('a missing manifest recovers the live allocation from the registry', async 
     const fixture = await createFixture()
     const bin = await createFakePnpm(fixture)
     const wrapper = spawnMcp(fixture, fixture.main, bin)
-    const active = await waitFor(
+    const active = await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role.startsWith('mcp-child:')),
         'MCP holder did not register',
     )
     await rm(join(fixture.main, '.release-maestro-instance.json'))
 
-    const recovered = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const recovered = readAllocatedStatus(fixture, fixture.main)
     assert.equal(recovered.worktreeId, active.worktreeId)
     assert.equal(recovered.holders[0].pid, wrapper.pid)
     assert.equal(runJson(fixture, fixture.main, ['dev-allocate']).worktreeId, active.worktreeId)
@@ -836,7 +988,7 @@ test('a stale valid manifest ID recovers the registry allocation', async () => {
     const fixture = await createFixture()
     const bin = await createFakePnpm(fixture)
     const wrapper = spawnMcp(fixture, fixture.main, bin)
-    const active = await waitFor(
+    const active = await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role.startsWith('mcp-child:')),
         'MCP holder did not register',
@@ -846,7 +998,7 @@ test('a stale valid manifest ID recovers the registry allocation', async () => {
     manifest.worktreeId = 'stale-worktree-id'
     await writeFile(manifestPath, JSON.stringify(manifest))
 
-    const recovered = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const recovered = readAllocatedStatus(fixture, fixture.main)
     assert.equal(recovered.worktreeId, active.worktreeId)
     assert.equal(recovered.holders[0].pid, wrapper.pid)
     assert.equal(run(fixture, fixture.main, ['dev-release']).status, 1)
@@ -900,7 +1052,7 @@ test('a replacement checkout cannot adopt a live legacy allocation at the same p
     const fixture = await createFixture()
     const bin = await createFakePnpm(fixture)
     const wrapper = spawnMcp(fixture, fixture.main, bin)
-    const active = await waitFor(
+    const active = await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status =>
             status.holders?.some(holder => holder.pid === wrapper.pid) &&
@@ -965,7 +1117,7 @@ test('a corrupt manifest does not hide a live holder from dev-stop', async () =>
     const fixture = await createFixture()
     const bin = await createFakePnpm(fixture)
     const wrapper = spawnMcp(fixture, fixture.main, bin)
-    const active = await waitFor(
+    const active = await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role.startsWith('mcp-child:')),
         'MCP holder did not register',
@@ -975,7 +1127,7 @@ test('a corrupt manifest does not hide a live holder from dev-stop', async () =>
     const stopped = runJson(fixture, fixture.main, ['dev-stop'])
     assert.ok(stopped.stopped.some(holder => holder.pid === wrapper.pid))
     await childResult(wrapper)
-    const recovered = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const recovered = readAllocatedStatus(fixture, fixture.main)
     assert.equal(recovered.worktreeId, active.worktreeId)
     assert.deepEqual(recovered.holders, [])
 })
@@ -984,7 +1136,7 @@ test('a workflow reuses a live allocation when its manifest is missing', async (
     const fixture = await createFixture()
     const bin = await createFakePnpm(fixture)
     const wrapper = spawnMcp(fixture, fixture.main, bin)
-    const active = await waitFor(
+    const active = await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role.startsWith('mcp-child:')),
         'MCP holder did not register',
@@ -1000,7 +1152,7 @@ test('a workflow reuses a live allocation when its manifest is missing', async (
         'process.exit(0)',
     ])
     assert.equal(workflow.status, 0, workflow.stderr)
-    assert.equal(runJson(fixture, fixture.main, ['dev-status', '--json']).worktreeId, active.worktreeId)
+    assert.equal(readAllocatedStatus(fixture, fixture.main).worktreeId, active.worktreeId)
 
     wrapper.kill('SIGTERM')
     await childResult(wrapper)
@@ -1010,14 +1162,14 @@ test('registry recovery keeps live ownership from the last known good copy', asy
     const fixture = await createFixture()
     const bin = await createFakePnpm(fixture)
     const wrapper = spawnMcp(fixture, fixture.main, bin)
-    const active = await waitFor(
+    const active = await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role.startsWith('mcp-child:')),
         'MCP holder did not register',
     )
     await writeFile(join(fixture.state, 'registry.json'), '{broken')
 
-    const recovered = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const recovered = readAllocatedStatus(fixture, fixture.main)
     assert.equal(recovered.holders.length, 2)
     assert.equal(recovered.holders[0].id, active.holders[0].id)
     assert.equal(recovered.holders[0].pid, wrapper.pid)
@@ -1040,6 +1192,7 @@ test('registry recovery selects the valid copy with the highest generation', asy
 
     const listed = runJson(fixture, fixture.main, ['dev-list', '--json'])
 
+    assert.equal(listed.instances[0].kind, 'development')
     assert.equal(listed.instances[0].branch, 'newer-backup')
 })
 
@@ -1051,7 +1204,7 @@ test('a stale manifest generation follows the authoritative registry', async () 
     manifest.registryGeneration = 0
     manifest.bundle = { renderer: 4301, cdp: 9301, inspector: 5901 }
     await writeFile(manifestPath, JSON.stringify(manifest))
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const status = readAllocatedStatus(fixture, fixture.main)
     assert.equal(status.worktreeId, allocation.worktreeId)
     assert.deepEqual(status.bundle, allocation.bundle)
     const refreshed = JSON.parse(await readFile(manifestPath, 'utf8'))
@@ -1063,7 +1216,7 @@ test('a missed heartbeat reports degraded health while preserving a live holder'
     const fixture = await createFixture()
     const bin = await createFakePnpm(fixture)
     const wrapper = spawnMcp(fixture, fixture.main, bin)
-    const active = await waitFor(
+    const active = await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role.startsWith('mcp-child:')),
         'MCP holder did not register',
@@ -1073,7 +1226,7 @@ test('a missed heartbeat reports degraded health while preserving a live holder'
     registry.generation += 1
     registry.allocations[active.worktreeId].holders[0].heartbeatAt = '2000-01-01T00:00:00.000Z'
     await writeFile(registryPath, JSON.stringify(registry))
-    const degraded = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const degraded = readAllocatedStatus(fixture, fixture.main)
     assert.equal(degraded.health, 'degraded')
     assert.equal(degraded.holders[0].pid, wrapper.pid)
     wrapper.kill('SIGTERM')
@@ -1084,13 +1237,13 @@ test('moving a worktree keeps its identity while a new checkout at the old path 
     const fixture = await createFixture()
     const first = runJson(fixture, fixture.main, ['dev-allocate'])
     git(fixture.main, ['checkout', '-qb', 'renamed-branch'])
-    const afterBranchChange = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const afterBranchChange = readAllocatedStatus(fixture, fixture.main)
     assert.equal(afterBranchChange.worktreeId, first.worktreeId)
     assert.equal(afterBranchChange.branch, 'renamed-branch')
     const moved = join(fixture.base, 'moved')
     await rename(fixture.main, moved)
     runJson(fixture, moved, ['dev-list', '--json'])
-    const movedStatus = runJson(fixture, moved, ['dev-status', '--json'])
+    const movedStatus = readAllocatedStatus(fixture, moved)
     assert.equal(movedStatus.state, 'reserved')
     assert.deepEqual(movedStatus.bundle, first.bundle)
     const afterMove = runJson(fixture, moved, ['dev-allocate'])
@@ -1148,7 +1301,7 @@ test('a moved worktree recovers a live allocation with or without its manifest',
     const fixture = await createFixture()
     const bin = await createFakePnpm(fixture)
     const wrapper = spawnMcp(fixture, fixture.main, bin)
-    const active = await waitFor(
+    const active = await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role.startsWith('mcp-child:')),
         'MCP holder did not register',
@@ -1156,14 +1309,14 @@ test('a moved worktree recovers a live allocation with or without its manifest',
 
     const moved = join(fixture.base, 'moved')
     await rename(fixture.main, moved)
-    const withManifest = runJson(fixture, moved, ['dev-status', '--json'])
+    const withManifest = readAllocatedStatus(fixture, moved)
     assert.equal(withManifest.worktreeId, active.worktreeId)
     assert.equal(withManifest.holders[0].pid, wrapper.pid)
 
     const movedAgain = join(fixture.base, 'moved-again')
     await rename(moved, movedAgain)
     await rm(join(movedAgain, '.release-maestro-instance.json'))
-    const withoutManifest = runJson(fixture, movedAgain, ['dev-status', '--json'])
+    const withoutManifest = readAllocatedStatus(fixture, movedAgain)
     assert.equal(withoutManifest.worktreeId, active.worktreeId)
     assert.equal(withoutManifest.holders[0].pid, wrapper.pid)
     assert.equal(runJson(fixture, movedAgain, ['dev-allocate']).worktreeId, active.worktreeId)
@@ -1184,7 +1337,7 @@ test('a copied manifest cannot inspect, release, or stop another worktree alloca
         const result = run(fixture, fixture.roots[1], [command])
         assert.notEqual(result.status, 0, command)
         assert.match(result.stderr, /MANIFEST_OWNERSHIP_CONFLICT/)
-        const original = runJson(fixture, fixture.roots[0], ['dev-status', '--json'])
+        const original = readAllocatedStatus(fixture, fixture.roots[0])
         assert.equal(original.worktreeId, first.worktreeId)
         assert.equal(original.path, await realpath(fixture.roots[0]))
     }
@@ -1205,10 +1358,11 @@ test('a copied manifest cannot lend another worktree identity to a workflow', as
     liveChildren.push(workflow)
     const listed = await waitFor(
         () => Promise.resolve(runJson(fixture, fixture.roots[0], ['dev-list', '--json'])),
-        value => value.instances.some(instance => instance.workflow === 'renderer-e2e'),
+        value => value.instances.some(isRendererWorkflow),
         'workflow did not register',
     )
-    const transient = listed.instances.find(instance => instance.workflow === 'renderer-e2e')
+    const transient = listed.instances.find(isRendererWorkflow)
+    assert.ok(transient)
     assert.notEqual(transient.worktreeId, original.worktreeId)
     assert.equal(transient.path, await realpath(fixture.roots[1]))
     workflow.kill('SIGTERM')
@@ -1231,10 +1385,11 @@ test('a copied manifest cannot lend a released worktree identity to a workflow',
     liveChildren.push(workflow)
     const listed = await waitFor(
         () => Promise.resolve(runJson(fixture, fixture.roots[0], ['dev-list', '--json'])),
-        value => value.instances.some(instance => instance.workflow === 'renderer-e2e'),
+        value => value.instances.some(isRendererWorkflow),
         'workflow did not register',
     )
-    const transient = listed.instances.find(instance => instance.workflow === 'renderer-e2e')
+    const transient = listed.instances.find(isRendererWorkflow)
+    assert.ok(transient)
     assert.notEqual(transient.worktreeId, original.worktreeId)
     workflow.kill('SIGTERM')
     await childResult(workflow)
@@ -1288,7 +1443,7 @@ test('MCP wrapper resolves the worktree endpoint, propagates exit code, and clea
     const result = await childResult(child)
     assert.equal(result.code, 7, result.stderr)
     const args = JSON.parse(await readFile(capture, 'utf8'))
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const status = readAllocatedStatus(fixture, fixture.main)
     assert.ok(args.includes(`http://127.0.0.1:${status.bundle.cdp}`))
     assert.equal(status.state, 'inactive')
     assert.deepEqual(status.holders, [])
@@ -1345,7 +1500,7 @@ const timer = setInterval(() => { if (existsSync(${JSON.stringify(ready)})) { cl
         assert.equal(result.code, 0, result.stderr)
         assert.equal(existsSync(ready), true)
         const serverPort = Number(await readFile(ready, 'utf8'))
-        const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+        const status = readAllocatedStatus(fixture, fixture.main)
         await waitFor(
             () => portIsAvailable(serverPort),
             available => available,
@@ -1358,7 +1513,7 @@ const timer = setInterval(() => { if (existsSync(${JSON.stringify(ready)})) { cl
             try {
                 process.kill(pid, 'SIGKILL')
             } catch (error) {
-                if (error?.code !== 'ESRCH') throw error
+                if (errorCode(error) !== 'ESRCH') throw error
             }
         }
     }
@@ -1373,7 +1528,7 @@ test('MCP wrapper forwards signals and dev-stop leaves unrelated processes alive
     })
     const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
     liveChildren.push(unrelated)
-    await waitFor(
+    await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role.startsWith('mcp-child:')),
         'MCP holder did not register',
@@ -1399,7 +1554,7 @@ test('dev-stop lets the supervisor reap its managed processes', async () => {
         stdio: ['ignore', 'pipe', 'pipe'],
     })
     liveChildren.push(dev)
-    await waitFor(
+    await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.length === 5,
         'dev stack did not finish registering its holders',
@@ -1409,17 +1564,18 @@ test('dev-stop lets the supervisor reap its managed processes', async () => {
     const stopped = runJson(fixture, fixture.main, ['dev-stop'])
     const stopDurationMs = Date.now() - startedAt
     await childResult(dev)
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const status = readAllocatedStatus(fixture, fixture.main)
     const events = (await readFile(join(fixture.state, 'orchestration.jsonl'), 'utf8'))
         .trim()
         .split('\n')
         .map(line => JSON.parse(line))
+    /** @type {{targets: Pick<ProcessHolder,'role'>[]} | undefined} */
     const request = events.findLast(event => event.event === 'dev-stop-requested')
 
     assert.ok(stopped.stopped.some(holder => holder.role === 'dev-supervisor'))
     assert.ok(stopDurationMs < 4_000, `dev-stop took ${stopDurationMs} ms`)
     assert.deepEqual(
-        request.targets.map(holder => holder.role),
+        request?.targets.map(holder => holder.role),
         ['dev-supervisor'],
     )
     assert.equal(status.state, 'inactive')
@@ -1431,7 +1587,7 @@ test('several MCP sessions share one allocation and release-when-idle waits for 
     const bin = await createFakePnpm(fixture)
     const first = spawnMcp(fixture, fixture.main, bin)
     const second = spawnMcp(fixture, fixture.main, bin)
-    await waitFor(
+    await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status =>
             status.holders?.filter(holder => holder.role === 'mcp:chrome-devtools').length === 2 &&
@@ -1447,7 +1603,7 @@ test('several MCP sessions share one allocation and release-when-idle waits for 
     assert.equal(hookResult.status, 0, hookResult.stderr)
     first.kill('SIGTERM')
     await childResult(first)
-    const active = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const active = readAllocatedStatus(fixture, fixture.main)
     assert.equal(active.state, 'active')
     assert.equal(active.holders.length, 2)
     const forced = run(fixture, fixture.main, ['dev-release', '--force'])
@@ -1474,7 +1630,7 @@ test('Claude clear keeps an idle allocation for the continuing session', async (
         })
         assert.equal(result.status, 0, result.stderr)
     }
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const status = readAllocatedStatus(fixture, fixture.main)
     assert.equal(status.worktreeId, allocation.worktreeId)
     assert.equal(status.state, 'reserved')
 })
@@ -1564,7 +1720,7 @@ test('a moved checkout keeps its allocation during path-reuse grace', async () =
     let registry = JSON.parse(await readFile(join(fixture.state, 'registry.json'), 'utf8'))
     assert.ok(registry.allocations[original.worktreeId].missingSince)
 
-    const recovered = runJson(fixture, moved, ['dev-status', '--json'])
+    const recovered = readAllocatedStatus(fixture, moved)
     assert.equal(recovered.worktreeId, original.worktreeId)
     assert.equal(recovered.path, await realpath(moved))
     registry = JSON.parse(await readFile(join(fixture.state, 'registry.json'), 'utf8'))
@@ -1731,8 +1887,9 @@ test('configured nonzero grace keeps an inactive allocation and reports expirati
         FAKE_DELAY_MS: '20',
     })
     await childResult(wrapper)
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const status = readAllocatedStatus(fixture, fixture.main)
     assert.equal(status.state, 'inactive')
+    assert.ok(status.expiresAt && status.inactiveSince)
     assert.equal(Date.parse(status.expiresAt) - Date.parse(status.inactiveSince), 60_000)
 })
 
@@ -1814,7 +1971,7 @@ test('an MCP-only holder does not block Electron E2E', async () => {
     const fixture = await createFixture()
     const bin = await createFakePnpm(fixture)
     const wrapper = spawnMcp(fixture, fixture.main, bin)
-    await waitFor(
+    await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role === 'mcp:chrome-devtools'),
         'MCP holder did not register',
@@ -1900,12 +2057,14 @@ test('a live workflow child keeps its claim after its wrapper exits', async () =
     })
     assert.equal(result.status, 0, result.stderr)
     const listed = runJson(fixture, fixture.main, ['dev-list', '--json'])
-    assert.ok(listed.instances.some(instance => instance.id === result.stdout))
+    assert.ok(
+        listed.instances.some(instance => instance.kind === 'workflow' && instance.id === result.stdout),
+    )
     child.kill('SIGKILL')
     await childResult(child)
     const released = runJson(fixture, fixture.main, ['dev-list', '--json'])
     assert.equal(
-        released.instances.some(instance => instance.id === result.stdout),
+        released.instances.some(instance => instance.kind === 'workflow' && instance.id === result.stdout),
         false,
     )
 })
@@ -1939,7 +2098,7 @@ test('run-workflow stops descendants left behind by a successful launcher', asyn
                     process.kill(descendantPid, 0)
                     return true
                 } catch (error) {
-                    if (error?.code === 'ESRCH') return false
+                    if (errorCode(error) === 'ESRCH') return false
                     throw error
                 }
             }),
@@ -1948,6 +2107,7 @@ test('run-workflow stops descendants left behind by a successful launcher', asyn
     )
 })
 
+/** @param {Fixture} fixture */
 const createDetachedListenerLauncher = async (fixture, { restart = false } = {}) => {
     const serverPath = join(fixture.base, 'detached-listener.cjs')
     const launcherPath = join(fixture.base, 'detached-listener-launcher.cjs')
@@ -1991,15 +2151,19 @@ test('a detached workflow listener retains its claim after the wrapper and launc
         },
     )
     liveChildren.push(workflow)
+    /** @type {number | undefined} */
     let launcherPid
+    /** @type {number | undefined} */
     let listenerPid
     try {
         const started = await waitFor(
             () => Promise.resolve(runJson(fixture, fixture.main, ['dev-list', '--json'])),
-            listed => listed.instances.some(instance => instance.childHolder?.pid),
+            listed =>
+                listed.instances.some(instance => instance.kind === 'workflow' && instance.childHolder?.pid),
             'workflow launcher did not register',
         )
-        const startedTransient = started.instances.find(instance => instance.workflow === 'renderer-e2e')
+        const startedTransient = started.instances.find(isRendererWorkflow)
+        assert.ok(startedTransient?.childHolder)
         launcherPid = startedTransient.childHolder.pid
         listenerPid = Number(
             await waitFor(
@@ -2016,14 +2180,17 @@ test('a detached workflow listener retains its claim after the wrapper and launc
         const active = await waitFor(
             () => {
                 const listed = runJson(fixture, fixture.main, ['dev-list', '--json'])
-                launcherPid ??= listed.instances.find(instance => instance.workflow === 'renderer-e2e')
-                    ?.childHolder?.pid
+                launcherPid ??= listed.instances.find(isRendererWorkflow)?.childHolder?.pid
                 return Promise.resolve(listed)
             },
-            listed => listed.instances.some(instance => instance.listenerHolder?.pid),
+            listed =>
+                listed.instances.some(
+                    instance => instance.kind === 'workflow' && instance.listenerHolder?.pid,
+                ),
             'detached workflow listener was not recorded',
         )
-        const transient = active.instances.find(instance => instance.workflow === 'renderer-e2e')
+        const transient = active.instances.find(isRendererWorkflow)
+        assert.ok(transient?.childHolder && transient.listenerHolder)
         launcherPid = transient.childHolder.pid
         listenerPid = transient.listenerHolder.pid
         assert.notEqual(launcherPid, listenerPid)
@@ -2032,7 +2199,11 @@ test('a detached workflow listener retains its claim after the wrapper and launc
         await childResult(workflow)
         process.kill(launcherPid, 'SIGKILL')
         const orphaned = runJson(fixture, fixture.main, ['dev-list', '--json'])
-        assert.ok(orphaned.instances.some(instance => instance.listenerHolder?.pid === listenerPid))
+        assert.ok(
+            orphaned.instances.some(
+                instance => instance.kind === 'workflow' && instance.listenerHolder?.pid === listenerPid,
+            ),
+        )
         const duplicate = run(fixture, fixture.main, [
             'run-workflow',
             'renderer-e2e',
@@ -2047,14 +2218,14 @@ test('a detached workflow listener retains its claim after the wrapper and launc
         assert.deepEqual(runJson(fixture, fixture.roots[1], ['dev-stop']).stopped, [])
         assert.ok(
             runJson(fixture, fixture.main, ['dev-list', '--json']).instances.some(
-                instance => instance.listenerHolder?.pid === listenerPid,
+                instance => instance.kind === 'workflow' && instance.listenerHolder?.pid === listenerPid,
             ),
         )
         const stopped = runJson(fixture, fixture.main, ['dev-stop'])
         assert.ok(stopped.stopped.some(holder => holder.pid === listenerPid))
         await waitFor(
             () => Promise.resolve(runJson(fixture, fixture.main, ['dev-list', '--json'])),
-            listed => !listed.instances.some(instance => instance.workflow === 'renderer-e2e'),
+            listed => !listed.instances.some(isRendererWorkflow),
             'claim remained after dev-stop stopped the detached listener',
         )
     } finally {
@@ -2065,7 +2236,7 @@ test('a detached workflow listener retains its claim after the wrapper and launc
             try {
                 process.kill(pid, 'SIGKILL')
             } catch (error) {
-                if (error?.code !== 'ESRCH') throw error
+                if (errorCode(error) !== 'ESRCH') throw error
             }
         }
     }
@@ -2100,10 +2271,12 @@ test('an occupied transient port keeps its claim when a wrapper dies before list
         const events = (await readFile(join(fixture.state, 'orchestration.jsonl'), 'utf8'))
             .trim()
             .split('\n')
-            .map(JSON.parse)
+            .map(line => JSON.parse(line))
         assert.ok(events.some(event => event.event === 'transient-release-deferred'))
         const listed = runJson(fixture, fixture.main, ['dev-list', '--json'])
-        assert.ok(listed.instances.some(instance => instance.id === transient.id))
+        assert.ok(
+            listed.instances.some(instance => instance.kind === 'workflow' && instance.id === transient.id),
+        )
         const duplicate = run(fixture, fixture.main, [
             'run-workflow',
             'renderer-e2e',
@@ -2120,7 +2293,7 @@ test('an occupied transient port keeps its claim when a wrapper dies before list
     }
     assert.equal(
         runJson(fixture, fixture.main, ['dev-list', '--json']).instances.some(
-            instance => instance.id === transient.id,
+            instance => instance.kind === 'workflow' && instance.id === transient.id,
         ),
         false,
     )
@@ -2135,14 +2308,18 @@ test('dev-stop recovers a workflow child left running after its wrapper dies', a
         { cwd: fixture.main, env: environmentFor(fixture), stdio: ['ignore', 'pipe', 'pipe'] },
     )
     liveChildren.push(workflow)
+    /** @type {number | undefined} */
     let childPid
     try {
         const listed = await waitFor(
             () => Promise.resolve(runJson(fixture, fixture.main, ['dev-list', '--json'])),
-            value => value.instances.some(instance => instance.childHolder?.pid),
+            value =>
+                value.instances.some(instance => instance.kind === 'workflow' && instance.childHolder?.pid),
             'workflow child did not register',
         )
-        childPid = listed.instances.find(instance => instance.workflow === 'renderer-e2e').childHolder.pid
+        const transient = listed.instances.find(isRendererWorkflow)
+        assert.ok(transient?.childHolder)
+        childPid = transient.childHolder.pid
         workflow.kill('SIGKILL')
         await childResult(workflow)
 
@@ -2150,7 +2327,7 @@ test('dev-stop recovers a workflow child left running after its wrapper dies', a
         assert.ok(stopped.stopped.some(holder => holder.pid === childPid))
         await waitFor(
             () => Promise.resolve(runJson(fixture, fixture.main, ['dev-list', '--json'])),
-            value => !value.instances.some(instance => instance.workflow === 'renderer-e2e'),
+            value => !value.instances.some(isRendererWorkflow),
             'workflow claim remained after dev-stop',
         )
     } finally {
@@ -2159,7 +2336,7 @@ test('dev-stop recovers a workflow child left running after its wrapper dies', a
             try {
                 process.kill(childPid, 'SIGKILL')
             } catch (error) {
-                if (error?.code !== 'ESRCH') throw error
+                if (errorCode(error) !== 'ESRCH') throw error
             }
         }
     }
@@ -2170,17 +2347,18 @@ test('an MCP child retains its allocation after the wrapper is killed', async ()
     const fixture = await createFixture()
     const bin = await createFakePnpm(fixture)
     const wrapper = spawnMcp(fixture, fixture.main, bin)
-    const active = await waitFor(
+    const active = await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role === 'mcp-child:chrome-devtools'),
         'MCP child did not register as a holder',
         5_000,
     )
     const childHolder = active.holders.find(holder => holder.role === 'mcp-child:chrome-devtools')
+    assert.ok(childHolder)
     try {
         wrapper.kill('SIGKILL')
         await childResult(wrapper)
-        const orphaned = runJson(fixture, fixture.main, ['dev-status', '--json'])
+        const orphaned = readAllocatedStatus(fixture, fixture.main)
         assert.ok(orphaned.holders.some(holder => holder.pid === childHolder.pid))
         assert.equal(run(fixture, fixture.main, ['dev-release']).status, 1)
         assert.ok(
@@ -2193,7 +2371,7 @@ test('an MCP child retains its allocation after the wrapper is killed', async ()
         try {
             process.kill(childHolder.pid, 'SIGKILL')
         } catch (error) {
-            if (error?.code !== 'ESRCH') throw error
+            if (errorCode(error) !== 'ESRCH') throw error
         }
     }
 })
@@ -2233,16 +2411,23 @@ test('run-workflow records a replacement detached listener before its wrapper ex
         { cwd: fixture.main, env: environmentFor(fixture), stdio: ['ignore', 'pipe', 'pipe'] },
     )
     liveChildren.push(workflow)
+    /** @type {number | undefined} */
     let launcherPid
+    /** @type {number | undefined} */
     let firstListenerPid
+    /** @type {number | undefined} */
     let secondListenerPid
     try {
         const first = await waitFor(
             () => Promise.resolve(runJson(fixture, fixture.main, ['dev-list', '--json'])),
-            value => value.instances.some(instance => instance.listenerHolder?.pid),
+            value =>
+                value.instances.some(
+                    instance => instance.kind === 'workflow' && instance.listenerHolder?.pid,
+                ),
             'first workflow listener was not recorded',
         )
-        const transient = first.instances.find(instance => instance.workflow === 'renderer-e2e')
+        const transient = first.instances.find(isRendererWorkflow)
+        assert.ok(transient?.childHolder && transient.listenerHolder)
         launcherPid = transient.childHolder.pid
         firstListenerPid = transient.listenerHolder.pid
         process.kill(firstListenerPid, 'SIGKILL')
@@ -2255,7 +2440,11 @@ test('run-workflow records a replacement detached listener before its wrapper ex
         )
         await waitFor(
             () => Promise.resolve(runJson(fixture, fixture.main, ['dev-list', '--json'])),
-            value => value.instances.some(instance => instance.listenerHolder?.pid === secondListenerPid),
+            value =>
+                value.instances.some(
+                    instance =>
+                        instance.kind === 'workflow' && instance.listenerHolder?.pid === secondListenerPid,
+                ),
             'replacement workflow listener was not recorded',
         )
         workflow.kill('SIGKILL')
@@ -2263,7 +2452,8 @@ test('run-workflow records a replacement detached listener before its wrapper ex
         process.kill(launcherPid, 'SIGKILL')
         assert.ok(
             runJson(fixture, fixture.main, ['dev-list', '--json']).instances.some(
-                instance => instance.listenerHolder?.pid === secondListenerPid,
+                instance =>
+                    instance.kind === 'workflow' && instance.listenerHolder?.pid === secondListenerPid,
             ),
         )
         assert.ok(
@@ -2278,7 +2468,7 @@ test('run-workflow records a replacement detached listener before its wrapper ex
             try {
                 process.kill(pid, 'SIGKILL')
             } catch (error) {
-                if (error?.code !== 'ESRCH') throw error
+                if (errorCode(error) !== 'ESRCH') throw error
             }
         }
     }
@@ -2298,15 +2488,19 @@ test('run-workflow stops a detached listener after its launcher crashes', async 
         },
     )
     liveChildren.push(workflow)
+    /** @type {number | undefined} */
     let launcherPid
+    /** @type {number | undefined} */
     let listenerPid
     try {
         const started = await waitFor(
             () => Promise.resolve(runJson(fixture, fixture.main, ['dev-list', '--json'])),
-            listed => listed.instances.some(instance => instance.childHolder?.pid),
+            listed =>
+                listed.instances.some(instance => instance.kind === 'workflow' && instance.childHolder?.pid),
             'workflow launcher did not register',
         )
-        const transient = started.instances.find(instance => instance.workflow === 'renderer-e2e')
+        const transient = started.instances.find(isRendererWorkflow)
+        assert.ok(transient?.childHolder)
         launcherPid = transient.childHolder.pid
         listenerPid = Number(
             await waitFor(
@@ -2322,7 +2516,10 @@ test('run-workflow stops a detached listener after its launcher crashes', async 
         )
         await waitFor(
             () => Promise.resolve(runJson(fixture, fixture.main, ['dev-list', '--json'])),
-            listed => listed.instances.some(instance => instance.listenerHolder?.pid === listenerPid),
+            listed =>
+                listed.instances.some(
+                    instance => instance.kind === 'workflow' && instance.listenerHolder?.pid === listenerPid,
+                ),
             'detached workflow listener was not recorded',
         )
 
@@ -2335,9 +2532,7 @@ test('run-workflow stops a detached listener after its launcher crashes', async 
             'detached listener survived workflow cleanup',
         )
         assert.equal(
-            runJson(fixture, fixture.main, ['dev-list', '--json']).instances.some(
-                instance => instance.workflow === 'renderer-e2e',
-            ),
+            runJson(fixture, fixture.main, ['dev-list', '--json']).instances.some(isRendererWorkflow),
             false,
         )
     } finally {
@@ -2347,7 +2542,7 @@ test('run-workflow stops a detached listener after its launcher crashes', async 
             try {
                 process.kill(pid, 'SIGKILL')
             } catch (error) {
-                if (error?.code !== 'ESRCH') throw error
+                if (errorCode(error) !== 'ESRCH') throw error
             }
         }
     }
@@ -2424,7 +2619,7 @@ test('MCP wrapper exits when its child ignores termination', async () => {
         FAKE_IGNORE_SIGTERM: '1',
         FAKE_CAPTURE: capture,
     })
-    await waitFor(
+    await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role.startsWith('mcp-child:')),
         'MCP holder did not register',
@@ -2433,7 +2628,7 @@ test('MCP wrapper exits when its child ignores termination', async () => {
     wrapper.kill('SIGTERM')
     const result = await childResult(wrapper)
     assert.equal(result.code, 143)
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const status = readAllocatedStatus(fixture, fixture.main)
     assert.deepEqual(status.holders, [])
 })
 
@@ -2459,10 +2654,7 @@ test('workflow releases its claim when a child ignores termination', async () =>
     const result = await childResult(workflow)
     assert.equal(result.code, 143)
     const instances = runJson(fixture, fixture.main, ['dev-list', '--json'])
-    assert.equal(
-        instances.instances.some(instance => instance.workflow === 'renderer-e2e'),
-        false,
-    )
+    assert.equal(instances.instances.some(isRendererWorkflow), false)
 })
 
 test('wrappers exit after a signal while waiting for the registry lock', async () => {
@@ -2511,7 +2703,7 @@ test('dev runs alongside Electron E2E and a second dev supervisor reports its ow
     liveChildren.push(dev)
     let devStderr = ''
     dev.stderr.on('data', chunk => (devStderr += chunk))
-    const status = await waitFor(
+    const status = await waitForAllocatedStatus(
         () => {
             if (dev.exitCode !== null || dev.signalCode !== null) assert.fail(devStderr)
             return Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json']))
@@ -2580,7 +2772,7 @@ test('run-dev waits for an owned renderer listener after an early connection clo
     })
     liveChildren.push(dev)
     try {
-        await waitFor(
+        await waitForAllocatedStatus(
             () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
             status => status.holders?.filter(holder => holder.role === 'dev-electron').length === 2,
             'dev stack did not recover after the first renderer listener closed',
@@ -2623,7 +2815,7 @@ test('run-dev latches cancellation while waiting for the renderer', async () => 
         stdio: ['ignore', 'pipe', 'pipe'],
     })
     liveChildren.push(dev)
-    await waitFor(
+    await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.some(holder => holder.role === 'dev-renderer'),
         'renderer holder did not register',
@@ -2655,7 +2847,7 @@ test('run-dev escalates cancellation after both launchers are ready', async () =
         stdio: ['ignore', 'pipe', 'pipe'],
     })
     liveChildren.push(dev)
-    await waitFor(
+    await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
         status => status.holders?.filter(holder => holder.role === 'dev-electron').length === 2,
         'Electron listeners did not register',
@@ -2714,7 +2906,7 @@ if (existsSync(process.env.FAKE_READY_PROBED_PATH) && !existsSync(process.env.FA
     liveChildren.push(dev)
     let stderr = ''
     dev.stderr.on('data', chunk => (stderr += chunk))
-    await waitFor(
+    await waitForAllocatedStatus(
         () => {
             if (dev.exitCode !== null || dev.signalCode !== null) assert.fail(stderr)
             return Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json']))
@@ -2726,6 +2918,41 @@ if (existsSync(process.env.FAKE_READY_PROBED_PATH) && !existsSync(process.env.FA
     assert.equal(existsSync(marker), true)
     dev.kill('SIGTERM')
     await childResult(dev)
+})
+
+test('an interrupted listener probe cannot keep a free workflow port reserved', async () => {
+    if (process.platform !== 'linux') return
+    const fixture = await createFixture()
+    await writeFile(join(fixture.base, 'lsof'), '#!/bin/sh\necho p2147483647\nkill -TERM $$\n', {
+        mode: 0o755,
+    })
+    const result = run(
+        fixture,
+        fixture.main,
+        ['run-workflow', 'renderer-e2e', '--', process.execPath, '-e', 'setTimeout(() => {}, 250)'],
+        { PATH: `${fixture.base}:${process.env.PATH}` },
+    )
+    assert.equal(result.status, 0, result.stderr)
+    /** @type {Registry} */
+    const registry = JSON.parse(await readFile(join(fixture.state, 'registry.json'), 'utf8'))
+    assert.deepEqual(registry.transients, {})
+})
+
+test('run-workflow releases the transient claim when its command cannot start', async () => {
+    const fixture = await createFixture()
+    const result = run(fixture, fixture.main, [
+        'run-workflow',
+        'renderer-e2e',
+        '--',
+        join(fixture.base, 'missing-command'),
+    ])
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /ENOENT/)
+    assert.doesNotMatch(result.stderr, /Unhandled 'error' event/)
+    // Inspect the persisted registry before another command can reconcile a leaked claim.
+    /** @type {Registry} */
+    const registry = JSON.parse(await readFile(join(fixture.state, 'registry.json'), 'utf8'))
+    assert.deepEqual(registry.transients, {})
 })
 
 test('run-dev reports a missing renderer launcher through its cleanup path', async () => {
@@ -2754,7 +2981,7 @@ test('an orphaned live listener remains an owner and dev-stop terminates it', as
     liveChildren.push(dev)
     let devStderr = ''
     dev.stderr.on('data', chunk => (devStderr += chunk))
-    const active = await waitFor(
+    const active = await waitForAllocatedStatus(
         () => {
             if (dev.exitCode !== null || dev.signalCode !== null) assert.fail(devStderr)
             return Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json']))
@@ -2770,7 +2997,7 @@ test('an orphaned live listener remains an owner and dev-stop terminates it', as
 
     dev.kill('SIGKILL')
     await childResult(dev)
-    const orphaned = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const orphaned = readAllocatedStatus(fixture, fixture.main)
     assert.ok(orphaned.holders.some(holder => holder.id === electronListener.id))
 
     const stopped = runJson(fixture, fixture.main, ['dev-stop'])
@@ -2821,7 +3048,7 @@ if (process.argv.includes('maestro-renderer')) {
     liveChildren.push(dev)
     const devResult = childResult(dev)
     try {
-        const active = await waitFor(
+        const active = await waitForAllocatedStatus(
             () => Promise.resolve(runJson(fixture, fixture.main, ['dev-status', '--json'])),
             status =>
                 status.holders?.filter(holder => holder.role === 'dev-renderer').length === 2 &&
@@ -2836,7 +3063,7 @@ if (process.argv.includes('maestro-renderer')) {
         await writeFile(finishRenderer, '')
         const result = await devResult
         assert.equal(result.code, 0, result.stderr)
-        const orphaned = runJson(fixture, fixture.main, ['dev-status', '--json'])
+        const orphaned = readAllocatedStatus(fixture, fixture.main)
         assert.ok(orphaned.holders.some(holder => holder.id === listener.id))
         const e2e = run(fixture, fixture.main, [
             'run-workflow',
@@ -2848,9 +3075,7 @@ if (process.argv.includes('maestro-renderer')) {
         ])
         assert.equal(e2e.status, 0, e2e.stderr)
         assert.ok(
-            runJson(fixture, fixture.main, ['dev-status', '--json']).holders.some(
-                holder => holder.id === listener.id,
-            ),
+            readAllocatedStatus(fixture, fixture.main).holders.some(holder => holder.id === listener.id),
         )
         assert.ok(
             runJson(fixture, fixture.main, ['dev-stop']).stopped.some(holder => holder.pid === listener.pid),
@@ -2868,7 +3093,7 @@ if (process.argv.includes('maestro-renderer')) {
             try {
                 process.kill(pid, 'SIGKILL')
             } catch (error) {
-                if (error?.code !== 'ESRCH') throw error
+                if (errorCode(error) !== 'ESRCH') throw error
             }
         }
     }
@@ -2887,7 +3112,7 @@ test('active worktrees cannot share a canonical app-data directory', async () =>
     const first = spawnMcp(fixture, fixture.roots[0], bin, 'chrome-devtools', {
         RELEASE_MAESTRO_APP_DATA_DIR: shared,
     })
-    const firstStatus = await waitFor(
+    const firstStatus = await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.roots[0], ['dev-status', '--json'])),
         status => status.state === 'active',
         'first worktree did not become active',
@@ -2925,7 +3150,7 @@ test('dead or reused PIDs are reconciled without killing a live unrelated proces
     })
     registry.allocations[allocation.worktreeId].wasActive = true
     await writeFile(registryPath, JSON.stringify(registry))
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const status = readAllocatedStatus(fixture, fixture.main)
     assert.deepEqual(status.holders, [])
     assert.equal(unrelated.exitCode, null)
 })
@@ -2953,7 +3178,7 @@ test('unverified dev listener blocks dev cleanup until the port is free', async 
         await writeFile(path, JSON.stringify(registry))
     }
 
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const status = readAllocatedStatus(fixture, fixture.main)
     assert.equal(status.state, 'unverified-listener')
     assert.equal(status.health, 'degraded')
     assert.deepEqual(status.unverifiedListeners, [{ port: allocation.bundle.renderer, pids: [process.pid] }])
@@ -3018,7 +3243,7 @@ test('a surviving MCP holder does not hide an unverified dev listener', async ()
         await writeFile(path, JSON.stringify(registry))
     }
 
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const status = readAllocatedStatus(fixture, fixture.main)
     assert.equal(status.state, 'active')
     assert.equal(status.health, 'degraded')
     assert.equal(status.holders.length, 1)
@@ -3032,7 +3257,7 @@ test('a surviving MCP holder does not hide an unverified dev listener', async ()
         'process.exit(0)',
     ])
     assert.equal(e2e.status, 0, e2e.stderr)
-    assert.equal(runJson(fixture, fixture.main, ['dev-status', '--json']).health, 'degraded')
+    assert.equal(readAllocatedStatus(fixture, fixture.main).health, 'degraded')
 })
 
 test('a later unrelated listener does not block reallocation after a clean dev stop', async () => {
@@ -3059,7 +3284,7 @@ test('a later unrelated listener does not block reallocation after a clean dev s
     assert.equal(runJson(fixture, fixture.main, ['dev-status', '--json']).state, 'inactive')
     await listen('127.0.0.1', allocation.bundle.renderer)
 
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const status = readAllocatedStatus(fixture, fixture.main)
     assert.equal(status.state, 'inactive')
     assert.equal(status.unverifiedListeners, undefined)
     const replacement = runJson(fixture, fixture.main, ['dev-reallocate'])
@@ -3074,7 +3299,7 @@ test('logs redact sensitive query values, rotate, and render through dev-log', a
         RELEASE_MAESTRO_APP_DATA_DIR: shared,
         RELEASE_MAESTRO_INSTANCE_LOG_LIMIT_BYTES: '400',
     })
-    await waitFor(
+    await waitForAllocatedStatus(
         () => Promise.resolve(runJson(fixture, fixture.roots[0], ['dev-status', '--json'])),
         status => status.state === 'active',
         'first holder did not register',
@@ -3203,6 +3428,6 @@ test('a timed-out hook leaves the session usable', async () => {
     })
     assert.equal(result.status, 0, result.stderr)
     await rm(lock, { recursive: true })
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
+    const status = readAllocatedStatus(fixture, fixture.main)
     assert.equal(status.worktreeId, allocation.worktreeId)
 })

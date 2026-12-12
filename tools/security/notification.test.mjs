@@ -6,10 +6,12 @@ import { delimiter, join } from 'node:path'
 import { test } from '@jest/globals'
 import { parse } from 'yaml'
 
+/** @type {{ jobs: {notify: { steps: {run?: string}[] }} }} */
 const workflow = parse(
     readFileSync(new URL('../../.github/workflows/security-notify.yml', import.meta.url), 'utf8'),
 )
-const script = workflow.jobs.notify.steps.find(step => step.run).run
+const script = workflow.jobs.notify.steps.find(step => step.run)?.run
+assert(script)
 
 for (const event of [
     null,
@@ -48,6 +50,7 @@ fs.writeFileSync(process.env.CAPTURE_PATH, fs.readFileSync(payload));
                 '#!/usr/bin/env node\nprocess.stderr.write("jq is not installed"); process.exit(127);\n',
             )
             chmodSync(jq, 0o755)
+            /** @type {NodeJS.ProcessEnv} */
             const env = {
                 ...process.env,
                 PATH: `${directory}${delimiter}${process.env.PATH}`,
@@ -74,7 +77,7 @@ fs.writeFileSync(process.env.CAPTURE_PATH, fs.readFileSync(payload));
                 event: env.EVENT_NAME,
                 workflow_run: event ? projected : null,
             })
-            assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /event delivered/)
+            assert.match(readFileSync(join(directory, 'summary.md'), 'utf8'), /event delivered/)
         } finally {
             rmSync(directory, { recursive: true, force: true })
         }

@@ -1,10 +1,21 @@
+/** @import { Finding } from './scan-types.mjs' */
+/** @import { Group, NpmOutcome, AppliedFix, RemediationReport } from './remediation-types.mjs' */
+/** @typedef {(command: string, args: string[], options?: {allowed?: number[]; includeStderr?: boolean}) => string} RunCommand */
+/** @typedef {(url: string, body?: unknown) => Promise<unknown>} FetchJson */
+/** @typedef {Map<string, Buffer>} InputSnapshot */
+
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { parse, parseAllDocuments, parseDocument } from 'yaml'
+import { z } from 'zod'
+import { parse, parseDocument } from 'yaml'
+import { errorMessage, hasMessage } from './errors.mjs'
+import { findingsReport } from './scan-report.mjs'
 import { planNodeSecurityUpdate } from '../node-runtime.mjs'
 import {
+    advisorySchema,
+    registrySchema,
     applyFirstEligibleFix,
     applyVerifiedFix,
     currentPrContainsMain,
@@ -14,6 +25,7 @@ import {
     isStableVersion,
     lockVersions,
     npmFindings,
+    parseLockedPackages,
     pnpmVerdict,
     RejectedFix,
     remediationBody,
@@ -29,18 +41,23 @@ const exceptionsPath = 'tools/security/exceptions.json'
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
 // Runs a command synchronously. Structured output callers read stdout; scanner diagnostics need stderr too.
+/**
+ * @param {string} cwd
+ * @returns {RunCommand}
+ */
 const runIn =
     cwd =>
     (command, args, { allowed = [0], includeStderr = false } = {}) => {
         const result = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 })
         if (result.error) throw result.error
         const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim()
-        if (!allowed.includes(result.status))
+        if (result.status === null || !allowed.includes(result.status))
             throw new Error(`${command} failed (${result.status}): ${output}`)
         return includeStderr ? output : result.stdout
     }
 
 // GETs JSON, or POSTs `body` as JSON when one is given.
+/** @type {FetchJson} */
 const request = async (url, body) => {
     const response = await fetch(url, {
         signal: AbortSignal.timeout(30_000),
@@ -52,20 +69,18 @@ const request = async (url, body) => {
     return response.json()
 }
 
+/** @param {string} path */
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
-
-// pnpm-lock.yaml can hold several YAML documents, so parse all of them.
-const documents = source =>
-    parseAllDocuments(source).map(document => {
-        if (document.errors.length) throw document.errors[0]
-        return document.toJS()
-    })
 
 // Plans (`plan`) or applies (`apply`) verified npm fixes and official Node security updates, one package group at a time, then
 // writes dist/security/remediation.json and remediation-pr.md. In apply mode, a failed package restores the
 // inputs from before its own attempt, and a failure that aborts the run restores the inputs it started from.
 //
 // The command, registry, and clock seams let tests drive the orchestration in a temporary checkout.
+/**
+ * @param {string | undefined} mode
+ * @param {{root?: string; run?: RunCommand; fetchJson?: FetchJson; now?: Date; log?: (message: string) => void}} [options]
+ */
 export const remediate = async (
     mode,
     {
@@ -76,17 +91,31 @@ export const remediate = async (
         log = console.log,
     } = {},
 ) => {
-    if (!['plan', 'apply'].includes(mode)) throw new Error('Usage: remediate.mjs plan|apply')
+    if (mode !== 'plan' && mode !== 'apply') throw new Error('Usage: remediate.mjs plan|apply')
 
     const output = join(root, 'dist/security')
-    const read = (path, encoding) => readFileSync(join(root, path), encoding)
+    /** @param {string} path */
+    const readText = path => readFileSync(join(root, path), 'utf8')
+    /** @param {string} path */
+    const read = path => readFileSync(join(root, path))
+    /** @param {InputSnapshot} inputs */
     const restore = inputs => {
         for (const [file, bytes] of inputs) writeFileSync(join(root, file), bytes)
     }
     const snapshot = () => new Map(dependencyInputs.map(path => [path, read(path)]))
     // Removes the allowances, patch files and tests that only the unregistered patches owned. Each
     // rollback snapshot first records their bytes, so restoring it brings them back.
+    /**
+     * @param {string[]} replaced
+     * @param {string} workspaceBefore
+     * @param {string} workspaceAfter
+     * @param {InputSnapshot[]} snapshots
+     */
     const removePatchArtifacts = (replaced, workspaceBefore, workspaceAfter, snapshots) => {
+        /**
+         * @param {string} source
+         * @returns {Record<string,string>}
+         */
         const registrations = source => parse(source)?.patchedDependencies ?? {}
         const cleanup = withoutPatchArtifacts(
             existsSync(join(root, exceptionsPath)) ? json(join(root, exceptionsPath)) : [],
@@ -104,7 +133,12 @@ export const remediate = async (
         for (const file of cleanup.files) rmSync(join(root, file), { force: true })
         return cleanup
     }
-    const lockedVersions = name => lockVersions(documents(read('pnpm-lock.yaml', 'utf8')), name)
+    /** @param {string} name */
+    const lockedVersions = name => lockVersions(parseLockedPackages(readText('pnpm-lock.yaml')), name)
+    /**
+     * @param {string} path
+     * @param {...string} args
+     */
     const gh = (path, ...args) => run('gh', ['api', ...args, `repos/${process.env.GH_REPO}/${path}`])
     // A new run or a rollback invalidates reports describing the previous dependency inputs.
     const discardReports = () => {
@@ -112,21 +146,22 @@ export const remediate = async (
             rmSync(join(output, file), { force: true })
     }
 
+    /** @returns {Finding[]} */
     const scan = () => {
         let diagnostics = ''
         try {
-            // Exit 1 can mean findings or a scanner failure. Only a valid report establishes completion.
+            // Exit 1 can mean findings or a failure before the CLI clears its previous report.
+            const reportPath = join(output, 'findings.json')
+            rmSync(reportPath, { force: true })
             diagnostics = run(process.execPath, ['tools/security/cli.mjs', 'scan'], {
                 allowed: [0, 1],
                 includeStderr: true,
             })
-            const findings = json(join(output, 'findings.json'))
-            if (!Array.isArray(findings)) throw new Error('Scanner findings report must be an array')
-            return findings
+            return findingsReport.parse(json(reportPath))
         } catch (error) {
             discardReports()
             throw new Error(
-                `Security scan failed: ${error.message}${diagnostics ? `\n${diagnostics}` : ''}`,
+                `Security scan failed: ${errorMessage(error)}${diagnostics ? `\n${diagnostics}` : ''}`,
                 {
                     cause: error,
                 },
@@ -136,14 +171,28 @@ export const remediate = async (
 
     // A version is safe when OSV knows no active (non-withdrawn) advisory for it.
     // A paginated response means the list is incomplete, so it never counts as safe.
+    /**
+     * @param {string} name
+     * @param {string} version
+     */
     const safeVersion = async (name, version) => {
         const response = await fetchJson('https://api.osv.dev/v1/query', {
             package: { name, ecosystem: 'npm' },
             version,
         })
-        if (response.vulns !== undefined && !Array.isArray(response.vulns))
-            throw new Error('Invalid OSV response')
-        return !response.next_page_token && !(response.vulns ?? []).some(v => !v.withdrawn)
+        const parsed = z
+            .strictObject({
+                next_page_token: z.string().optional(),
+                vulns: z.array(advisorySchema).optional(),
+            })
+            .safeParse(response)
+        if (!parsed.success) throw new Error('Invalid OSV response')
+        return (
+            !parsed.data.next_page_token &&
+            (parsed.data.vulns ?? []).every(
+                v => v.withdrawn !== undefined && Date.parse(v.withdrawn) <= now.getTime(),
+            )
+        )
     }
 
     // --- Preflight and baseline ---
@@ -153,16 +202,17 @@ export const remediate = async (
         throw new Error('Commit dependency input changes before applying remediation')
     run('make', ['dependency-policy-check'])
 
-    const config = parseDocument(read('pnpm-workspace.yaml', 'utf8'))
+    const config = parseDocument(readText('pnpm-workspace.yaml'))
     if (config.errors.length) throw config.errors[0]
     const age = config.get('minimumReleaseAge')
-    if (!Number.isFinite(age) || age < 0)
+    if (typeof age !== 'number' || !Number.isFinite(age) || age < 0)
         throw new Error('pnpm-workspace.yaml needs a non-negative minimumReleaseAge in minutes')
 
     const originalInputs = snapshot()
     const originalFindings = scan()
     // Each verified fix replaces `currentFindings`, so later groups are judged against the updated inputs.
     let currentFindings = originalFindings
+    /** @type {RemediationReport} */
     const report = {
         mode,
         packages: [],
@@ -172,6 +222,7 @@ export const remediate = async (
     // --- Open Dependabot PRs ---
 
     // Read only Dependabot PRs. Never execute code or install packages from a PR branch.
+    /** @type {{headRefOid: string; url: string}[]} */
     const dependabotPrs = process.env.SECURITY_DEPENDABOT_PRS ? json(process.env.SECURITY_DEPENDABOT_PRS) : []
     const mainRevision = run('git', ['rev-parse', 'HEAD']).trim()
     const dependabotLocks = dependabotPrs
@@ -179,7 +230,7 @@ export const remediate = async (
         .map(pr => ({
             ...pr,
             // The raw media type still returns lockfiles above the 1 MB JSON contents limit.
-            documents: documents(
+            documents: parseLockedPackages(
                 gh(
                     `contents/pnpm-lock.yaml?ref=${pr.headRefOid}`,
                     '-H',
@@ -189,6 +240,7 @@ export const remediate = async (
         }))
 
     // A PR covers a group when its lockfile drops every vulnerable version and every version it locks is safe.
+    /** @param {Group} group */
     const coveringPr = async group => {
         for (const pr of dependabotLocks) {
             const versions = lockVersions(pr.documents, group.name)
@@ -203,15 +255,21 @@ export const remediate = async (
 
     // --- Fix strategies, each verified by applyVerifiedFix ---
 
+    /** @param {string[]} args */
     const pnpm = args => {
         try {
             run('pnpm', args)
         } catch (error) {
+            if (!hasMessage(error)) throw error
             throw pnpmVerdict(error)
         }
     }
 
     // Lets pnpm move the package within its existing ranges, without touching package.json.
+    /**
+     * @param {Group} group
+     * @param {string} target
+     */
     const updateLockfile = (group, target) => {
         const locked = lockedVersions(group.name)
         pnpm([
@@ -234,10 +292,14 @@ export const remediate = async (
     }
 
     // Pins the vulnerable versions to `target` through pnpm-workspace.yaml overrides.
+    /**
+     * @param {Group} group
+     * @param {string} target
+     */
     const overrideVersions = (group, target) => {
         writeFileSync(
             join(root, 'pnpm-workspace.yaml'),
-            scopedOverrides(read('pnpm-workspace.yaml', 'utf8'), group, target),
+            scopedOverrides(readText('pnpm-workspace.yaml'), group, target),
         )
         pnpm(['install', '--lockfile-only', '--no-frozen-lockfile', '--ignore-scripts'])
     }
@@ -247,7 +309,7 @@ export const remediate = async (
         try {
             run('make', ['dependency-policy-check'])
         } catch (error) {
-            throw new RejectedFix(error.message)
+            throw new RejectedFix(errorMessage(error))
         }
     }
 
@@ -255,6 +317,11 @@ export const remediate = async (
 
     // Returns the group's outcome. Throws only for failures that leave the outcome unknown, such as a failed
     // network lookup, a scanner crash, or a pnpm network error.
+    /**
+     * @param {Group} group
+     * @param {InputSnapshot} before
+     * @returns {Promise<Omit<NpmOutcome,'name'>>}
+     */
     const remediateGroup = async (group, before) => {
         if (!currentFindings.some(finding => targetsGroup(finding, group)))
             return { status: 'fixed', reason: 'Verified by the full scan', method: 'earlier fix in this run' }
@@ -270,25 +337,36 @@ export const remediate = async (
             }
 
         const advisories = await Promise.all(
-            group.ids.map(id => fetchJson(`https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`)),
+            group.ids.map(async id => {
+                const advisory = advisorySchema.parse(
+                    await fetchJson(`https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`),
+                )
+                if (advisory.id !== id)
+                    throw new Error(`Expected OSV advisory ${id}, received ${advisory.id}`)
+                return advisory
+            }),
         )
-        const registry = await fetchJson(`https://registry.npmjs.org/${encodeURIComponent(group.name)}`)
+        const registry = registrySchema.parse(
+            await fetchJson(`https://registry.npmjs.org/${encodeURIComponent(group.name)}`),
+        )
         const candidates = eligibleVersions(group, advisories, registry, age, now)
 
         // The last rejection explains why no candidate was used.
         let unresolvedReason = 'No eligible published fix; retry daily.'
         const result = await applyFirstEligibleFix(candidates, {
             isSafe: target => safeVersion(group.name, target),
-            apply: target => {
+            apply: /** @returns {AppliedFix | {planned: true}} */ target => {
                 log(`ATTEMPT ${group.name}@${target}`)
-                if (mode === 'plan') return {}
+                if (mode === 'plan') return { planned: true }
                 // Each strategy starts from restored inputs, so each one unregisters the replaced patches and
                 // removes what they owned: the allowance, the patch file and its regression tests. Every scan
                 // then verifies that nothing they owned lingers.
+                /** @type {string[]} */
                 let removed = []
+                /** @type {{allowances: string[]; files: string[]}} */
                 let artifacts = { allowances: [], files: [] }
                 const unregisterPatches = () => {
-                    const source = read('pnpm-workspace.yaml', 'utf8')
+                    const source = readText('pnpm-workspace.yaml')
                     const result = withoutPatches(source, group)
                     removed = result.removed
                     if (!removed.length) return
@@ -333,10 +411,10 @@ export const remediate = async (
         })
         if (!result) return { status: 'unresolved', reason: unresolvedReason }
 
-        const { findings: after, ...applied } = result
-        if (mode === 'plan')
-            return { status: 'planned', reason: `Eligible fix: ${applied.target}`, ...applied }
-        currentFindings = after
+        if ('planned' in result)
+            return { status: 'planned', reason: `Eligible fix: ${result.target}`, target: result.target }
+        const { findings, ...applied } = result
+        currentFindings = findings
         return { status: 'fixed', reason: 'Verified by the full scan', ...applied }
     }
 
@@ -345,13 +423,14 @@ export const remediate = async (
     try {
         for (const group of npmFindings(originalFindings)) {
             const before = snapshot()
+            /** @type {Omit<NpmOutcome,'name'>} */
             let outcome
             try {
                 outcome = await remediateGroup(group, before)
             } catch (error) {
                 // The publisher keeps an existing remediation branch when any group failed.
                 restore(before)
-                outcome = { status: 'failed', reason: error.message }
+                outcome = { status: 'failed', reason: errorMessage(error) }
             }
             report.packages.push({ ...group, ...outcome })
         }
@@ -359,11 +438,13 @@ export const remediate = async (
         // Leave reports describing the final inputs, and re-verify every fix against them.
         if (mode === 'apply') {
             const finalFindings = scan()
-            const fixed = report.packages.filter(item => item.status === 'fixed')
+            const fixed = report.packages
+                .filter(item => 'ids' in item)
+                .filter(item => item.status === 'fixed')
             if (fixed.some(item => !verifiedRemediation(originalFindings, finalFindings, item)))
                 throw new Error('The final scan invalidated remediation')
 
-            const finalLock = documents(read('pnpm-lock.yaml', 'utf8'))
+            const finalLock = parseLockedPackages(readText('pnpm-lock.yaml'))
             for (const item of fixed) item.resolvedVersions = lockVersions(finalLock, item.name)
             report.removedAllowances = fixed.flatMap(item => item.removedAllowances ?? [])
             report.removedFiles = fixed.flatMap(item => item.removedFiles ?? []).sort()
@@ -380,7 +461,7 @@ export const remediate = async (
             ])
             const runtime = planNodeSecurityUpdate(
                 manifest.engines?.node,
-                read('.node-version', 'utf8').trim(),
+                readText('.node-version').trim(),
                 releases,
                 schedule,
                 now,
@@ -391,17 +472,17 @@ export const remediate = async (
                 writeFileSync(join(root, '.node-version'), runtime.pin + '\n')
                 run('make', ['dependency-policy-check'])
             }
-            report.packages.push(
-                ...runtime.packages.map(item => ({
+            for (const item of runtime.packages) {
+                report.packages.push({
                     ...item,
                     ecosystem: 'Node.js',
                     status: mode === 'plan' && item.status === 'fixed' ? 'planned' : item.status,
                     reason: `Official LTS security release: ${item.target}`,
-                })),
-            )
+                })
+            }
         } catch (error) {
             if (mode === 'apply') restore(beforeRuntime)
-            report.packages.push({ name: 'Node.js runtime', status: 'failed', reason: error.message })
+            report.packages.push({ name: 'Node.js runtime', status: 'failed', reason: errorMessage(error) })
         }
 
         // --- Reports ---
@@ -416,6 +497,10 @@ export const remediate = async (
         try {
             if (mode === 'apply') {
                 restore(originalInputs)
+                if (!hasMessage(error))
+                    throw new Error(`${String(error)}; all dependency changes were restored`, {
+                        cause: error,
+                    })
                 error.message = `${error.message}; all dependency changes were restored`
             }
         } finally {

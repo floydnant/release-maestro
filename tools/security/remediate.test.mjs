@@ -9,6 +9,7 @@ import { remediationInputs } from '../fixtures/security-remediation.mjs'
 import { nodeRuntimeFixture } from '../fixtures/node-runtime.mjs'
 import { remediate } from './remediate.mjs'
 
+/** @param {string[]} packages */
 const lockfile = packages =>
     `lockfileVersion: '9.0'\n\npackages:\n${packages.map(p => `  ${p}: {}\n`).join('')}`
 const vulnerable = {
@@ -16,6 +17,7 @@ const vulnerable = {
     'transitive@1.0.0': 'GHSA-transitive',
     'playwright-core@1.64.0-alpha-1789764292000': 'GHSA-playwright',
 }
+/** @type {string[]} */
 const checkouts = []
 afterEach(() => {
     for (const root of checkouts.splice(0)) rmSync(root, { recursive: true, force: true })
@@ -25,6 +27,7 @@ afterEach(() => {
 // Groups run in name order. `update` maps lockfile entries that `pnpm update` replaces; `pnpm install` applies
 // overrides. `failUpdate` and `failInstall` give pnpm errors. `failScans` lists the scans (counted from 1)
 // that crash.
+/** @param {{failScans?: number[]; failUpdate?: string; failInstall?: string; failRegistry?: boolean; runtimeUpdate?: boolean; failRuntime?: boolean; workspace?: string; packages?: string[]; update?: Record<string,string>}} [options] */
 const checkout = ({
     failScans = [],
     failUpdate,
@@ -50,12 +53,14 @@ const checkout = ({
         'pnpm-lock.yaml': lockfile(packages),
     }
     for (const [path, contents] of Object.entries(files)) writeFileSync(join(root, path), contents)
+    /** @param {Record<string,string>} replacements */
     const rewriteLock = replacements => {
         let lock = readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8')
         for (const [from, to] of Object.entries(replacements)) lock = lock.replace(`${from}:`, `${to}:`)
         writeFileSync(join(root, 'pnpm-lock.yaml'), lock)
     }
     let scans = 0
+    /** @type {import('./remediate.mjs').RunCommand} */
     const run = (command, args) => {
         if (command === process.execPath) {
             scans += 1
@@ -89,6 +94,7 @@ const checkout = ({
         return ''
     }
     const { advisories, registry, now } = remediationInputs()
+    /** @param {string} url */
     const fetchJson = async url => {
         const { hostname, pathname } = new URL(url)
         if (hostname === 'nodejs.org' || hostname === 'raw.githubusercontent.com') {
@@ -120,7 +126,12 @@ const patchArtifacts = [
     'tools/security-patches/other.test.mjs',
 ]
 // Adds patch-bound allowances for parser@1.0.0 and other@2.0.0, with their patch files and tests.
+/** @param {ReturnType<typeof checkout>} repository */
 const withPatchArtifacts = repository => {
+    /**
+     * @param {string} name
+     * @param {string} version
+     */
     const allowance = (name, version) => ({
         ecosystem: 'npm',
         name,
@@ -140,6 +151,7 @@ const withPatchArtifacts = repository => {
     )
     return repository
 }
+/** @param {Awaited<ReturnType<typeof remediate>>} report */
 const byName = report => Object.fromEntries(report.packages.map(item => [item.name, item]))
 const reportFiles = ['remediation.json', 'remediation-pr.md', 'findings.json', 'osv.json']
 
@@ -147,6 +159,11 @@ test.each([
     ['missing', null],
     ['invalid', 'invalid JSON'],
     ['non-array', '{}'],
+    ['missing finding fields', '[{}]'],
+    ...['ecosystem', 'name', 'version', 'id'].map(field => [
+        `blank ${field}`,
+        JSON.stringify([{ ...remediationInputs().findings[0], [field]: ' ' }]),
+    ]),
 ])(
     'a scanner report that is %s includes the command stdout and stderr in the failure',
     async (_reportState, contents) => {
@@ -187,7 +204,9 @@ process.exitCode = 1
         }
 
         await assert.rejects(remediate('apply', { ...options, run: undefined }), error => {
+            assert(error instanceof Error)
             assert.match(error.message, /Scanner diagnostic on stdout/)
+            assert(error instanceof Error)
             assert.match(error.message, /Scanner connection failed on stderr/)
             return true
         })
@@ -216,9 +235,10 @@ test('an installed prerelease stays unresolved without blocking a stable fix or 
     const { options, report } = checkout()
     const packages = byName(await remediate('apply', options))
     assert.equal(packages.parser.status, 'fixed')
+    assert('ids' in packages.parser)
     assert.deepEqual(packages.parser.resolvedVersions, ['1.1.0'])
     assert.equal(packages['playwright-core'].status, 'unresolved')
-    assert.match(packages['playwright-core'].reason, /prerelease 1\.64\.0-alpha/)
+    assert.match(packages['playwright-core'].reason ?? '', /prerelease 1\.64\.0-alpha/)
     assert.match(report(), /playwright-core/)
 })
 
@@ -226,6 +246,20 @@ test('a final scanner failure restores every dependency input after an applied f
     // Scans: initial, after the update, then the final verification.
     const { root, assertInputsRestored, options } = checkout({ failScans: [3] })
     await assert.rejects(remediate('apply', options), /OSV scan failed.*restored/)
+    assertInputsRestored()
+    for (const file of reportFiles) assert(!existsSync(join(root, 'dist/security', file)), file)
+})
+
+test('a final scanner startup failure cannot reuse the previous clean report', async () => {
+    const { root, options, assertInputsRestored } = checkout({ packages: ['parser@1.0.0'] })
+    const run = options.run
+    let scans = 0
+    options.run = (command, ...args) => {
+        // The CLI can exit 1 during module loading, before it creates or clears its report.
+        if (command === process.execPath && ++scans === 3) return 'Scanner startup failed'
+        return run(command, ...args)
+    }
+    await assert.rejects(remediate('apply', options), /Scanner startup failed.*restored/)
     assertInputsRestored()
     for (const file of reportFiles) assert(!existsSync(join(root, 'dist/security', file)), file)
 })
@@ -255,6 +289,7 @@ test.each(['remediation.json', 'remediation-pr.md'])(
 test('an update to a version the planner did not vet falls back to the vetted override', async () => {
     const { options } = checkout({ update: { 'parser@1.0.0': 'parser@1.3.0' } })
     const { parser } = byName(await remediate('apply', options))
+    assert('ids' in parser)
     assert.equal(parser.method, 'scoped override')
     assert.deepEqual(parser.resolvedVersions, ['1.1.0'])
 })
@@ -271,6 +306,7 @@ test.each([
         )
         const result = await remediate('apply', options)
         const { parser } = byName(result)
+        assert('ids' in parser)
         assert.equal(parser.method, method)
         assert.deepEqual(parser.removedPatches, ['parser@1.0.0'])
         const workspace = parse(readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8'))
@@ -280,11 +316,14 @@ test.each([
             'patches/parser@1.0.0.patch',
             'tools/security-patches/parser.test.mjs',
         ])
+        assert(result.removedFiles)
         for (const file of result.removedFiles) assert(!existsSync(join(root, file)), file)
         for (const file of ['patches/other@2.0.0.patch', 'tools/security-patches/other.test.mjs'])
             assert(existsSync(join(root, file)), file)
         assert.deepEqual(
-            JSON.parse(readFileSync(join(root, exceptionsFile), 'utf8')).map(item => item.name),
+            JSON.parse(readFileSync(join(root, exceptionsFile), 'utf8')).map(
+                /** @param {{name: string}} item */ item => item.name,
+            ),
             ['other'],
         )
         assert.match(report(), /Unregistered local patches: parser@1\.0\.0/)
@@ -320,7 +359,104 @@ test('a finding that an earlier fix already removed is not attempted again', asy
     })
     const { transitive } = byName(await remediate('apply', options))
     assert.equal(transitive.status, 'fixed')
+    assert('ids' in transitive)
     assert.equal(transitive.method, 'earlier fix in this run')
+})
+
+const advisory = { id: 'GHSA-example', modified: '2026-10-10T00:00:00Z' }
+
+test.each([
+    { response: [] },
+    { response: { error: 'unavailable' } },
+    { response: { error: 'failed', vulns: [] } },
+    { response: { vulns: [{ ...advisory, withdrawn: 'false' }] } },
+])('a malformed OSV query response cannot mark a candidate safe: $response', async ({ response }) => {
+    const { options, assertInputsRestored } = checkout()
+    const fetchJson = options.fetchJson
+    const report = await remediate('apply', {
+        ...options,
+        fetchJson: url => (url.endsWith('/v1/query') ? Promise.resolve(response) : fetchJson(url)),
+    })
+    const { parser } = byName(report)
+    assert.equal(parser.status, 'failed')
+    assert.match(parser.reason ?? '', /Invalid OSV response/)
+    assertInputsRestored()
+})
+
+test.each([
+    { response: {}, expected: 'planned' },
+    { response: { vulns: [advisory] }, expected: 'unresolved' },
+    { response: { vulns: [{ ...advisory, withdrawn: '2026-10-13T00:00:00Z' }] }, expected: 'unresolved' },
+    { response: { vulns: [{ ...advisory, withdrawn: '2026-10-09T12:00:00.123Z' }] }, expected: 'planned' },
+])('OSV query result $response leaves the candidate $expected', async ({ response, expected }) => {
+    const { options } = checkout()
+    const { parser } = byName(
+        await remediate('plan', {
+            ...options,
+            fetchJson: url =>
+                url.endsWith('/v1/query') ? Promise.resolve(response) : options.fetchJson(url),
+        }),
+    )
+    assert.equal(parser.status, expected)
+})
+
+test.each([
+    { response: { error: 'unavailable' }, expected: 'failed' },
+    { response: { ...advisory, id: 'GHSA-other' }, expected: 'failed' },
+    { response: { ...advisory, id: 'GHSA-parser' }, expected: 'unresolved' },
+])('OSV advisory lookup $response leaves the package $expected', async ({ response, expected }) => {
+    const { options, assertInputsRestored } = checkout()
+    const { parser } = byName(
+        await remediate('apply', {
+            ...options,
+            fetchJson: url =>
+                url.includes('/v1/vulns/') ? Promise.resolve(response) : options.fetchJson(url),
+        }),
+    )
+    assert.equal(parser.status, expected)
+    assertInputsRestored()
+})
+
+test('Dependabot coverage requires a readable package index in the proposed lockfile', async () => {
+    const { root, options } = checkout()
+    const prs = join(root, 'dependabot-prs.json')
+    writeFileSync(prs, JSON.stringify([{ headRefOid: 'head', url: 'https://example.com/pr' }]))
+    const previous = process.env.SECURITY_DEPENDABOT_PRS
+    process.env.SECURITY_DEPENDABOT_PRS = prs
+    /** @param {string} lock */
+    const plan = lock =>
+        remediate('plan', {
+            ...options,
+            run: (command, args, settings) => {
+                if (command !== 'gh') return options.run(command, args, settings)
+                return args.at(-1)?.includes('/compare/') ? '{"status":"ahead"}' : lock
+            },
+        })
+    try {
+        for (const invalid of ['', 'packages: []', 'packages: null', 'importers: {}']) {
+            await assert.rejects(plan(invalid), /Invalid pnpm lockfile/)
+        }
+        const removed = await plan(lockfile(['other@1.2.3']))
+        assert.equal(byName(removed).parser.status, 'covered')
+        const retained = await plan(`${lockfile(['other@1.2.3'])}\n---\n${lockfile(['parser@1.0.0'])}`)
+        assert.equal(byName(retained).parser.status, 'planned')
+    } finally {
+        if (previous === undefined) delete process.env.SECURITY_DEPENDABOT_PRS
+        else process.env.SECURITY_DEPENDABOT_PRS = previous
+    }
+})
+
+test('an unclassified pnpm failure stops the attempt and keeps its diagnostic', async () => {
+    const { options, assertInputsRestored } = checkout()
+    const run = options.run
+    options.run = (command, args, settings) => {
+        if (command === 'pnpm') throw 'package manager unavailable'
+        return run(command, args, settings)
+    }
+    const { parser } = byName(await remediate('apply', options))
+    assert.equal(parser.status, 'failed')
+    assert.equal(parser.reason, 'package manager unavailable')
+    assertInputsRestored()
 })
 
 test('a failed lookup is reported as a failure, not a missing fix', async () => {
@@ -334,6 +470,7 @@ test('an update to another eligible version than the target falls back to the ve
     // 1.1.1 is eligible, but only the 1.1.0 target passed the per-version OSV check.
     const { options } = checkout({ update: { 'parser@1.0.0': 'parser@1.1.1' } })
     const { parser } = byName(await remediate('apply', options))
+    assert('ids' in parser)
     assert.equal(parser.method, 'scoped override')
     assert.deepEqual(parser.resolvedVersions, ['1.1.0'])
 })
@@ -342,7 +479,7 @@ test('a pnpm network error during an attempt fails the package so the publisher 
     const { assertInputsRestored, options } = checkout({ update: {}, failInstall: 'ERR_PNPM_FETCH_503' })
     const { parser } = byName(await remediate('apply', options))
     assert.equal(parser.status, 'failed')
-    assert.match(parser.reason, /ERR_PNPM_FETCH_503/)
+    assert.match(parser.reason ?? '', /ERR_PNPM_FETCH_503/)
     assertInputsRestored()
 })
 
@@ -351,7 +488,7 @@ test('a scanner crash during an attempt fails the package instead of rejecting t
     const { assertInputsRestored, options } = checkout({ failScans: [2] })
     const { parser } = byName(await remediate('apply', options))
     assert.equal(parser.status, 'failed')
-    assert.match(parser.reason, /OSV scan failed/)
+    assert.match(parser.reason ?? '', /OSV scan failed/)
     assertInputsRestored()
 })
 
@@ -359,7 +496,7 @@ test('a targeted update network error fails the package without attempting an ov
     const { assertInputsRestored, options } = checkout({ failUpdate: 'ERR_PNPM_FETCH_503' })
     const { parser } = byName(await remediate('apply', options))
     assert.equal(parser.status, 'failed')
-    assert.match(parser.reason, /ERR_PNPM_FETCH_503/)
+    assert.match(parser.reason ?? '', /ERR_PNPM_FETCH_503/)
     assertInputsRestored()
 })
 
@@ -367,6 +504,7 @@ test('a targeted update policy refusal can still use a verified override', async
     const { options } = checkout({ failUpdate: 'ERR_PNPM_TRUST_DOWNGRADE' })
     const { parser } = byName(await remediate('apply', options))
     assert.equal(parser.status, 'fixed')
+    assert('ids' in parser)
     assert.equal(parser.method, 'scoped override')
     assert.deepEqual(parser.resolvedVersions, ['1.1.0'])
 })
@@ -375,7 +513,7 @@ test('a pnpm policy refusal rejects the candidate and leaves the package unresol
     const { options } = checkout({ update: {}, failInstall: 'ERR_PNPM_TRUST_DOWNGRADE' })
     const { parser } = byName(await remediate('apply', options))
     assert.equal(parser.status, 'unresolved')
-    assert.match(parser.reason, /ERR_PNPM_TRUST_DOWNGRADE/)
+    assert.match(parser.reason ?? '', /ERR_PNPM_TRUST_DOWNGRADE/)
 })
 
 test('a missing minimum release age stops the run before any package is attempted', async () => {
