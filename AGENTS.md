@@ -71,6 +71,13 @@ intentional convenience summaries.
 
 Details in [.agents/skills/verification-loop/SKILL.md](.agents/skills/verification-loop/SKILL.md).
 
+Before placing a bug fix or changing module responsibilities or interfaces, use
+[codebase-design](.agents/skills/codebase-design/SKILL.md#during-implementation).
+For a review with fixes, use [review-loop](.agents/skills/review-loop/SKILL.md).
+
+Extend the suite that owns the behavior and test observable contracts or regressions.
+Keep temporary verification probes in ignored `tmp/`; avoid duplicate coverage and tests that mirror implementation.
+
 ## Code patterns
 
 - [frontend-design](.agents/skills/frontend-design/SKILL.md) — how the UI looks. Required for any
@@ -94,7 +101,10 @@ Details in [.agents/skills/verification-loop/SKILL.md](.agents/skills/verificati
 - Tests: prefer shared fixture files for reusable fixtures; keep fixtures inline only when clearly
   one-off to that spec
 - Pull requests follow [.github/pull_request_template.md](.github/pull_request_template.md).
-  `gh pr create --body` skips the template, so read it and match it by hand
+  Read it before creating or editing a PR body, fill its required parts, and remove placeholders
+  and instructional comments. Supplying a body bypasses automatic template insertion.
+- Attach screenshots and recordings directly to the GitHub PR. Follow
+  [PR evidence](docs/testing.md#pr-evidence) to upload them and replace outdated captures.
 - Draft pull requests are only for work that is knowingly not mergeable. When the task is ready to
   hand to a reviewer, open the pull request as ready for review
 

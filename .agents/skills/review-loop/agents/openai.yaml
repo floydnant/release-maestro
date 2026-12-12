@@ -1,0 +1,5 @@
+interface:
+    display_name: 'Review Loop'
+    short_description: 'Review and fix findings in bounded rounds'
+policy:
+    allow_implicit_invocation: true

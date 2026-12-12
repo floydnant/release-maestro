@@ -91,7 +91,8 @@ Rules:
 
 ### 4. Refactor
 
-After all tests pass, look for [refactor candidates](refactoring.md):
+After each green slice, apply [codebase-design](../codebase-design/SKILL.md#during-implementation)
+to the owning module and affected callers. Look for [refactor candidates](refactoring.md):
 
 - [ ] Extract duplication
 - [ ] Deepen modules (move complexity behind simple interfaces)

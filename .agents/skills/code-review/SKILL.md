@@ -1,17 +1,18 @@
 ---
 name: code-review
-description: Review a branch, PR, or working-tree diff for regressions, repository standards, spec, and the quality of changed agent guidance. Use for code review or "review this".
+description: Review a branch, PR, or working-tree diff for regressions, repository standards, spec, architecture and maintainability, and the quality of changed agent guidance. Use for code review or "review this".
 ---
 
 # Code review
 
-Review committed and uncommitted changes on three independent axes:
+Review committed and uncommitted changes on four independent axes:
 
 - **Regression.** Does existing behavior still work, and is the changed logic correct?
 - **Standards.** Does the code follow this repo's documented standards?
+- **Architecture.** Does the design fix the cause in its owner and keep future changes local?
 - **Spec.** Does the change implement the originating issue or stated scope?
 
-Run the axes in parallel sub-agents. The parent owns verification evidence, missing checks, and the
+Run each axis in a separate sub-agent with clean context, in parallel as slots allow. The parent owns verification evidence, missing checks, and the
 final judgement. Leave fixes for a separate request.
 
 When the diff changes agent guidance, review the instructions themselves. For each consequential rule,
@@ -64,11 +65,12 @@ prove correctness.
 
 Issues and PRDs live in Linear. `MAE-123` names an issue; `#123` in a commit subject names a PR.
 Read a supplied PR's body to establish its claimed scope. An issue in its `Closes` line is meant to
-be implemented in full. Issues merely referenced elsewhere in the description are background.
+be implemented in full. A `Related to` line supplies context without claiming completion. Other references are background.
 
 Find the authoritative spec in this order:
 
-1. The closing Linear issue, or originating issue identified by the user, branch, or commits.
+1. The closing Linear issue, or an issue explicitly identified by the user as the spec.
+   An issue key in a branch or commit is a lead to investigate, not a full-ticket completion claim.
    Fetch its description and comments through `docs/agents/issue-tracker.md`.
 2. A spec path supplied by the user.
 3. A matching PRD or spec under `docs/` or `.scratch/`.
@@ -96,7 +98,33 @@ Pass the sub-agent the files that actually exist here:
 - `eslint.config.*`, `tsconfig*.json`, `.prettierrc*`: machine-enforced; note them but don't
   repeat checks covered by the verification evidence.
 
-**Engineering principles.** The `principle-*` skills are standards too. Each names a property the
+When the diff touches documentation, Standards must also check that those docs stay true to the code
+and workflows, per `AGENTS.md` ("Keeping the docs true"). If code changes warrant a doc update but the
+diff doesn't include it, report that as a Standards finding too.
+
+For changed agent guidance, also read `.agents/skills/writing-for-agents/SKILL.md` and the guidance
+that the changed instructions invoke. Test the directions against realistic tasks. Check whether an
+agent can tell when to invoke the guidance, what to do, and when to stop. Review the advice for
+conflicts and unnecessary work, even if it matches the current repository and the PR description.
+
+Inspect added files and changed lines for accidentally included secrets, local data, logs, or build artifacts, allowing intentional generated files.
+
+### 5. Assess architecture
+
+Apply [codebase-design](../codebase-design/SKILL.md#during-implementation) to the owning code and
+callers. Read relevant context documents and accepted ADRs. Read
+[Deepening](../codebase-design/DEEPENING.md) for dependency or test-seam changes.
+
+Check root-cause fixes, ownership, locality, module depth, and testability. Report problems the diff
+introduces or worsens, including caller workarounds that leave other callers exposed to the cause.
+For guidance, assess instruction ownership and workflow consistency.
+
+Each finding needs an existing caller, rule, dependency, or documented requirement that bears the
+maintenance cost, plus an improvement within scope. Respect ADRs and necessary isolation. Exclude
+unrelated debt, hypothetical extensions, and style preferences. Check duplication outside the diff
+and judge coupling after refactoring rather than by file count.
+
+**Engineering principles.** The `principle-*` skills guide design judgement. Each names a property the
 code should have, so pass the ones the diff actually reaches rather than all seven:
 
 Principles: Include when the diff...
@@ -112,21 +140,9 @@ Principles: Include when the diff...
 Cite a principle finding as a judgement call unless it breaks a concrete repository contract.
 Judge the resulting code, not whether an invisible design exercise happened.
 
-When the diff touches documentation, Standards must also check that those docs stay true to the code
-and workflows, per `AGENTS.md` ("Keeping the docs true"). If code changes warrant a doc update but the
-diff doesn't include it, report that as a Standards finding too, for example if a new concept is
-introduced in the code but not documented.
-
-For changed agent guidance, also read `.agents/skills/writing-for-agents/SKILL.md` and the guidance
-that the changed instructions invoke. Test the directions against realistic tasks. Check whether an
-agent can tell when to invoke the guidance, what to do, and when to stop. Review the advice for
-conflicts and unnecessary work, even if it matches the current repository and the PR description.
-
-Inspect added files and changed lines for accidentally included secrets, local data, logs, or build artifacts, allowing intentional generated files.
-
 #### Code-smell baseline
 
-Use these Fowler code smells as heuristics alongside the documented standards. Repository standards
+Use these Fowler code smells as heuristics alongside the architecture criteria. Repository standards
 win when they endorse a pattern. Label smells as judgement calls, cite the hunk, and explain a
 concrete maintenance cost. Skip anything tooling enforces. Suggest extraction only when the shared
 logic has the same meaning and an abstraction would reduce complexity.
@@ -144,13 +160,13 @@ logic has the same meaning and an abstraction would reduce complexity.
 - **Middle Man.** A function or class adds only delegation. Remove it when it protects no useful contract.
 - **Refused Bequest.** An implementation rejects most of its inherited contract. Consider composition or a narrower contract.
 
-### 5. Run the review axes
+### 6. Run the review axes
 
 Use parallel general-purpose sub-agents when available. Otherwise run the axes sequentially with
 separate working notes. Each receives the corpus from step 1 and the writing rules in
 `.github/pull_request_template.md`. Ask for short sentences, active voice, and one name per concept.
-Number findings `R1`, `S1`, or `P1`. Each needs a short title, a code or requirement reference, and
-the concrete effect. Write `None.` when an axis has no findings.
+Number findings `R1`, `S1`, `A1`, or `P1`. Each needs a severity based on demonstrated impact, a short title, a code or requirement reference,
+and the concrete effect. Explain triggering conditions and keep confidence separate from severity. Write `None.` when an axis has no findings.
 
 **Regression brief.** Follow `.agents/skills/regression/SKILL.md`. Inspect read-only; the parent owns
 verification evidence and checks. Report behavioral regressions, correctness defects, unrelated
@@ -164,18 +180,20 @@ If observables, subscriptions, or flattening operators changed, call that out in
 brief. Operator choice and subscription lifetime affect behavior as well as standards.
 
 **Standards brief.** Read the applicable sources from step 4 and the diff. Cite each violated
-standard by file and rule. Distinguish hard violations from judgement calls. Include the code-smell
-baseline in the brief or give its exact path and section. Require a hunk and concrete maintenance
-cost for a smell. Skip tooling-enforced issues. Check changed documentation against the current
+standard by file and rule. Distinguish hard violations from judgement calls. Leave design heuristics and smells to Architecture. Skip tooling-enforced issues. Check changed documentation against the current
 code and commands, and report missing updates required by `AGENTS.md`. For changed agent guidance,
 assess the instructions as directions an agent will follow, as described in step 4. Number findings
 `S1`, `S2`, and so on. Keep the report under 400 words.
+
+**Architecture brief.** Use step 5 and its sources. Inspect read-only. Report A findings ordered by
+concrete maintenance cost. Distinguish judgement calls from contract violations. Keep the report
+under 400 words.
 
 **Spec brief.** Read the authoritative spec and scope from step 3, then the diff. Report missing or
 partial requirements, scope creep, and incorrect implementations. Quote the requirement or scope
 statement for each finding. Number findings `P1`, `P2`, and so on. Keep the report under 400 words.
 
-### 6. Aggregate
+### 7. Aggregate
 
 For consequential safety claims left unproven, follow `.agents/skills/blast-radius/SKILL.md`.
 First reuse relevant session or CI evidence from step 2. Run the smallest decisive check only when
@@ -185,7 +203,7 @@ committed tree. State what the evidence proves and what remains unknown.
 Synthesize the sub-agents' findings. Remove duplicates, resolve disagreements with evidence, and
 prioritize by impact. Preserve each finding's source axis so the reader can trace its reasoning.
 When agent guidance is the main subject, lead with `## Agent guidance` and the consequences for
-agent behavior. Put distinct regression, standards, and spec findings after it, and omit empty axes.
+agent behavior. Put distinct regression, standards, architecture, and spec findings after it, and omit empty axes.
 Do not repeat a guidance finding in another section merely to fill an axis.
 
 Under `## Regression`, preserve separate `### Regressions found` and `### Correctness findings`
@@ -194,7 +212,7 @@ in `### Bundled / unrelated changes`, and unresolved risks in `### Unproven risk
 Intentional changes and unproven risks do not count as findings.
 
 When code is the main subject, write `None.` for empty finding subsections or axes. Omit empty context and risk
-subsections. If the guidance review and all three axes have no findings, context, or risks, write
+subsections. If the guidance review and all four axes have no findings, context, or risks, write
 `No findings.` Write `Spec unavailable` when skipped.
 
 Report verification after the findings unless a failed check prevents a trustworthy review. Name

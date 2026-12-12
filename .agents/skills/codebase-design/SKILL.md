@@ -1,11 +1,47 @@
 ---
 name: codebase-design
-description: Shared vocabulary for designing deep modules. Use when the user wants to design or improve a module's interface, find deepening opportunities, decide where a seam goes, make code more testable or AI-navigable, or when another skill needs the deep-module vocabulary.
+description: Design maintainable modules during implementation and review. Use when placing a bug fix, changing module responsibilities or interfaces, choosing seams, improving testability, or when another skill needs the deep-module vocabulary.
 ---
 
 # Codebase Design
 
 Design **deep modules**: a lot of behaviour behind a small interface, placed at a clean seam, testable through that interface. Use this language and these principles wherever code is being designed or restructured. The aim is leverage for callers, locality for maintainers, and testability for everyone.
+
+## During implementation
+
+Read the owning code, its callers, relevant context documents, the ADR index, and accepted
+ADRs before placing a bug fix or changing a module's responsibilities or interface. Use these
+questions while designing and before declaring the change complete:
+
+- What causes the problem, and which module owns the rule? Fix it there so callers benefit from
+  the same correction. A caller-specific workaround needs a real caller-specific requirement.
+- What must callers know after the change? Keep implementation details, validation, and ordering
+  inside their owner where possible. An interface should remove work from callers.
+- Where would another change to this same rule land? Keep its knowledge together. Check for
+  duplicated decisions, parallel data models, and state that several modules must synchronize.
+- Does each new module or option earn its complexity for the current requirement? Use the
+  deletion test. Prefer direct code when an abstraction only passes work through.
+- Can verification exercise the changed behavior through the module's interface? Include the
+  real failing sequence for a bug fix. Passing a test for a local special case does not prove that
+  the owning rule is correct.
+
+Reach for the relevant principle when these questions expose a design choice:
+
+- [Redesign from first principles](../principle-redesign-from-first-principles/SKILL.md) when a
+  requirement no longer fits the existing model or interface.
+- [Foundational thinking](../principle-foundational-thinking/SKILL.md) for data shapes and shared state.
+- [Boundary discipline](../principle-boundary-discipline/SKILL.md) for parsing, errors, and adapters.
+- [Type system discipline](../principle-type-system-discipline/SKILL.md) for valid states and contracts.
+- [Laziness protocol](../principle-laziness-protocol/SKILL.md) for layers and abstractions.
+- [Exhaust the design space](../principle-exhaust-the-design-space/SKILL.md) for choices without a
+  clear repository precedent.
+- [Make operations idempotent](../principle-make-operations-idempotent/SKILL.md) for retried operations.
+
+Keep the redesign scoped to the current need. Refactor the owner and affected callers when that
+removes the cause or makes the requirement fit coherently. Leave unrelated cleanup and hypothetical
+extensions for separate work. Offer an ADR only when the decision meets
+[all three criteria](../domain-modeling/SKILL.md#offer-adrs-sparingly). Stop and report conflicts
+with accepted ADRs before implementing the change. Judge the resulting design, not the size of the diff.
 
 ## Glossary
 
