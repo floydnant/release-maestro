@@ -131,23 +131,6 @@ Windows, and Linux, and CI runs the production suite on all three. E2E windows r
 unfocused by default, so a screenshot of a test run never steals focus; set
 `RELEASE_MAESTRO_E2E_BACKGROUND=0` to activate the window while debugging.
 
-### Which CI jobs run
-
-Quality checks formatting and the agent harness on every PR and main push. Its
-[job selector](../tools/ci/select-checks.mjs) compares the checked-out commit with the PR base or the
-previous main commit. Docs and skill edits can finish there. Changes to a single E2E suite run that
-suite along with lint and unit tests. Shared build inputs, such as lockfiles, select all job types.
-Security workflow edits run the repository tools tests. Changes to the SBOM generator also build
-installers so CI exercises artifact scanning.
-Release PRs, manual Quality runs, and unavailable diffs run all Quality tests. To produce installers
-manually, run the Build workflow.
-
-For renderer UI changes, PRs run the Chromium suite on Linux alongside packaged Electron tests on
-all three platforms. A Windows job lists the renderer tests through the development-instance manager
-to check process startup. Changes to that manager or the renderer test launcher configuration run
-the full browser suite on all three platforms, as do main pushes that select renderer E2E.
-New commits to a PR cancel its superseded Quality run, including any installer builds it started.
-
 To inspect the development app rather than a test run, attach to the worktree-specific debug ports
 that `make dev` opens. `make dev-status` prints them.
 The [`inspect-running-app`](../.agents/skills/inspect-running-app/SKILL.md) skill owns that
@@ -159,6 +142,28 @@ closes. The trace includes timeline screenshots, DOM snapshots, network activity
 that relaunches the app has one trace attachment per launch. Use `make e2e-show-report` to inspect
 them. Standalone screenshots are for on-demand visual review of the running app, not routine E2E
 diagnostics; keep one-off captures out of committed behavioral specs.
+
+### Which CI jobs run
+
+Quality checks formatting and the agent harness on every PR and main push. Its
+[job selector](../tools/ci/select-checks.mjs) compares the checkout with the PR base or the previous
+main commit. A new commit cancels the previous Quality run for that PR, including its installer builds.
+
+- Docs and skill edits can finish after the two initial checks.
+- Edits to Jest tests in the E2E project's renderer and support directories run lint, unit tests,
+  and `make typecheck-e2e`. When a Playwright suite runs, its Nx target handles the type check.
+- Changes specific to the packaged Electron or renderer suite run that suite with lint and unit tests.
+  Edits to the development Electron configuration run lint, unit tests, and the E2E type check.
+- Security workflow, runtime scanner, and exception edits run the repository tools tests. Changes
+  to the SBOM generator also build installers so CI exercises artifact scanning.
+- Shared build inputs such as lockfiles select all job types. Release PRs, manual Quality runs,
+  and unavailable diffs run all Quality tests. To produce installers manually, run Build.
+
+For renderer UI changes, PRs run the Chromium suite on Linux and packaged Electron tests on all
+three platforms. Windows lists the renderer tests through the development-instance manager to check
+process startup. Changes to the manager, renderer Playwright configuration, port helper, proxy,
+E2E project settings, or renderer `serve` target run the full browser suite on all three platforms.
+Main pushes that select renderer E2E also run the full suite on all three platforms.
 
 ### Type checking
 
