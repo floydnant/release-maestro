@@ -17,6 +17,8 @@ const lockStaleMs = 10_000
 const defaultLogLimitBytes = 5 * 1024 * 1024
 const retainedLogs = 3
 const processInspectionTimeoutMs = 3_000
+// Starting Windows PowerShell and its CIM provider can exceed the local process inspection timeout.
+const windowsCimTimeoutMs = 15_000
 
 /** @typedef {{renderer: number, cdp: number, inspector: number}} PortBundle */
 /**
@@ -145,12 +147,13 @@ const processStartIdentity = pid => {
                 '-Command',
                 `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" -ErrorAction Stop).CreationDate.ToUniversalTime().Ticks`,
             ],
-            { encoding: 'utf8', windowsHide: true, timeout: processInspectionTimeoutMs },
+            { encoding: 'utf8', windowsHide: true, timeout: windowsCimTimeoutMs },
         )
         if (result.status !== 0) {
             if (!processExists(pid)) return null
+            const reason = result.error?.code ?? `PowerShell exit ${result.status}`
             throw new InstanceError(
-                `Could not read process start identity for PID ${pid}`,
+                `Could not read process start identity for PID ${pid} (${reason})`,
                 'PROCESS_IDENTITY_UNKNOWN',
             )
         }
@@ -210,7 +213,7 @@ const processTable = () => {
                 '-Command',
                 'Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ ProcessId=$_.ProcessId; ParentProcessId=$_.ParentProcessId; StartTicks=[string]$_.CreationDate.ToUniversalTime().Ticks } } | ConvertTo-Json -Compress',
             ],
-            { encoding: 'utf8', windowsHide: true, timeout: processInspectionTimeoutMs },
+            { encoding: 'utf8', windowsHide: true, timeout: windowsCimTimeoutMs },
         )
         if (result.status !== 0) throw new InstanceError('Could not read Windows process table')
         const rows = JSON.parse(result.stdout || '[]')
@@ -330,7 +333,7 @@ export const stopProcessTree = async (rootPid, expectedStartIdentity, signal = '
 
 export const stopProcessGroup = async (rootPid, expectedStartIdentity) => {
     if (process.platform === 'win32') {
-        if (processStartIdentity(rootPid) === expectedStartIdentity) {
+        if (expectedStartIdentity && processStartIdentity(rootPid) === expectedStartIdentity) {
             spawnSync('taskkill.exe', ['/PID', String(rootPid), '/T', '/F'], {
                 encoding: 'utf8',
                 windowsHide: true,
