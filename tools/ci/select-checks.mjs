@@ -8,8 +8,13 @@ const all = ['projects', 'database', 'dev-instance', 'production', 'renderer', '
 const rendererProject = 'apps/maestro-renderer/project.json'
 
 // The renderer project also owns production build settings unrelated to the test server.
+/** @param {string | undefined} base */
 function rendererServeChanged(base) {
     if (!base) return true
+    /**
+     * @param {string} ref
+     * @returns {unknown}
+     */
     const serve = ref => {
         const source = execFileSync('git', ['show', `${ref}:${rendererProject}`], { encoding: 'utf8' })
         return JSON.parse(source).targets.serve
@@ -24,7 +29,12 @@ function rendererServeChanged(base) {
 }
 
 // Each entry narrows the checks for known inputs. New directories and shared build inputs get all checks.
+/**
+ * @param {string} path
+ * @param {boolean} pullRequest
+ */
 function checksForPath(path, pullRequest) {
+    /** @param {string} pattern */
     const matches = pattern => posix.matchesGlob(path, pattern)
     if (
         matches('{docs,.agents,.claude/skills,.codex/skills,.github/skills}/**') ||
@@ -106,6 +116,7 @@ function checksForPath(path, pullRequest) {
     return all
 }
 
+/** @param {string | undefined} base */
 function changedFiles(base) {
     if (!base) return null
     try {
@@ -120,6 +131,11 @@ function changedFiles(base) {
     }
 }
 
+/**
+ * @param {string[] | null} files
+ * @param {boolean} pullRequest
+ * @param {boolean} [serveChanged]
+ */
 export function selectChecks(files, pullRequest, serveChanged = files?.includes(rendererProject)) {
     const checks = new Set(files === null ? all : files.flatMap(path => checksForPath(path, pullRequest)))
     const launcherChanged = checks.delete('renderer-all')
@@ -141,9 +157,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const files = changedFiles(base)
     const serveChanged = files?.includes(rendererProject) && rendererServeChanged(base)
     const selected = selectChecks(files, process.env.GITHUB_EVENT_NAME === 'pull_request', serveChanged)
+    const outputFile = process.env.GITHUB_OUTPUT
+    if (!outputFile) throw new Error('GITHUB_OUTPUT is required to publish the selected checks')
     for (const [name, value] of Object.entries(selected)) {
         const output = `${name}=${JSON.stringify(value)}`
         console.log(output)
-        appendFileSync(process.env.GITHUB_OUTPUT, output + '\n')
+        appendFileSync(outputFile, output + '\n')
     }
 }

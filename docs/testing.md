@@ -145,11 +145,12 @@ diagnostics; keep one-off captures out of committed behavioral specs.
 
 ### Which CI jobs run
 
-Quality checks formatting and the agent harness on every PR and main push. Its
-[job selector](../tools/ci/select-checks.mjs) compares the checkout with the PR base or the previous
+On every PR and main push, the Quality workflow runs `make typecheck-js` and `make format-check`
+in the format job. The agents job checks the agent harness.
+The [job selector](../tools/ci/select-checks.mjs) compares the checkout with the PR base or the previous
 main commit. A new commit cancels the previous Quality run for that PR, including its installer builds.
 
-- Docs and skill edits can finish after the two initial checks.
+- Docs and skill edits can finish after the format and agents jobs.
 - Edits to application and core unit specs, Rust integration tests, and metadata fixtures run
   lint and tests without packaging the app. Tailwind excludes renderer unit specs from generated
   styles. Repository tool fixtures run the tools suite.
@@ -170,6 +171,8 @@ three platforms.
 Main pushes that select renderer E2E also run the full suite on all three platforms.
 
 ### Type checking
+
+Run `make typecheck-js` to check repository JavaScript with TypeScript and JSDoc. The root `jsconfig.json` supplies the compiler options to editors and CI. It checks tracked files and new, unignored files with a `.js`, `.cjs`, `.mjs`, or `.jsx` extension. This includes scripts, configs, fixtures, and tests. Node runs the original files directly.
 
 For buildable projects—renderer, Electron, and core—the build is the type gate. A green Jest run is
 not a type check. Projects with nothing to build expose a `typecheck` target; all E2E targets depend on

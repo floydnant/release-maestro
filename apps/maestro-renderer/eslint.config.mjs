@@ -1,10 +1,8 @@
-/// <reference types="../../libs/eslint-plugin-design-system/src/types" />
-
-import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import baseConfig from '../../eslint.config.mjs'
+import baseConfig, { moduleBoundaryOptions } from '../../eslint.config.mjs'
+import designSystem from '../../libs/eslint-plugin-design-system/src/index.cjs'
 
 const projectRoot = dirname(fileURLToPath(import.meta.url))
 
@@ -17,9 +15,7 @@ const projectRoot = dirname(fileURLToPath(import.meta.url))
  * system — the options below are what teach it this one — so registering it at the workspace root
  * would lint `maestro-electron` against a design system it does not use.
  */
-const designSystem = createRequire(import.meta.url)('../../libs/eslint-plugin-design-system/src/index.cjs')
-
-/** @type {ClassCheckerOptions} */
+/** @type {import('../../libs/eslint-plugin-design-system/src/lib/class-checker.cjs').ClassCheckerOptions} */
 const classValidationOptions = {
     tailwindStylesheet: join(projectRoot, 'src/styles.css'),
     globalStylesheets: [join(projectRoot, 'src/styles.css')],
@@ -40,10 +36,9 @@ const typographyClassNames = Array.from(
     ),
     ([, className]) => `^${className}$`,
 )
-const moduleBoundaryOptions = baseConfig.find(config => config.rules?.['@nx/enforce-module-boundaries'])
-    .rules['@nx/enforce-module-boundaries'][1]
 
-export default [
+/** @satisfies {import('../../eslint.config.mjs').FlatConfig[]} */
+const config = [
     ...baseConfig,
     {
         files: ['**/*.html'],
@@ -129,3 +124,5 @@ export default [
         },
     },
 ]
+
+export default config

@@ -8,6 +8,10 @@ export const sidecar =
 
 export function fixture({ divergent = false, skillsDir = '.claude/skills' } = {}) {
     const root = mkdtempSync(join(tmpdir(), 'agent-harness-'))
+    /**
+     * @param {string} path
+     * @param {string} text
+     */
     const write = (path, text) => {
         mkdirSync(dirname(join(root, path)), { recursive: true })
         writeFileSync(join(root, path), text)
