@@ -62,9 +62,8 @@ for a change that needs none. Delete this section when it does not apply.
 ## Evidence
 
 <!--
-For visible or interactive changes, link screenshots or a recording when they help prove the behavior.
-Follow .agents/skills/file-pr/SKILL.md for capture and attachment handling.
-Replace evidence when later changes make it stale. Keep captures out of Git.
+Attach screenshots or a recording directly to this GitHub PR when they help demonstrate the change.
+Follow docs/testing.md#pr-evidence to upload captures and replace outdated ones.
 Delete this section when evidence adds no useful proof.
 -->
 

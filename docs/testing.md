@@ -142,6 +142,37 @@ that relaunches the app has one trace attachment per launch. Use `make e2e-show-
 them. Standalone screenshots are for on-demand visual review of the running app, not routine E2E
 diagnostics; keep one-off captures out of committed behavioral specs.
 
+### PR evidence
+
+When screenshots or a recording help demonstrate a change, attach them directly to the GitHub PR
+under `## Evidence`. Keep captures and the temporary PR body in ignored `tmp/`. Omit the section
+when there is nothing useful to show.
+
+Reference each capture relative to the body file. For example, in `tmp/pr.md`, write
+`![Scan progress in the library](scan.png)` for `tmp/scan.png`. Pass `--attach` once per file.
+GitHub CLI uploads each image or video and rewrites the matching reference to the GitHub URL.
+Use descriptive alt text for images. Videos render as players, so put captions in the body
+and pass the video path without an alt text suffix.
+
+```sh
+gh pr create --body-file tmp/pr.md --attach tmp/scan.png
+```
+
+For an existing PR, including one opened with `gh stack submit`, set `pr` to its number and
+start from the current GitHub body to preserve other edits. If the behavior changed, capture it
+again. Replace only the outdated references and submit the full body with the new files.
+Running `gh pr edit --attach` alone appends the upload and leaves the old evidence in place.
+
+```sh
+gh pr view "$pr" --json body --jq .body > tmp/pr.md
+# Edit tmp/pr.md to reference the new capture before submitting it.
+gh pr edit "$pr" --body-file tmp/pr.md --attach tmp/scan.png
+```
+
+Check the published body for missing uploads, local paths, and stale references. A partial upload
+can still create or update the PR. Retry missing attachments on that PR. If an upload remains
+blocked, report the gap and the local path in chat and leave local paths out of the PR.
+
 ### Type checking
 
 For buildable projects—renderer, Electron, and core—the build is the type gate. A green Jest run is

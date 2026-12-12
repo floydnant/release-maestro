@@ -102,6 +102,8 @@ Keep temporary verification probes in ignored `tmp/`; avoid duplicate coverage a
 - Pull requests follow [.github/pull_request_template.md](.github/pull_request_template.md).
   Read it before creating or editing a PR body, fill its required parts, and remove placeholders
   and instructional comments. Supplying a body bypasses automatic template insertion.
+- Attach screenshots and recordings directly to the GitHub PR. Follow
+  [PR evidence](docs/testing.md#pr-evidence) to upload them and replace outdated captures.
 - Draft pull requests are only for work that is knowingly not mergeable. When the task is ready to
   hand to a reviewer, open the pull request as ready for review
 
