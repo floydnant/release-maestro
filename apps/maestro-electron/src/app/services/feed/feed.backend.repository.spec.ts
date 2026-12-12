@@ -302,12 +302,18 @@ describe('FeedBackendRepository album purchases', () => {
                     .values({ id: 'viewed-newer', ts: new Date('2026-09-02'), feedItemId: 'newer' })
                     .run()
 
-                await repository.ingestFeedItems([
-                    { ...bandcampFeedItem('reimport', new Date('2026-09-03')), dedupeIdentifier: url },
-                ])
+                // A different batch can reach the migrated feed first.
+                await repository.ingestFeedItems([bandcampFeedItem('unrelated', new Date('2026-09-02'))])
+                const incoming = {
+                    ...bandcampFeedItem('reimport', new Date('2026-09-03')),
+                    dedupeIdentifier: url,
+                }
+                await repository.ingestFeedItems([incoming])
+                await repository.ingestFeedItems([incoming])
 
                 expect(database.db.select().from(feedItemsTable).all()).toMatchObject([
                     { id: 'older', dedupeIdentifier: url },
+                    { id: 'unrelated' },
                 ])
                 expect(database.db.select().from(feedItemHistoryEntriesTable).all()).toMatchObject([
                     { id: 'viewed-newer', feedItemId: 'older' },

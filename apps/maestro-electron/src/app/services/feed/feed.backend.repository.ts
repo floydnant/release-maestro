@@ -71,6 +71,10 @@ export class FeedBackendRepository {
     // Open renderer windows can still write to track IDs collapsed during this app session.
     private readonly mergedItemIds = new Map<string, MergedItem>()
 
+    // Only the migration can leave an item without URLs. Take one snapshot per repository,
+    // before its first import. The merge query ignores IDs that have since been absorbed.
+    private legacyItemsByUrl?: Map<string, string[]>
+
     constructor(private db: DatabaseClient) {}
 
     private resolveItem(id: string, emailId?: string) {
@@ -98,7 +102,7 @@ export class FeedBackendRepository {
         let resurfaced = 0
         const aliases = new Map<string, MergedItem>()
         this.db.db.transaction(tx => {
-            const itemsWithoutUrls = this.itemsWithoutUrls(tx)
+            const itemsWithoutUrls = (this.legacyItemsByUrl ??= this.itemsWithoutUrls(tx))
             for (const incoming of feedItemsToIngest) {
                 const urls = releaseUrlsOf(incoming)
                 const legacyIds = urls.flatMap(url => itemsWithoutUrls.get(url) ?? [])
