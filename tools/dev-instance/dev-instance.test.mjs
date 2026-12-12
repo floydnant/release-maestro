@@ -487,17 +487,20 @@ test('make dev registers its supervisor before a stuck Nx startup and dev-stop c
     })
     liveChildren.push(dev)
     const result = childResult(dev)
-    await waitFor(() => Promise.resolve(existsSync(launched)), Boolean, 'make dev did not launch Nx')
-    const status = runJson(fixture, fixture.main, ['dev-status', '--json'])
-    assert.ok(status.holders.some(holder => holder.role === 'dev-supervisor'))
-    assert.ok(status.holders.some(holder => holder.role === 'dev-renderer'))
+    const rendererPid = Number(
+        await waitFor(() => readFile(launched, 'utf8'), Boolean, 'make dev did not launch Nx'),
+    )
+    const readStatus = () => runJson(fixture, fixture.main, ['dev-status', '--json'])
+    assert.ok(readStatus().holders.some(holder => holder.role === 'dev-supervisor'))
+    // The child can write its PID before the supervisor finishes registering it.
+    await waitFor(
+        readStatus,
+        status => status.holders.some(holder => holder.role === 'dev-renderer' && holder.pid === rendererPid),
+        'make dev did not register the renderer',
+    )
     runJson(fixture, fixture.main, ['dev-stop'])
     await result
-    assert.ok(
-        !runJson(fixture, fixture.main, ['dev-status', '--json']).holders.some(holder =>
-            holder.role.startsWith('dev-'),
-        ),
-    )
+    assert.ok(!readStatus().holders.some(holder => holder.role.startsWith('dev-')))
 })
 
 test('failed or stalled process discovery preserves registered status and dev-stop', async () => {
