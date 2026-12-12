@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { parse, parseDocument } from 'yaml'
 import { errorMessage, hasMessage } from './errors.mjs'
+import { findingsReport } from './scan-report.mjs'
 import { planNodeSecurityUpdate } from '../node-runtime.mjs'
 import {
     advisorySchema,
@@ -34,17 +35,6 @@ import {
     withoutPatchArtifacts,
     withoutPatches,
 } from './remediation.mjs'
-
-const findingSchema = z.looseObject({
-    ecosystem: z.string(),
-    name: z.string(),
-    version: z.string(),
-    id: z.string(),
-    status: z.enum(['blocked', 'accepted', 'informational']),
-    reason: z.string().optional(),
-    expires: z.string().optional(),
-    summary: z.string().optional(),
-})
 
 const exceptionsPath = 'tools/security/exceptions.json'
 
@@ -160,14 +150,14 @@ export const remediate = async (
     const scan = () => {
         let diagnostics = ''
         try {
-            // Exit 1 can mean findings or a scanner failure. Only a valid report establishes completion.
+            // Exit 1 can mean findings or a failure before the CLI clears its previous report.
+            const reportPath = join(output, 'findings.json')
+            rmSync(reportPath, { force: true })
             diagnostics = run(process.execPath, ['tools/security/cli.mjs', 'scan'], {
                 allowed: [0, 1],
                 includeStderr: true,
             })
-            const findings = json(join(output, 'findings.json'))
-            if (!Array.isArray(findings)) throw new Error('Scanner findings report must be an array')
-            return z.array(findingSchema).parse(findings)
+            return findingsReport.parse(json(reportPath))
         } catch (error) {
             discardReports()
             throw new Error(
@@ -347,11 +337,14 @@ export const remediate = async (
             }
 
         const advisories = await Promise.all(
-            group.ids.map(async id =>
-                advisorySchema.parse(
+            group.ids.map(async id => {
+                const advisory = advisorySchema.parse(
                     await fetchJson(`https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`),
-                ),
-            ),
+                )
+                if (advisory.id !== id)
+                    throw new Error(`Expected OSV advisory ${id}, received ${advisory.id}`)
+                return advisory
+            }),
         )
         const registry = registrySchema.parse(
             await fetchJson(`https://registry.npmjs.org/${encodeURIComponent(group.name)}`),

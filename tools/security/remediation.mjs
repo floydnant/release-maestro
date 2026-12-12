@@ -28,6 +28,7 @@ export const registrySchema = z.object({
     versions: z.record(z.string(), z.object({ deprecated: z.unknown().optional() })),
     time: z.record(z.string(), z.unknown()).optional(),
 })
+const publicationTime = z.iso.datetime({ offset: true })
 
 /** @typedef {z.infer<typeof advisorySchema>} Advisory */
 /** @typedef {z.infer<typeof registrySchema>} Registry */
@@ -110,9 +111,8 @@ export const eligibleVersions = (group, advisories, registry, ageMinutes, now) =
     const current = [...group.versions].sort(compareVersions)[group.versions.length - 1]
     /** @param {string} version */
     const isOldEnough = version => {
-        const timestamp = registry.time?.[version]
-        const published = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN
-        return Number.isFinite(published) && now.getTime() - published >= ageMinutes * 60_000
+        const timestamp = publicationTime.safeParse(registry.time?.[version])
+        return timestamp.success && now.getTime() - Date.parse(timestamp.data) >= ageMinutes * 60_000
     }
 
     return Object.keys(registry.versions ?? {})

@@ -99,13 +99,14 @@ test('requires one exact pnpm version across package-manager declarations', () =
     const workspace = createWorkspace()
     const manifestPath = join(workspace, 'package.json')
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    manifest.packageManager = 'pnpm@^1.2.3'
-    writeFileSync(manifestPath, JSON.stringify(manifest))
-
-    assert.match(
-        verifyDependencyPolicy(workspace).join('\n'),
-        /packageManager must pin pnpm by exact version/,
-    )
+    for (const invalid of ['pnpm@^1.2.3', ['pnpm@1.2.3']]) {
+        manifest.packageManager = invalid
+        writeFileSync(manifestPath, JSON.stringify(manifest))
+        assert.match(
+            verifyDependencyPolicy(workspace).join('\n'),
+            /packageManager must pin pnpm by exact version/,
+        )
+    }
 
     manifest.packageManager = 'pnpm@1.2.4'
     writeFileSync(manifestPath, JSON.stringify(manifest))

@@ -47,6 +47,19 @@ test('rejects missing scan coverage, including a successful scan with no package
     assert.throws(() => evaluateScan({}, [], now), /missing results/)
 })
 
+test.each([
+    {},
+    { package: { ecosystem: 'npm', name: 'client', version: '1.0.0' } },
+    { package: { ecosystem: 'crates.io', name: 'parser', version: '' } },
+])('a malformed or unrelated package cannot establish Cargo coverage: %j', entry => {
+    const { results } = report([])
+    const cargo = { ...results[1], packages: [entry] }
+    assert.throws(
+        () => evaluateScan({ results: [results[0], cargo] }, [], now),
+        /Cargo.lock|Invalid OSV report/,
+    )
+})
+
 test('treats maintenance notices as informational but blocks unsoundness and unscored security advisories', () => {
     /** @type {import('./scan-types.mjs').Vulnerability[]} */
     const vulnerabilities = ['unmaintained', 'unsound', undefined].map((informational, index) => ({

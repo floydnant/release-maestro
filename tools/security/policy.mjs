@@ -1,4 +1,5 @@
-/** @import { Exception, Finding, Scan } from './scan-types.mjs' */
+/** @import { Exception, Finding } from './scan-types.mjs' */
+import { scanResults } from './scan-report.mjs'
 
 const day = 24 * 60 * 60 * 1000
 // Every acceptance is re-reviewed at least this often. Renewals set a new review date.
@@ -72,23 +73,31 @@ export const validateExceptions = (exceptions, now = new Date()) => {
 }
 
 /**
- * @param {Scan} report
+ * @param {unknown} report
  * @param {Exception[]} exceptions
  * @returns {Finding[]}
  */
 export const evaluateScan = (report, exceptions, now = new Date()) => {
     validateExceptions(exceptions, now)
-    if (!Array.isArray(report.results)) throw new Error('Invalid OSV report: missing results')
+    if (!isRecord(report) || !Array.isArray(report.results))
+        throw new Error('Invalid OSV report: missing results')
+    const results = scanResults.safeParse(report.results)
+    if (!results.success) throw new Error(`Invalid OSV report: ${results.error.message}`)
     // A scan that silently drops an ecosystem must never pass the gate.
-    for (const lockfile of ['pnpm-lock.yaml', 'Cargo.lock']) {
-        const source = report.results.find(result =>
-            result.source?.path?.replaceAll('\\', '/').endsWith(`/${lockfile}`),
+    for (const [lockfile, ecosystem] of Object.entries({
+        'pnpm-lock.yaml': 'npm',
+        'Cargo.lock': 'crates.io',
+    })) {
+        const covered = results.data.some(
+            result =>
+                result.source.path.replaceAll('\\', '/').endsWith(`/${lockfile}`) &&
+                result.packages.some(entry => entry.package.ecosystem === ecosystem),
         )
-        if (!source?.packages?.length) throw new Error(`OSV did not report packages from ${lockfile}`)
+        if (!covered) throw new Error(`OSV did not report ${ecosystem} packages from ${lockfile}`)
     }
     /** @type {Finding[]} */
     const findings = []
-    for (const result of report.results) {
+    for (const result of results.data) {
         for (const entry of result.packages) {
             for (const vulnerability of entry.vulnerabilities ?? []) {
                 const pkg = entry.package

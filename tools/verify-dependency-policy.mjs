@@ -141,7 +141,9 @@ export const verifyDependencyPolicy = workspaceRoot => {
     // installation constraints and must not duplicate versions owned by the root lockfile.
     const rootManifest = JSON.parse(readFileSync(join(workspaceRoot, 'package.json'), 'utf8'))
 
-    const packageManagerMatch = /^pnpm@(\d+\.\d+\.\d+)$/.exec(rootManifest.packageManager ?? '')
+    const packageManagerMatch =
+        typeof rootManifest.packageManager === 'string' &&
+        /^pnpm@(\d+\.\d+\.\d+)$/.exec(rootManifest.packageManager)
     if (!packageManagerMatch) {
         errors.push('package.json: packageManager must pin pnpm by exact version')
     } else if (rootManifest.engines?.pnpm !== packageManagerMatch[1]) {

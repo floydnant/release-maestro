@@ -28,6 +28,16 @@ test('waits exactly three days, skips missing timestamps, prereleases, and depre
     ])
 })
 
+test.each(['0', '2026-09-31T00:00:00Z'])(
+    'ignores a release with an invalid publication time %s',
+    timestamp => {
+        const { group, advisories, registry, now } = remediationInputs()
+        assert(registry.time)
+        registry.time['1.1.0'] = timestamp
+        assert.deepEqual(eligibleVersions(group, advisories, registry, 4320, now), ['1.1.1'])
+    },
+)
+
 test('an advisory without a matching published fix cannot produce a candidate', () => {
     const { group, advisories, registry, now } = remediationInputs()
     assert.deepEqual(eligibleVersions(group, [{ ...advisories[0], affected: [] }], registry, 4320, now), [])

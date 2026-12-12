@@ -160,6 +160,10 @@ test.each([
     ['invalid', 'invalid JSON'],
     ['non-array', '{}'],
     ['missing finding fields', '[{}]'],
+    ...['ecosystem', 'name', 'version', 'id'].map(field => [
+        `blank ${field}`,
+        JSON.stringify([{ ...remediationInputs().findings[0], [field]: ' ' }]),
+    ]),
 ])(
     'a scanner report that is %s includes the command stdout and stderr in the failure',
     async (_reportState, contents) => {
@@ -242,6 +246,20 @@ test('a final scanner failure restores every dependency input after an applied f
     // Scans: initial, after the update, then the final verification.
     const { root, assertInputsRestored, options } = checkout({ failScans: [3] })
     await assert.rejects(remediate('apply', options), /OSV scan failed.*restored/)
+    assertInputsRestored()
+    for (const file of reportFiles) assert(!existsSync(join(root, 'dist/security', file)), file)
+})
+
+test('a final scanner startup failure cannot reuse the previous clean report', async () => {
+    const { root, options, assertInputsRestored } = checkout({ packages: ['parser@1.0.0'] })
+    const run = options.run
+    let scans = 0
+    options.run = (command, ...args) => {
+        // The CLI can exit 1 during module loading, before it creates or clears its report.
+        if (command === process.execPath && ++scans === 3) return 'Scanner startup failed'
+        return run(command, ...args)
+    }
+    await assert.rejects(remediate('apply', options), /Scanner startup failed.*restored/)
     assertInputsRestored()
     for (const file of reportFiles) assert(!existsSync(join(root, 'dist/security', file)), file)
 })
@@ -384,6 +402,7 @@ test.each([
 
 test.each([
     { response: { error: 'unavailable' }, expected: 'failed' },
+    { response: { ...advisory, id: 'GHSA-other' }, expected: 'failed' },
     { response: { ...advisory, id: 'GHSA-parser' }, expected: 'unresolved' },
 ])('OSV advisory lookup $response leaves the package $expected', async ({ response, expected }) => {
     const { options, assertInputsRestored } = checkout()
