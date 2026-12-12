@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, test } from '@jest/globals'
 import { isValidPrTitle } from './verify-pr-title.mjs'
 
+/** @type {string[]} */
 const temporaryDirectories = []
 
 afterEach(() => {
@@ -15,7 +16,8 @@ afterEach(() => {
     }
 })
 
-for (const [title, valid] of [
+/** @type {Array<[string, boolean]>} */
+const titleCases = [
     ['fix(IPC): preserve channel', true],
     ['deps: bump package', true],
     ['feat(renderer)!: change behavior', true],
@@ -29,16 +31,19 @@ for (const [title, valid] of [
     ['misc: something', false],
     ['fix(bad scope): change', false],
     ['fix: $(exit 42)', true],
-])
+]
+for (const [title, valid] of titleCases)
     test(`PR title ${JSON.stringify(title)}`, () => {
         assert.equal(isValidPrTitle(title), valid)
     })
 
 const verifier = fileURLToPath(new URL('./verify-pr-title.mjs', import.meta.url))
-for (const [title, status] of [
+/** @type {Array<[string, number]>} */
+const cliCases = [
     ['fix: preserve channel', 0],
     ['fix: ', 1],
-]) {
+]
+for (const [title, status] of cliCases) {
     test(`CLI exits with ${status} and reports the result`, () => {
         const dir = mkdtempSync(join(tmpdir(), 'pr-title-'))
         temporaryDirectories.push(dir)

@@ -19,6 +19,8 @@ const { createTailwindAuthority } = require('./tailwind-authority.cjs')
  *   statically. Defaults to true; turning it off is for narrowing a test, not for production use.
  * @property {string[]} [additionalClassAttributes] template attributes or inputs carrying styling
  *   classes for an inner element. Defaults to none; applies only to the template rule.
+ * @property {boolean} [resolveTypes] resolve template members with the TypeScript checker
+ * @property {string} [tsconfig] project configuration for typed template resolution
  */
 
 /**

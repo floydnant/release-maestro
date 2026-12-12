@@ -4,9 +4,16 @@ import { createRequire } from 'node:module'
 import { dirname } from 'node:path'
 import { runAsWorker } from 'synckit'
 
+/** @typedef {{ designSystem: Awaited<ReturnType<typeof __unstable__loadDesignSystem>>, dependencies: Map<string, string|null> }} CachedDesignSystem */
+/** @typedef {{ operation: 'authority', stylesheetPath: string }} AuthorityRequest */
+/** @typedef {{ operation: 'isClass' | 'isThemeVariable', stylesheetPath: string, value: string }} LookupRequest */
+/** @typedef {{ classList: string[], dependencies: [string, string|null][] }} AuthorityResponse */
+
+/** @type {Map<string, CachedDesignSystem>} */
 const designSystems = new Map()
 const require = createRequire(import.meta.url)
 
+/** @param {string} path */
 async function fingerprint(path) {
     try {
         const metadata = await stat(path, { bigint: true })
@@ -16,6 +23,7 @@ async function fingerprint(path) {
     }
 }
 
+/** @param {CachedDesignSystem} entry */
 async function isCurrent(entry) {
     for (const [path, previous] of entry.dependencies) {
         if ((await fingerprint(path)) !== previous) return false
@@ -23,6 +31,7 @@ async function isCurrent(entry) {
     return true
 }
 
+/** @param {string} stylesheetPath */
 async function getDesignSystem(stylesheetPath) {
     const cached = designSystems.get(stylesheetPath)
     if (cached && (await isCurrent(cached))) return cached
@@ -37,28 +46,39 @@ async function getDesignSystem(stylesheetPath) {
 
     const designSystem = await __unstable__loadDesignSystem(css, { base })
     const dependencies = new Map(
-        await Promise.all([...paths].map(async path => [path, await fingerprint(path)])),
+        await Promise.all(
+            [...paths].map(async path => /** @type {const} */ ([path, await fingerprint(path)])),
+        ),
     )
     const loaded = { dependencies, designSystem }
     designSystems.set(stylesheetPath, loaded)
     return loaded
 }
 
-runAsWorker(async ({ operation, stylesheetPath, value }) => {
-    const authority = await getDesignSystem(stylesheetPath)
+/** @param {string} value
+ * @returns {value is `--${string}`} */
+const isCustomProperty = value => value.startsWith('--')
+
+/** @overload @param {AuthorityRequest} request @returns {Promise<AuthorityResponse>} */
+/** @overload @param {LookupRequest} request @returns {Promise<boolean>} */
+/** @param {AuthorityRequest|LookupRequest} request @returns {Promise<AuthorityResponse|boolean>} */
+async function query(request) {
+    const authority = await getDesignSystem(request.stylesheetPath)
     const { designSystem } = authority
 
-    switch (operation) {
+    switch (request.operation) {
         case 'authority':
             return {
                 classList: designSystem.getClassList().map(([className]) => className),
                 dependencies: [...authority.dependencies],
             }
         case 'isClass':
-            return designSystem.candidatesToCss([value])[0] !== null
+            return designSystem.candidatesToCss([request.value])[0] !== null
         case 'isThemeVariable':
-            return designSystem.theme.get([value]) !== null
+            return isCustomProperty(request.value) && designSystem.theme.get([request.value]) !== null
         default:
-            throw new Error(`Unknown Tailwind worker operation: ${operation}`)
+            throw new Error('Unknown Tailwind worker operation')
     }
-})
+}
+
+runAsWorker(query)
