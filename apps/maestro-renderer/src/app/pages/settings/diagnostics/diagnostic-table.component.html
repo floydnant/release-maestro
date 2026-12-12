@@ -31,8 +31,7 @@
                         [class]="{
                             'text-content-danger': entry.level === 'error',
                             'text-content-warning': entry.level === 'warn',
-                            'text-content-secondary': entry.level === 'info',
-                            'text-content-muted': entry.level === 'debug',
+                            'text-content-secondary': entry.level === 'info' || entry.level === 'debug',
                         }"
                     >
                         @switch (entry.level) {

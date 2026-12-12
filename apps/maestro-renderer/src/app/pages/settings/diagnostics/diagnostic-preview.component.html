@@ -78,12 +78,12 @@
     </div>
 </div>
 
-@if (preview.error()) {
+@if (preview.isLoading()) {
+    <p class="py-8 text-center type-body-sm text-content-secondary" role="status">Loading events…</p>
+} @else if (preview.error()) {
     <div hlmAlert variant="destructive">
         <p hlmAlertDescription>Could not read the local log. Refresh the preview to try again.</p>
     </div>
-} @else if (preview.isLoading()) {
-    <p class="py-8 text-center type-body-sm text-content-secondary" role="status">Loading events…</p>
 } @else if (entries().length === 0) {
     <p class="py-8 text-center type-body-sm text-content-secondary" role="status">No events recorded yet.</p>
 } @else {
