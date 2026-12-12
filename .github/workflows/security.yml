@@ -50,7 +50,7 @@ jobs:
                   fetch-depth: 0
             - uses: ./.github/actions/setup-node
               with:
-                  install-command: pnpm install --frozen-lockfile --ignore-scripts
+                  ignore-scripts: 'true'
             - name: Validate exception structure
               run: make security-policy-check
             # Release-please PRs (combined and component-specific branches) and PRs that change accepted risk
@@ -87,7 +87,7 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - uses: ./.github/actions/setup-node
               with:
-                  install-command: pnpm install --frozen-lockfile --ignore-scripts
+                  ignore-scripts: 'true'
             - name: Scan dependency vulnerabilities
               run: make security
             - name: Upload vulnerability reports
@@ -104,7 +104,7 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - uses: ./.github/actions/setup-node
               with:
-                  install-command: pnpm install --frozen-lockfile --ignore-scripts
+                  ignore-scripts: 'true'
             - name: Fetch locked Rust crates
               run: cargo fetch --locked --manifest-path apps/metadata-engine/Cargo.toml
             - name: Generate dependency inventories
