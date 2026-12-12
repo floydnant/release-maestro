@@ -211,11 +211,11 @@ export class FeedComponent {
 
     private readonly releaseLinks = viewChildren<ElementRef<HTMLAnchorElement>>('releaseLink')
     private readonly emptyTitle = viewChild<ElementRef<HTMLElement>>('emptyTitle')
-    private focusedRetry?: { control: HTMLElement; index: number }
+    private focusedRetry?: { control: HTMLElement; index: number; currentIndex: number }
 
     protected rememberRetryFocus(event: FocusEvent, index: number): void {
         if (event.currentTarget instanceof HTMLElement)
-            this.focusedRetry = { control: event.currentTarget, index }
+            this.focusedRetry = { control: event.currentTarget, index, currentIndex: this.currentFeedIndex() }
     }
 
     constructor() {
@@ -226,7 +226,10 @@ export class FeedComponent {
             if (!state || !retry || retry.control.isConnected) return
             this.focusedRetry = undefined
             if (document.activeElement !== document.body) return
-            const link = this.releaseLinks()[Math.min(retry.index, state.items.length - 1)]
+            // Scrolling can leave focus on Retry. Keep the release the user moved to in view.
+            const current = this.currentFeedIndex()
+            const index = current === retry.currentIndex ? retry.index : current
+            const link = this.releaseLinks()[Math.min(index, state.items.length - 1)]
             const target = link ?? this.emptyTitle()
             target?.nativeElement.focus()
         })
@@ -447,12 +450,16 @@ export class FeedComponent {
             .markFeedItemViewed({
                 id: feedItem.id,
                 emailId: feedItem.data.emailId,
-                isSnoozed: this.snoozedFeedItems.has(feedItem.id),
+                isSnoozed: this.isSnoozed(feedItem),
             })
             .catch(err => console.error(`Failed to mark feed item ${feedItem.id} as viewed:`, err))
     }
     viewedFeedItems = new Set<string>()
-    snoozedFeedItems = new Set<string>()
+    private readonly snoozedEmails = new Map<string, string>()
+
+    isSnoozed(item: HydratedFeedItem): boolean {
+        return this.snoozedEmails.get(item.id) === item.data.emailId
+    }
 
     @HostListener('document:keydown.S', ['$event'])
     toggleCurrentFeedItemSnoozedState(event?: Event) {
@@ -463,11 +470,11 @@ export class FeedComponent {
             return
         }
 
-        if (this.snoozedFeedItems.has(currentFeedItem.id)) {
-            this.snoozedFeedItems.delete(currentFeedItem.id)
+        if (this.isSnoozed(currentFeedItem)) {
+            this.snoozedEmails.delete(currentFeedItem.id)
             return
         }
-        this.snoozedFeedItems.add(currentFeedItem.id)
+        this.snoozedEmails.set(currentFeedItem.id, currentFeedItem.data.emailId)
     }
 
     @HostListener('document:keydown.ArrowRight', ['$event'])

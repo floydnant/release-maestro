@@ -339,19 +339,11 @@
                                             type="button"
                                             (click)="toggleCurrentFeedItemSnoozedState()"
                                             aria-label="Snooze release"
-                                            [attr.aria-pressed]="snoozedFeedItems.has(feedItem.id)"
-                                            [hlmTooltip]="
-                                                snoozedFeedItems.has(feedItem.id)
-                                                    ? unsnoozeHint()
-                                                    : snoozeHint()
-                                            "
+                                            [attr.aria-pressed]="isSnoozed(feedItem)"
+                                            [hlmTooltip]="isSnoozed(feedItem) ? unsnoozeHint() : snoozeHint()"
                                         >
                                             <app-icon
-                                                [name]="
-                                                    snoozedFeedItems.has(feedItem.id)
-                                                        ? 'snoozeFilled'
-                                                        : 'snooze'
-                                                "
+                                                [name]="isSnoozed(feedItem) ? 'snoozeFilled' : 'snooze'"
                                                 size="20"
                                             ></app-icon>
                                         </button>

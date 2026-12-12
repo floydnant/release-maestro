@@ -349,6 +349,29 @@ describe(FeedComponent.name, () => {
             })
         })
 
+        it.each([
+            ['email-broken', true],
+            ['email-newer', false],
+        ] as const)('keeps a snooze tied to its email when retry returns %s', async (emailId, isSnoozed) => {
+            const broken = failedToLoad(createRelease('broken', []), { message: 'Offline' })
+            const loaded = withPlayableTrack(createRelease('broken', []), 'Opener')
+            loaded.data.emailId = emailId
+            feedService.loadFeed.mockResolvedValueOnce([broken])
+            feedService.reloadFeedItems.mockResolvedValueOnce([loaded])
+            const { feed, host, settle } = await renderFeed()
+            feed.onIntersectionChange(true, broken, 0)
+            feed.toggleCurrentFeedItemSnoozedState()
+            feed.itemRetry$.next(broken)
+            await settle()
+            expect(host.querySelector('.feed-snooze')?.getAttribute('aria-pressed')).toBe(String(isSnoozed))
+            feed.onIntersectionChange(false, loaded, 0)
+            expect(feedService.markFeedItemViewed).toHaveBeenLastCalledWith({
+                id: 'broken',
+                emailId,
+                isSnoozed,
+            })
+        })
+
         it('keeps a retried release with nothing to play unviewed while unplayable releases are hidden', async () => {
             const preorder = failedToLoad(createRelease('preorder', []), {
                 message: 'Could not reach Bandcamp',

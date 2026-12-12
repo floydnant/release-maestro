@@ -135,6 +135,33 @@ test.describe('release feed scenario states', () => {
         expect(await controller.calls('reload-feed-items')).toHaveLength(1)
     })
 
+    test('stays on the current release when a retry finishes after scrolling away', async ({ page }) => {
+        const base = createHydratedRelease()
+        const failed = createHydratedRelease({
+            id: 'retry-offscreen',
+            error: { message: 'Offline' },
+            data: { ...base.data, releaseName: 'First release', tracks: [] },
+        })
+        const next = createHydratedRelease({
+            id: 'next-release',
+            data: { ...base.data, releaseName: 'Next release' },
+        })
+        const controller = await createRendererScenario(
+            page,
+            scenarioBuilder().feed([failed, next]).handler('reload-feed-items', { kind: 'pending' }).build(),
+        )
+        const retry = page.getByRole('button', { name: 'Retry loading First release' })
+        await retry.press('Enter')
+        await expect(retry).toBeDisabled()
+        await retry.press('Shift+j')
+        const current = page.getByRole('article', { name: 'Next release' })
+        await expect(current).toBeInViewport({ ratio: 1 })
+        await expect(retry).toBeFocused()
+        await controller.resolvePending('reload-feed-items', [{ ...failed, error: null, data: base.data }])
+        await expect(current.getByRole('link', { name: 'Next release' })).toBeFocused()
+        await expect(current).toBeInViewport({ ratio: 1 })
+    })
+
     test('keeps keyboard focus when a release retry fails again', async ({ page }) => {
         const base = createHydratedRelease()
         const failed = createHydratedRelease({
