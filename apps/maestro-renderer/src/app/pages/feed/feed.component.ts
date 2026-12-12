@@ -119,6 +119,12 @@ export class FeedComponent {
         )
         return hours === 1 ? '1 hour' : `${hours} hours`
     })
+    /** Hiding keeps an unplayable release unviewed, so it returns once a track can play. */
+    private readonly hideUnplayableReleases = computed(() => {
+        const settings = this.settingsService.settings
+        return resolveFeedSettings(settings.hasValue() ? settings.value()?.feed : undefined)
+            .hideUnplayableReleases
+    })
     readonly snoozeHint = computed(() => `Snooze: show this release again in ${this.snoozeDuration()}`)
     readonly unsnoozeHint = computed(
         () => `Snoozed for ${this.snoozeDuration()}. Unsnooze so it does not come back.`,
@@ -405,6 +411,13 @@ export class FeedComponent {
         // A release that failed to load was never really seen. Leave it in the feed so it can load
         // again, unless Bandcamp refused it: a deleted or private release would otherwise never leave.
         if (feedItem.error && !feedItem.error.isPermanent) return
+        // Retry can load a release the feed would hide as unplayable. Seeing it must not hide it for good.
+        if (
+            !feedItem.error &&
+            this.hideUnplayableReleases() &&
+            !feedItem.data.tracks.some(track => track.streamUrl)
+        )
+            return
 
         // @TODO: Wait a bit before marking the feed item as viewed:
         // item must have been in the viewport for X ms

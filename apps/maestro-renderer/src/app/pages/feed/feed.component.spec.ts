@@ -349,6 +349,24 @@ describe(FeedComponent.name, () => {
             )
         })
 
+        it('keeps a retried release with nothing to play unviewed while unplayable releases are hidden', async () => {
+            const preorder = failedToLoad(createRelease('preorder', []), {
+                message: 'Could not reach Bandcamp',
+            })
+            feedService.loadFeed.mockResolvedValueOnce([preorder])
+            feedService.reloadFeedItems.mockResolvedValueOnce([createRelease('preorder', [])])
+            const { feed, settle } = await renderFeed()
+
+            feed.onIntersectionChange(true, preorder, 0)
+            feed.itemRetry$.next(preorder)
+            await settle()
+            const reloaded = feed.feedState()?.items[0]
+            expect(reloaded?.error).toBeNull()
+            if (reloaded) feed.onIntersectionChange(false, reloaded, 0)
+
+            expect(feedService.markFeedItemViewed).not.toHaveBeenCalled()
+        })
+
         it('reloads releases that failed offline once the connection returns', async () => {
             const offline = failedToLoad(createRelease('offline', []), {
                 message: 'Could not reach Bandcamp',
