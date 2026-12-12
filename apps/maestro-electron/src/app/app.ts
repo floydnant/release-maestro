@@ -93,8 +93,6 @@ export default class App {
         // Initialize core services
         await diContainer.get(DatabaseClient)
         await diContainer.get(SettingsBackendService)
-        const { EmailImportService } = await import('./services/feed/email-import.service')
-        await diContainer.get(EmailImportService)
 
         console.log('Services initialized successfully')
     }

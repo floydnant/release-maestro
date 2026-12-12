@@ -217,6 +217,32 @@ describe('DiContainer singleton initialization', () => {
         }
     })
 
+    it('waits for the remaining global hooks after synchronous and async failures', async () => {
+        const container = new DiContainer({ providers: [] })
+        const failure = new Error('cleanup failed')
+        const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        const finish = deferred()
+        const last = jest.fn(() => finish.promise)
+        const done = jest.fn()
+        container.registerOnDestroy(() => {
+            throw failure
+        })
+        container.registerOnDestroy(() => Promise.reject(failure))
+        container.registerOnDestroy(last)
+
+        try {
+            const shutdown = container.destroyAll().then(done)
+            await new Promise<void>(resolve => setImmediate(resolve))
+            expect(last).toHaveBeenCalledTimes(1)
+            expect(done).not.toHaveBeenCalled()
+            finish.resolve()
+            await shutdown
+            expect(report).toHaveBeenCalledTimes(2)
+        } finally {
+            report.mockRestore()
+        }
+    })
+
     it('runs global cleanup when a provider requested during shutdown fails to initialize', async () => {
         class Pending {}
         const ready = deferred()

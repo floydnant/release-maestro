@@ -87,6 +87,13 @@ export class MetadataBackendService {
         return unwrap(response)
     }
 
+    private cancel(requestId: string): void {
+        // The worker can exit before it acknowledges cancellation. The scan reports its own outcome.
+        void this.sidecar.send('cancel', { requestId }).catch(error => {
+            console.error('Failed to cancel metadata request:', error)
+        })
+    }
+
     prescan(paths: string[], abortSignal?: AbortSignal, batchSize = 200): Observable<MetadataPrescanUpdate> {
         return new Observable<MetadataPrescanUpdate>(subscriber => {
             const { id, done } = this.sidecar.startRequest<PrescanResult>(
@@ -112,7 +119,7 @@ export class MetadataBackendService {
                 },
             )
 
-            const onAbort = () => void this.sidecar.send('cancel', { requestId: id })
+            const onAbort = () => this.cancel(id)
             abortSignal?.addEventListener('abort', onAbort, { once: true })
 
             done.then(
@@ -149,7 +156,7 @@ export class MetadataBackendService {
                 event => subscriber.next(translateScanEvent(event)),
             )
 
-            const onAbort = () => void this.sidecar.send('cancel', { requestId: id })
+            const onAbort = () => this.cancel(id)
             abortSignal?.addEventListener('abort', onAbort, { once: true })
 
             done.then(
@@ -187,7 +194,7 @@ export class MetadataBackendService {
                 event => subscriber.next(translateScanEvent(event)),
             )
 
-            const onAbort = () => void this.sidecar.send('cancel', { requestId: id })
+            const onAbort = () => this.cancel(id)
             abortSignal?.addEventListener('abort', onAbort, { once: true })
 
             done.then(

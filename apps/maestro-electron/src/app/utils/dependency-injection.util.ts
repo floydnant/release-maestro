@@ -76,7 +76,7 @@ export class DiContainer {
         }
 
         // check current scope's cache
-        const cachedValue = this.getValue(injectionToken)
+        const cachedValue = this.getExisting(injectionToken)
         if (cachedValue) {
             if (this.config.debugLogs) {
                 console.debug(`Found cached value for '${injectionToken.name}'`)
@@ -141,13 +141,16 @@ export class DiContainer {
         })
         const initialize = async () => {
             const value = await provider.useFactory(this)
+            let ready = false
             try {
                 if (!timedOut && PROVIDER_INIT in value && typeof value[PROVIDER_INIT] == 'function') {
                     await value[PROVIDER_INIT]()
                 }
+                ready = !timedOut
                 return value
             } finally {
-                if (timedOut) await this.destroyInstance(token, value)
+                // A failed hook may already own a resource, such as a database opened before migration.
+                if (!ready) await this.destroyInstance(token, value)
             }
         }
 
@@ -171,11 +174,9 @@ export class DiContainer {
         }
     }
 
-    private getValue<TValue extends object>(
-        injectionToken: InjectionToken<TValue>,
-    ): Promise<TValue> | undefined {
-        const value = this.instances.get(injectionToken) as Promise<TValue> | undefined
-        return value
+    /** Join an existing request without starting a provider just to cancel its work. */
+    getExisting<TValue extends object>(injectionToken: InjectionToken<TValue>): Promise<TValue> | undefined {
+        return this.instances.get(injectionToken) as Promise<TValue> | undefined
     }
 
     private getProvider<TValue extends object>(
@@ -259,7 +260,15 @@ export class DiContainer {
             await this.destroy(token)
         }
         onProgress?.('running global cleanup')
-        await Promise.all(this.globalOnDestroyFns.map(fn => fn()))
+        await Promise.all(
+            this.globalOnDestroyFns.map(async fn => {
+                try {
+                    await fn()
+                } catch (error) {
+                    console.error('Error during global cleanup:', error)
+                }
+            }),
+        )
 
         if (this.config.debugLogs) console.groupEnd()
     }

@@ -1,6 +1,8 @@
 import { Subject } from 'rxjs'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { LibraryFolderValidation, LibraryScanUpdate } from '@release-maestro/core'
+import { deferred } from '../../../test/fixtures/deferred.fixture'
+import { DiContainer, PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { InMemoryStore } from '../../utils/persistent-store.util'
 import { LibraryScanService, LibraryScanState } from './library-scan.service'
 
@@ -151,6 +153,61 @@ describe('LibraryScanService', () => {
         expect(status.phase).toBe('cancelled')
         expect(status.terminal).toMatchObject({ outcome: 'cancelled', error: null })
         expect(backend.scan).not.toHaveBeenCalled()
+    })
+
+    it('does not start discovery after shutdown while validation and a takeover are pending', async () => {
+        const validation = deferred()
+        folders.validate.mockImplementationOnce(async () => {
+            await validation.promise
+            return [availableFolder('/music')]
+        })
+        class Importer {}
+        const stoppingImport = deferred()
+        const drained = deferred()
+        const container = new DiContainer({
+            providers: [
+                {
+                    provide: Importer,
+                    useValue: {
+                        [PROVIDER_DESTROY]() {
+                            stoppingImport.resolve()
+                            return drained.promise
+                        },
+                    },
+                },
+                { provide: LibraryScanService, useValue: service },
+            ],
+        })
+        await container.get(Importer)
+        await container.get(LibraryScanService)
+        const starting = service.startScan('startup')
+        await Promise.resolve()
+        expect(folders.validate).toHaveBeenCalledTimes(1)
+        const queued = service.startScan('manual', ['/other'])
+        const shutdown = container.destroyAll()
+        await stoppingImport.promise
+        validation.resolve()
+
+        expect((await starting).phase).toBe('cancelled')
+        await expect(queued).rejects.toThrow(/shutting down/)
+        expect(backend.scan).not.toHaveBeenCalled()
+        drained.resolve()
+        await shutdown
+    })
+
+    it('waits for the worker to finish an aborted scan before releasing its dependencies', async () => {
+        const container = new DiContainer({ providers: [{ provide: LibraryScanService, useValue: service }] })
+        await container.get(LibraryScanService)
+        const running = await service.startScan('startup')
+        const signal = backend.scan.mock.calls[0][1] as AbortSignal
+        const done = jest.fn()
+        const stopping = container.destroyAll().then(done)
+        await jest.advanceTimersByTimeAsync(0)
+        expect(signal.aborted).toBe(true)
+        expect(done).not.toHaveBeenCalled()
+        updates$.complete()
+        await stopping
+        expect(running.phase).toBe('cancelled')
     })
 
     it('a completed scan produces a full terminal result and persists only the aggregate', async () => {

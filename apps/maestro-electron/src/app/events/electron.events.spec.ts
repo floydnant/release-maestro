@@ -81,7 +81,7 @@ describe('quit IPC', () => {
         finish.resolve()
         await cleanup
         await jest.advanceTimersByTimeAsync(0)
-        expect(report).toHaveBeenCalledWith('Error during cleanup:', failure)
+        expect(report).toHaveBeenCalledWith('Error during global cleanup:', failure)
         expect(mockExit).toHaveBeenCalledTimes(1)
         expect(mockDestroyAll).toHaveBeenCalledTimes(1)
     })
