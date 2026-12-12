@@ -1,5 +1,6 @@
 import {
     AlbumSortField,
+    BROWSE_WINDOW_MAX_LIMIT,
     emptyAlbumQuery,
     emptySongQuery,
     ExternalRefKeys,
@@ -1248,6 +1249,27 @@ describe('LibraryBrowseRepository', () => {
         })
     })
 
+    it.each(['asc', 'desc'] as const)('uses track order without disc sections %s', direction => {
+        seedAlbum({ id: 'one', title: 'Single disc' })
+        seedAlbum({ id: 'two', title: 'Other album' })
+        seedSong({ id: 'first', title: 'One', albumId: 'one', discNumber: 1, trackNumber: 1 })
+        seedSong({ id: 'second', title: 'Two', albumId: 'one', discNumber: null, trackNumber: 2 })
+        seedSong({ id: 'third', title: 'Three', albumId: 'two', discNumber: 2, trackNumber: 3 })
+        seedSong({ id: 'last', title: 'Ten', albumId: 'two', discNumber: 1, trackNumber: 10 })
+        const sort = { field: SongSortField.trackNumber, direction }
+        const window = { offset: 0, limit: 10 }
+        const single = repository.querySongs({
+            query: query({ filter: { albumIds: ['one'] }, sort }),
+            window,
+        })
+        expect(single.metadata?.discGroups).toEqual([])
+        expect(titlesOf(single)).toEqual(direction === 'asc' ? ['One', 'Two'] : ['Two', 'One'])
+        const all = repository.querySongs({ query: query({ sort }), window })
+        expect(all.metadata?.discGroups).toEqual([])
+        const titles = ['One', 'Two', 'Three', 'Ten']
+        expect(titlesOf(all)).toEqual(direction === 'asc' ? titles : titles.reverse())
+    })
+
     describe('disc boundaries in song windows', () => {
         const discQuery = (): SongQuery =>
             query({
@@ -1267,6 +1289,25 @@ describe('LibraryBrowseRepository', () => {
                     trackTotal: 3,
                 })
             }
+        })
+
+        it('bounds section metadata and keeps the containing disc when scrolling a large box set', () => {
+            const total = BROWSE_WINDOW_MAX_LIMIT + 10
+            seedAlbum({ id: 'box', title: 'Box' })
+            for (let disc = 1; disc <= total; disc++) {
+                seedSong({ id: `box-${disc}`, albumId: 'box', title: 'Song', discNumber: disc })
+            }
+            const query = discQuery()
+            query.filter = { albumIds: ['box'] }
+            const first = repository.querySongs({ query, window: { offset: 0, limit: 1 } })
+            const last = repository.querySongs({ query, window: { offset: total - 1, limit: 1 } })
+            expect(first.metadata.discGroups).toHaveLength(BROWSE_WINDOW_MAX_LIMIT)
+            expect(last.metadata.discWindow).toMatchObject({
+                offset: total - 1,
+                total,
+                revision: first.metadata.discWindow?.revision,
+            })
+            expect(last.metadata.discGroups).toMatchObject([{ discNumber: total, startIndex: total - 1 }])
         })
 
         it('returns absolute boundaries for descending windows, and no groups for another sort', () => {

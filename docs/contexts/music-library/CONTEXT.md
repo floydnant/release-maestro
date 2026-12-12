@@ -133,8 +133,8 @@ and album credits that resolve to that artist.
 _Avoid_: fingerprint, external match, verified identity
 
 **Disc number**:
-The tagged disc position of a song within an album. Album track lists order by disc number, then
-track number. A missing disc number stays `null`; the app does not infer one from file order.
+The tagged disc position of a song within an album. When an album has disc sections, track-number order groups tracks by disc first. Other
+track lists sort by track number alone. A missing disc number stays `null`; the app does not infer one from file order.
 
 **Disc total** / **track total**:
 A file's tagged disc count and track count on one disc. Zero values mean unknown. An album's track

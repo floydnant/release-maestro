@@ -169,6 +169,7 @@ export class SongTableComponent {
     columns = input<readonly SongTableColumn[]>(DEFAULT_SONG_TABLE_COLUMNS)
     /** Group boundaries are query indexes, so a window can start in the middle of a group. */
     groups = input<readonly SongTableGroup[]>([])
+    groupWindow = input<{ offset: number; total: number }>()
     /**
      * A scroll position to put back, in pixels, when this window is the one the user
      * left behind — see `HistoryService`. Null on an ordinary navigation.
@@ -235,8 +236,14 @@ export class SongTableComponent {
     protected total = computed(() => this.result().total)
     protected offset = computed(() => this.result().offset)
     protected rows = computed(() => this.result().rows)
-    protected canvasHeight = computed(() => listRowTop(this.total(), this.groupStarts()))
-    protected windowTop = computed(() => listRowTop(this.offset(), this.groupStarts()))
+    protected canvasHeight = computed(
+        () =>
+            this.total() * LIST_ROW_HEIGHT +
+            (this.groupWindow()?.total ?? this.groups().length) * LIST_GROUP_HEADER_HEIGHT,
+    )
+    protected windowTop = computed(() =>
+        listRowTop(this.offset(), this.groupStarts(), this.groupWindow()?.offset),
+    )
     protected selectedCount = computed(() => selectionSize(this.selection()))
 
     /** Unique per table instance, so two tables on a page cannot collide on row ids. */
@@ -365,7 +372,12 @@ export class SongTableComponent {
         // round trip seeding the page's window exists to avoid.
         const scrollTop = this.restoreScrollTop() ?? element.scrollTop
 
-        const { offset, limit } = listWindowAt(scrollTop, element.clientHeight, this.groupStarts())
+        const { offset, limit } = listWindowAt(
+            scrollTop,
+            element.clientHeight,
+            this.groupStarts(),
+            this.groupWindow()?.offset,
+        )
 
         if (offset == this.lastWindow?.offset && limit == this.lastWindow.limit) return
 
@@ -637,7 +649,7 @@ export class SongTableComponent {
         const rendered = document.getElementById(this.rowElementId(index))
         const top = rendered
             ? rendered.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop
-            : listRowTop(index, this.groupStarts())
+            : listRowTop(index, this.groupStarts(), this.groupWindow()?.offset)
         const bottom = top + this.rowHeightAt(index)
 
         if (top - padding - header < element.scrollTop) {

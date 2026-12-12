@@ -17,6 +17,12 @@ describe('grouped list geometry', () => {
         expect(listRowTop(500_000, groups)).toBe(20_000_048)
     })
 
+    it('includes headings before the loaded groups when restoring a deep window', () => {
+        const top = listRowTop(1_100, [1_000, 1_100], 600)
+        expect(top).toBe(1_100 * 40 + 601 * 24)
+        expect(listWindowAt(top, 800, [1_000, 1_100], 600)).toEqual({ offset: 1_080, limit: 60 })
+    })
+
     it('preserves ungrouped geometry', () => {
         expect(listRowTop(100)).toBe(4000)
         expect(listWindowAt(4000, 800)).toEqual({ offset: 80, limit: 60 })

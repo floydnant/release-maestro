@@ -178,7 +178,6 @@
                     role="row"
                     [id]="rowElementId(index)"
                     [ngClass]="{
-                        'row-missing | opacity-70': !row.present,
                         'justify-center': !groupAt().has(index),
                         'justify-end': groupAt().has(index),
                     }"
@@ -193,13 +192,14 @@
                             role="presentation"
                         >
                             <span>{{ group.label }}</span>
-                            <span class="font-mono text-content-muted">{{ group.summary }}</span>
+                            <span class="font-mono">{{ group.summary }}</span>
                         </div>
                     }
                     <div
                         class="song-table__cells | flex h-10 w-full items-center"
                         role="presentation"
                         [ngClass]="{
+                            'row-missing | opacity-70': !row.present,
                             'row-selected | bg-background-elevated': selected,
                             'row-hover | hover:bg-background-surface': !selected,
                         }"

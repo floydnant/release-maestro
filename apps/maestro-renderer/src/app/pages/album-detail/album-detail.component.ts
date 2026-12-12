@@ -80,9 +80,11 @@ export const ALBUM_ID_PARAM = 'albumId'
 /**
  * Album order, and what the URL means by carrying no sort at all.
  *
- * The read model orders by disc number before track number for this sort.
+ * On multidisc albums, the read model orders by disc before track number.
  */
 const DEFAULT_TRACK_SORT: SongSort = { field: SongSortField.trackNumber, direction: 'asc' }
+
+type AlbumLayout = { query: SongQuery; groupStarts: number[]; precedingGroups: number }
 
 type DetailStatus = 'loading' | 'ready' | 'missing' | 'error'
 
@@ -214,26 +216,28 @@ export class AlbumDetailComponent {
      * The slice the table wants, seeded from that position so the first window fetched
      * is the right one — see `TracksComponent.viewport`.
      */
-    private viewportSource = computed(
+    private viewportSource: Signal<AlbumLayout> = computed(
         () => ({
             query: this.query(),
             groupStarts: this.discGroups().map(group => group.startIndex),
+            precedingGroups: this.result().metadata?.discWindow?.offset ?? 0,
         }),
         {
             equal: (a, b) =>
                 sameQuery(a.query, b.query) &&
+                a.precedingGroups == b.precedingGroups &&
                 a.groupStarts.length == b.groupStarts.length &&
                 a.groupStarts.every((start, index) => start == b.groupStarts[index]),
         },
     )
 
-    protected viewport = linkedSignal<{ query: SongQuery; groupStarts: number[] }, BrowseWindow>({
+    protected viewport = linkedSignal<AlbumLayout, BrowseWindow>({
         source: () => this.viewportSource(),
-        computation: ({ query, groupStarts }, previous) => {
+        computation: ({ query, groupStarts, precedingGroups }, previous) => {
             const restore = untracked(() => this.restoreScrollTop())
             if (previous && sameQuery(previous.source.query, query) && restore == null) return previous.value
             return {
-                offset: offsetForRestore(restore, groupStarts),
+                offset: restore == null ? 0 : listWindowOffsetAt(restore, groupStarts, precedingGroups),
                 limit: previous?.value.limit ?? INITIAL_WINDOW_LIMIT,
             }
         },
@@ -319,17 +323,26 @@ export class AlbumDetailComponent {
         'dateAdded',
     ]
 
-    /**
-     * Selection, on the same ADR 0004 rules as the track list: a refetch that change
-     * the row count re-points any range, so a ranged selection clears and an id-only one
-     * survives. The sort here is fixed, so only the refetch case can ever fire.
-     */
-    private selection_ = linkedSignal<{ query: SongQuery; total: number }, SongSelectionState>({
-        source: () => ({ query: this.query(), total: this.result().total }),
-        computation: ({ query, total }, previous) => {
-            if (!previous) return emptySelection(query)
-            if (!sameQuery(previous.source.query, query)) return emptySelection(query)
-            return selectionAfterRefetch(previous.value, previous.source.total, total)
+    // A rescan can move a disc boundary without changing the album's track count.
+    // The viewport source keeps its identity while the query and boundaries agree.
+    private selection_ = linkedSignal<
+        { layout: AlbumLayout; total: number; revision?: string },
+        SongSelectionState
+    >({
+        source: () => ({
+            layout: this.viewportSource(),
+            total: this.result().total,
+            revision: this.result().metadata?.discWindow?.revision,
+        }),
+        computation: ({ layout, total, revision }, previous) => {
+            if (!previous || !sameQuery(previous.source.layout.query, layout.query))
+                return emptySelection(layout.query)
+            return selectionAfterRefetch(
+                previous.value,
+                previous.source.total,
+                total,
+                revision == null ? previous.source.layout !== layout : previous.source.revision !== revision,
+            )
         },
     })
 
@@ -385,7 +398,3 @@ export class AlbumDetailComponent {
         this.history.consumeScrollRestore()
     }
 }
-
-/** Where a window has to start for a remembered scroll position to be inside it. */
-const offsetForRestore = (scrollTop: number | null, groupStarts: readonly number[]): number =>
-    scrollTop == null ? 0 : listWindowOffsetAt(scrollTop, groupStarts)

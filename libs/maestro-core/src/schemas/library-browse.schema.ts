@@ -243,7 +243,11 @@ export interface SongDiscGroup {
 
 /** Disc sections apply only to a single album in track-number order. */
 export interface SongWindowResult extends BrowseWindowResult<SongRow> {
-    metadata: { discGroups: SongDiscGroup[] }
+    metadata: {
+        discGroups: SongDiscGroup[]
+        /** For more sections than fit in one IPC window, keep absolute layout and selection stable. */
+        discWindow?: { offset: number; total: number; revision: string }
+    }
 }
 
 export interface QuerySongsRequest {

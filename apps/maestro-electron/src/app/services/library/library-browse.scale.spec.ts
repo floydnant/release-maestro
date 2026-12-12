@@ -140,6 +140,7 @@ describe('LibraryBrowseRepository at library scale', () => {
                 artistText: `Artist ${index % 2_000}`,
                 albumTitle: `Album ${index % 5_000}`,
                 albumId: `genre-album-${Math.floor(index / 50)}`,
+                discNumber: index < 50 ? (index % 2) + 1 : null,
                 // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
                 genreText: GENRES[index % GENRES.length]!,
                 // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
@@ -353,6 +354,16 @@ describe('LibraryBrowseRepository at library scale', () => {
 
         expect(plan).not.toMatch(/TEMP B-TREE/i)
         expect(plan).toMatch(/USING (COVERING )?INDEX songs_/)
+    })
+
+    it.each(['genre-album-0', 'genre-album-1'])('uses indexed track order for %s', albumId => {
+        const plan = queryPlan({
+            ...emptySongQuery(),
+            filter: { albumIds: [albumId] },
+            sort: { field: SongSortField.trackNumber, direction: 'asc' },
+        })
+        expect(plan).not.toMatch(/TEMP B-TREE/i)
+        expect(plan).toMatch(/USING (COVERING )?INDEX songs_album_/)
     })
 
     it('still sorts from an index when a filter narrows the window', () => {

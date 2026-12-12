@@ -70,6 +70,7 @@
                     [selection]="selection()"
                     [columns]="columns"
                     [groups]="discGroups()"
+                    [groupWindow]="result().metadata?.discWindow"
                     [restoreScrollTop]="restoreScrollTop()"
                     (sortChange)="onSort($event)"
                     (selectionChange)="onSelectionChange($event)"

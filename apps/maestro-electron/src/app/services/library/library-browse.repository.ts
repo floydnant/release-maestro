@@ -72,7 +72,7 @@ import {
     recordLabelSearchCondition,
     songSearchCondition,
 } from './catalog-search'
-import { mergeExternalRefs, relevantExternalRefsMap } from './library-normalization'
+import { mergeExternalRefs, relevantExternalRefsMap, stableHash } from './library-normalization'
 
 /**
  * The library read side: windowed catalog queries (ADR 0004).
@@ -663,7 +663,8 @@ export class LibraryBrowseRepository {
             const where = this.songConditions(query)
             const { offset } = normalizeWindow(window)
 
-            const metadata = { discGroups: this.songDiscGroups(query) }
+            const groups = this.songDiscGroups(query)
+            const metadata = discWindowMetadata(groups, offset)
             const total =
                 this.database.db.select({ value: count() }).from(songsTable).where(where).get()?.value ?? 0
 
@@ -671,7 +672,7 @@ export class LibraryBrowseRepository {
             // viewport request after a filter narrows the result set is routine, not an error.
             if (offset >= total) return { rows: [], offset, total, metadata }
 
-            const rows = this.songWindowQuery({ query, window }).all()
+            const rows = this.songWindowQuery({ query, window }, groups).all()
 
             const songIds = rows.map(row => row.id)
             const creditsBySong = this.artistCredits(songIds)
@@ -752,7 +753,7 @@ export class LibraryBrowseRepository {
      * precisely the failure the check exists to catch.
      */
     songWindowSql(request: QuerySongsRequest): { sql: string; params: unknown[] } {
-        return this.songWindowQuery(request).toSQL()
+        return this.songWindowQuery(request, this.songDiscGroups(request.query)).toSQL()
     }
 
     /**
@@ -762,7 +763,7 @@ export class LibraryBrowseRepository {
      * The album join is `LEFT` on purpose — a song need not belong to one, and an
      * inner join would silently drop every album-less song out of the library.
      */
-    private songWindowQuery({ query, window }: QuerySongsRequest) {
+    private songWindowQuery({ query, window }: QuerySongsRequest, discGroups: SongDiscGroup[]) {
         const { offset, limit } = normalizeWindow(window)
 
         return this.database.db
@@ -790,7 +791,7 @@ export class LibraryBrowseRepository {
             .from(songsTable)
             .leftJoin(albumsTable, eq(songsTable.albumId, albumsTable.id))
             .where(this.songConditions(query))
-            .orderBy(...this.songOrdering(query.sort))
+            .orderBy(...this.songOrdering(query.sort, discGroups))
             .limit(limit)
             .offset(offset)
     }
@@ -893,8 +894,13 @@ export class LibraryBrowseRepository {
      * that SQLite can walk in one direction — `title DESC, id ASC` is not the reverse
      * of any single index, and would cost a temp B-tree on every window.
      */
-    private songOrdering(sort: SongQuery['sort']): SQL[] {
-        return songOrdering(sort)
+    private songOrdering(sort: SongQuery['sort'], discGroups: SongDiscGroup[]): SQL[] {
+        const direction = sort.direction == 'desc' ? desc : asc
+        // Only a grouped album window orders by disc. Mixed NULL and disc-one tags
+        // on a single disc must not split an otherwise continuous track order.
+        const order = [direction(sortColumns[sort.field]), direction(songsTable.id)]
+        if (discGroups.length > 0) order.unshift(direction(songsTable.discNumber))
+        return order
     }
 
     /**
@@ -1312,20 +1318,20 @@ export class LibraryBrowseRepository {
 type CatalogEntityTable =
     typeof artistsTable | typeof genresTable | typeof recordLabelsTable | typeof albumsTable
 
-/**
- * The exact ordering a browse window is served in, id tiebreaker included.
- *
- * Exported so the scale check can ask SQLite to explain *this* ordering rather than
- * re-deriving it from a second field-to-column table of its own. That duplicate is
- * how a check like this goes quietly stale: add a sortable column and it covers
- * everything except the one you added.
- */
-export const songOrdering = (sort: SongQuery['sort']): SQL[] => {
-    const direction = sort.direction == 'desc' ? desc : asc
-    if (sort.field == SongSortField.trackNumber) {
-        return [direction(songsTable.discNumber), direction(songsTable.trackNumber), direction(songsTable.id)]
+// A malformed album can have a distinct disc number on every song. A window of N
+// songs intersects at most N groups, including the group already in progress.
+const discWindowMetadata = (groups: SongDiscGroup[], offset: number): SongWindowResult['metadata'] => {
+    if (groups.length <= BROWSE_WINDOW_MAX_LIMIT) return { discGroups: groups }
+    const next = groups.findIndex(group => group.startIndex > offset)
+    const first = (next < 0 ? groups.length : next) - 1
+    return {
+        discGroups: groups.slice(first, first + BROWSE_WINDOW_MAX_LIMIT),
+        discWindow: {
+            offset: first,
+            total: groups.length,
+            revision: stableHash(groups.map(group => [group.discNumber, group.startIndex])),
+        },
     }
-    return [direction(sortColumns[sort.field]), direction(songsTable.id)]
 }
 
 const sortColumns: Record<SongSortField, AnySQLiteColumn> = {

@@ -6,8 +6,12 @@ export const LIST_GROUP_HEADER_HEIGHT = 24
 const OVERSCAN_ROWS = 20
 
 /** A group header consumes space only at its boundary. Memory stays proportional to groups. */
-export const listRowTop = (index: number, groupStarts: readonly number[] = []): number => {
-    let headers = 0
+export const listRowTop = (
+    index: number,
+    groupStarts: readonly number[] = [],
+    precedingGroups = 0,
+): number => {
+    let headers = precedingGroups
     for (const start of groupStarts) {
         if (start >= index) break
         headers += 1
@@ -15,8 +19,12 @@ export const listRowTop = (index: number, groupStarts: readonly number[] = []): 
     return index * LIST_ROW_HEIGHT + headers * LIST_GROUP_HEADER_HEIGHT
 }
 
-export const listIndexAt = (scrollTop: number, groupStarts: readonly number[] = []): number => {
-    let headers = 0
+export const listIndexAt = (
+    scrollTop: number,
+    groupStarts: readonly number[] = [],
+    precedingGroups = 0,
+): number => {
+    let headers = precedingGroups
     for (const start of groupStarts) {
         const headerTop = start * LIST_ROW_HEIGHT + headers * LIST_GROUP_HEADER_HEIGHT
         if (scrollTop < headerTop) break
@@ -27,14 +35,18 @@ export const listIndexAt = (scrollTop: number, groupStarts: readonly number[] = 
 }
 
 /** Pages seed the first query here so restoring scroll does not fetch an unused window at the top. */
-export const listWindowOffsetAt = (scrollTop: number, groupStarts: readonly number[] = []): number =>
-    Math.max(0, listIndexAt(scrollTop, groupStarts) - OVERSCAN_ROWS)
+export const listWindowOffsetAt = (
+    scrollTop: number,
+    groupStarts: readonly number[] = [],
+    precedingGroups = 0,
+): number => Math.max(0, listIndexAt(scrollTop, groupStarts, precedingGroups) - OVERSCAN_ROWS)
 
 export const listWindowAt = (
     scrollTop: number,
     viewportHeight: number,
     groupStarts: readonly number[] = [],
+    precedingGroups = 0,
 ): BrowseWindow => ({
-    offset: listWindowOffsetAt(scrollTop, groupStarts),
+    offset: listWindowOffsetAt(scrollTop, groupStarts, precedingGroups),
     limit: Math.ceil(viewportHeight / LIST_ROW_HEIGHT) + OVERSCAN_ROWS * 2,
 })

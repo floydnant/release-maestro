@@ -187,6 +187,16 @@ describe('song selection', () => {
             expect(isEmptySelection(selectionAfterRefetch(state, 1_000, 1_001))).toBe(true)
         })
 
+        it('drops ranges and anchors when disc boundaries shift without changing the count', () => {
+            const picked = selectOnly(query, row(2))
+            const ranged = selectRange(picked, { start: 2, end: 4 })
+            expect(isEmptySelection(selectionAfterRefetch(ranged, 6, 6, true))).toBe(true)
+            expect(selectionAfterRefetch(picked, 6, 6, true)).toMatchObject({
+                anchor: null,
+                included: picked.included,
+            })
+        })
+
         it('keeps a range-holding selection when the row count is unchanged', () => {
             const state = selectRange(emptySelection(query), { start: 12, end: 45 })
 

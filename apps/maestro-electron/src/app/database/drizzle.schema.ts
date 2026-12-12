@@ -257,12 +257,9 @@ export const songsTable = sqliteTable(
         index('songs_added_at_idx').on(table.addedAt, table.id),
         index('songs_track_number_idx').on(table.trackNumber, table.id),
 
-        // The album detail page's track list: `WHERE album_id = ? ORDER BY
-        // disc_number, track_number, id`. `songs_disc_track_idx` alone cannot serve it — the
-        // equality on `album_id` has to be the index's leading column, or SQLite
-        // filters by album and then sorts what is left in a temp B-tree.
+        // Album detail uses disc order only when the tags establish multiple discs.
+        index('songs_album_id_track_number_idx').on(table.albumId, table.trackNumber, table.id),
         index('songs_album_disc_track_idx').on(table.albumId, table.discNumber, table.trackNumber, table.id),
-        index('songs_disc_track_idx').on(table.discNumber, table.trackNumber, table.id),
     ],
 )
 
