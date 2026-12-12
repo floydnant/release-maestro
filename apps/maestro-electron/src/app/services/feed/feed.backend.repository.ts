@@ -73,17 +73,21 @@ export class FeedBackendRepository {
      * after their URLs and view history move to it, and their IDs stay addressable as aliases.
      * A viewed item becomes unviewed again when an announcement newer than its event date arrives, or
      * when it absorbs an item the user has not seen. It then takes that email's date and source.
+     *
+     * Returns how many viewed items became unviewed again, which the feed shows like new ones.
      */
-    async ingestFeedItems(feedItemsToIngest: FeedItemWithPurchases[]) {
-        if (feedItemsToIngest.length == 0) return
+    async ingestFeedItems(feedItemsToIngest: FeedItemWithPurchases[]): Promise<number> {
+        if (feedItemsToIngest.length == 0) return 0
 
+        let resurfaced = 0
         const aliases = new Map<string, string>()
         this.db.db.transaction(tx => {
             const itemsWithoutUrls = this.itemsWithoutUrls(tx)
             for (const incoming of feedItemsToIngest) {
                 const urls = releaseUrlsOf(incoming)
                 const legacyIds = urls.flatMap(url => itemsWithoutUrls.get(url) ?? [])
-                const id = this.saveFeedItem(tx, incoming, urls, legacyIds, aliases)
+                const { id, wasResurfaced } = this.saveFeedItem(tx, incoming, urls, legacyIds, aliases)
+                if (wasResurfaced) resurfaced++
                 // URLs the item already owns are kept as they are.
                 tx.insert(feedReleaseUrlsTable)
                     .values(urls.map(url => ({ url, feedItemId: id })))
@@ -94,6 +98,7 @@ export class FeedBackendRepository {
         })
         // Publish aliases only after the transaction commits.
         for (const [id, retainedId] of aliases) this.mergedItemIds.set(id, retainedId)
+        return resurfaced
     }
 
     /**
@@ -122,7 +127,8 @@ export class FeedBackendRepository {
 
     /**
      * Inserts the item, or merges it into the oldest stored item that owns one of its URLs or is a
-     * legacy item naming one of them, and returns the ID it is saved under.
+     * legacy item naming one of them. Returns the ID it is saved under, and whether a viewed item
+     * became unviewed.
      */
     private saveFeedItem(
         tx: Transaction,
@@ -130,7 +136,7 @@ export class FeedBackendRepository {
         urls: string[],
         legacyIds: string[],
         aliases: Map<string, string>,
-    ): string {
+    ): { id: string; wasResurfaced: boolean } {
         const [retained, ...absorbed] = tx
             .select()
             .from(feedItemsTable)
@@ -156,7 +162,7 @@ export class FeedBackendRepository {
             .map(row => feedItemMasterSchema.parse(row))
         if (!retained) {
             tx.insert(feedItemsTable).values(incoming).run()
-            return incoming.id
+            return { id: incoming.id, wasResurfaced: false }
         }
         // The next single or the album itself, announced after an earlier single was viewed. A reread
         // of the same announcement carries the same date, so it leaves the viewed state alone.
@@ -198,7 +204,7 @@ export class FeedBackendRepository {
             })
             .where(eq(feedItemsTable.id, retained.id))
             .run()
-        return retained.id
+        return { id: retained.id, wasResurfaced: !!resurfacedBy && retained.lastViewedAt !== null }
     }
 
     /**

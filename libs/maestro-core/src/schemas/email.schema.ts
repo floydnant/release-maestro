@@ -54,6 +54,7 @@ export type EmailImportProgress =
           phase: 'completed'
           totalProcessed: number
           totalImported: number
+          /** Releases new to the feed: added, or viewed before and brought back by a newer email. */
           newlyImported: number
           /** Messages left for the next import after retries were exhausted. */
           skippedEmails?: number

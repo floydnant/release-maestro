@@ -187,6 +187,39 @@ describe('FeedBackendService email import', () => {
         },
     )
 
+    it('counts a viewed release that a newer announcement brings back as newly imported', async () => {
+        jest.useFakeTimers({ now: new Date('2026-10-02T10:00:00Z') })
+        try {
+            const albumUrl = 'https://test.bandcamp.com/album/resurfaced'
+            const importEmails = async (...emails: EmailImportStreamPacket[]) => {
+                emails$ = new Subject()
+                const { updates } = await runImport()
+                for (const email of emails) emails$.next(email)
+                emails$.complete()
+                return (await updates).at(-1)
+            }
+            await importEmails(releasePacket('2026-10-01T21:40:12', albumUrl))
+            const [stored] = await feedRepository.listFeedItems({
+                index: 0,
+                count: 1,
+                snoozeHours: DEFAULT_FEED_SNOOZE_HOURS,
+            })
+            if (!stored) throw new Error('The announcement was not stored')
+            await feedRepository.markFeedItemViewed(stored.id, stored.type, false)
+
+            // A caught-up feed reloads only when the import reports new releases.
+            jest.setSystemTime(new Date('2026-10-16T10:00:00Z'))
+            await expect(importEmails(releasePacket('2026-10-15T21:40:12', albumUrl))).resolves.toMatchObject(
+                {
+                    phase: 'completed',
+                    newlyImported: 1,
+                },
+            )
+        } finally {
+            jest.useRealTimers()
+        }
+    })
+
     it('completes an empty export without reporting queued processing', async () => {
         const { updates } = await runImport()
         emails$.complete()
