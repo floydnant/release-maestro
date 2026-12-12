@@ -1,5 +1,7 @@
 import { DiProviderNotFoundException } from './dependency-injection.exceptions'
 
+const PROVIDER_INIT_TIMEOUT_MS = 30_000
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyConstructor<TInstance> = new (...args: any[]) => TInstance
 
@@ -91,10 +93,7 @@ export class DiContainer {
             this.instances.set(injectionToken, initialization)
 
             try {
-                return (await initialization) as TValue
-            } catch (error) {
-                this.instances.delete(injectionToken)
-                throw error
+                return await initialization
             } finally {
                 if (this.config.debugLogs) console.groupEnd()
             }
@@ -115,26 +114,55 @@ export class DiContainer {
     private async initProvider<TValue extends object>(
         provider: Provider<InjectionToken<TValue>>,
     ): Promise<TValue> {
-        if (this.config.debugLogs) {
-            console.group(`Instantiating '${provider.provide.name}'`)
+        if (isValueProvider(provider)) return provider.useValue
+
+        const token = provider.provide
+        if (this.config.debugLogs) console.group(`Instantiating '${token.name}'`)
+
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let timedOut = false
+        const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+                timedOut = true
+                reject(
+                    new Error(
+                        `Initialization of '${token.name}' timed out after ${PROVIDER_INIT_TIMEOUT_MS}ms`,
+                    ),
+                )
+            }, PROVIDER_INIT_TIMEOUT_MS)
+        })
+        const initialize = async () => {
+            const value = await provider.useFactory(this)
+            try {
+                if (!timedOut && PROVIDER_INIT in value && typeof value[PROVIDER_INIT] == 'function') {
+                    await value[PROVIDER_INIT]()
+                }
+                return value
+            } finally {
+                if (timedOut) await this.destroyInstance(value)
+            }
         }
 
-        if (isValueProvider(provider)) {
+        const work = initialize()
+        try {
+            return await Promise.race([work, timeout])
+        } catch (error) {
+            if (timedOut) {
+                // A timeout cannot cancel the factory. Keep retries from creating a second instance
+                // until the abandoned attempt settles and any late resource has been released.
+                void work
+                    .catch(error =>
+                        console.error(`Late initialization or cleanup of '${token.name}' failed:`, error),
+                    )
+                    .finally(() => this.instances.delete(token))
+            } else {
+                this.instances.delete(token)
+            }
+            throw error
+        } finally {
+            clearTimeout(timer)
             if (this.config.debugLogs) console.groupEnd()
-
-            return provider.useValue
         }
-
-        const value = await provider.useFactory(this)
-
-        if (typeof value == 'object' && PROVIDER_INIT in value && typeof value[PROVIDER_INIT] == 'function') {
-            const initFn = value[PROVIDER_INIT]
-            await initFn.call(value)
-        }
-
-        if (this.config.debugLogs) console.groupEnd()
-
-        return value
     }
 
     private getValue<TValue extends object>(
@@ -192,20 +220,19 @@ export class DiContainer {
         } catch {
             return
         }
-        if (
-            typeof instance == 'object' &&
-            PROVIDER_DESTROY in instance &&
-            typeof instance[PROVIDER_DESTROY] == 'function'
-        ) {
-            const internalDestroyFn = instance[PROVIDER_DESTROY]
-            await internalDestroyFn.call(instance)
-        }
+        if (instance) await this.destroyInstance(instance)
 
         const externalDestroyFn = this.instanceOnDestroyFns.get(injectionToken)
         await externalDestroyFn?.()
 
         this.instances.delete(injectionToken)
         this.instanceOnDestroyFns.delete(injectionToken)
+    }
+
+    private async destroyInstance(instance: object): Promise<void> {
+        if (PROVIDER_DESTROY in instance && typeof instance[PROVIDER_DESTROY] == 'function') {
+            await instance[PROVIDER_DESTROY]()
+        }
     }
 
     async destroyAll(): Promise<void> {

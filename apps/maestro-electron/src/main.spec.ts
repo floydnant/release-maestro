@@ -110,6 +110,21 @@ describe('main-process shutdown', () => {
         expect(mockApp.quit).toHaveBeenCalledTimes(1)
     })
 
+    it('cleans up other services if the import service never became available', async () => {
+        await import('./main')
+        const failure = new Error('EmailImportService timed out')
+        mockGet.mockRejectedValue(failure)
+        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        const quitRequested = new Promise<void>(resolve => mockApp.quit.mockImplementation(resolve))
+
+        mockApp.emit('before-quit', { preventDefault: jest.fn() })
+        await quitRequested
+
+        expect(consoleError).toHaveBeenCalledWith(expect.any(String), failure)
+        expect(mockStop).not.toHaveBeenCalled()
+        expect(mockDestroyAll).toHaveBeenCalledTimes(1)
+    })
+
     it('still quits if dependency cleanup fails', async () => {
         await import('./main')
         const failure = new Error('database cleanup failed')

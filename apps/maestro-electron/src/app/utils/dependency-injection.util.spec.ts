@@ -72,6 +72,76 @@ describe('DiContainer singleton initialization', () => {
         expect(useFactory).toHaveBeenCalledTimes(2)
     })
 
+    describe('stalled initialization', () => {
+        beforeEach(() => {
+            jest.useFakeTimers()
+        })
+
+        afterEach(() => {
+            jest.useRealTimers()
+        })
+
+        it('bounds the shared wait and still cleans up ready providers and global hooks', async () => {
+            class Ready {}
+            const destroy = jest.fn()
+            const cleanup = jest.fn()
+            const factory = deferred()
+            const late = { [PROVIDER_INIT]: jest.fn(), [PROVIDER_DESTROY]: jest.fn() }
+            const useFactory = jest.fn(async () => {
+                await factory.promise
+                return late
+            })
+            const container = new DiContainer({
+                providers: [
+                    { provide: Ready, useValue: { [PROVIDER_DESTROY]: destroy } },
+                    { provide: Resource, useFactory },
+                ],
+            })
+            container.registerOnDestroy(cleanup)
+            await container.get(Ready)
+
+            const first = expect(container.get(Resource)).rejects.toThrow(/Resource.*timed out/)
+            await jest.advanceTimersByTimeAsync(29_000)
+            const second = expect(container.get(Resource)).rejects.toThrow(/Resource.*timed out/)
+            const shutdown = container.destroyAll()
+            await jest.advanceTimersByTimeAsync(999)
+            expect(cleanup).not.toHaveBeenCalled()
+            await jest.advanceTimersByTimeAsync(1)
+
+            await Promise.all([first, second, shutdown])
+            expect(useFactory).toHaveBeenCalledTimes(1)
+            expect(destroy).toHaveBeenCalledTimes(1)
+            expect(cleanup).toHaveBeenCalledTimes(1)
+
+            factory.resolve()
+            await jest.advanceTimersByTimeAsync(0)
+            expect(late[PROVIDER_INIT]).not.toHaveBeenCalled()
+            expect(late[PROVIDER_DESTROY]).toHaveBeenCalledTimes(1)
+        })
+
+        it('never overlaps attempts and disposes an instance whose init hook finishes late', async () => {
+            const ready = deferred()
+            const destroy = jest.fn()
+            const late = { [PROVIDER_INIT]: () => ready.promise, [PROVIDER_DESTROY]: destroy }
+            const retry = new Resource()
+            const useFactory = jest.fn().mockReturnValueOnce(late).mockReturnValue(retry)
+            const container = new DiContainer({ providers: [{ provide: Resource, useFactory }] })
+
+            const first = expect(container.get(Resource)).rejects.toThrow(/Resource.*timed out/)
+            await jest.advanceTimersByTimeAsync(30_000)
+            await first
+            await expect(container.get(Resource)).rejects.toThrow(/Resource.*timed out/)
+            expect(useFactory).toHaveBeenCalledTimes(1)
+            expect(destroy).not.toHaveBeenCalled()
+
+            ready.resolve()
+            await jest.advanceTimersByTimeAsync(0)
+            expect(destroy).toHaveBeenCalledTimes(1)
+            expect(await container.get(Resource)).toBe(retry)
+            expect(jest.getTimerCount()).toBe(0)
+        })
+    })
+
     it('drains initialization before destroying the instance during shutdown', async () => {
         const ready = deferred()
         const resource = { [PROVIDER_DESTROY]: jest.fn() }
