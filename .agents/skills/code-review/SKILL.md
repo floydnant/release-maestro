@@ -12,7 +12,7 @@ Review committed and uncommitted changes on four independent axes:
 - **Architecture.** Does the design fix the cause in its owner and keep future changes local?
 - **Spec.** Does the change implement the originating issue or stated scope?
 
-Run each axis in a separate sub-agent, in parallel as slots allow. The parent owns verification evidence, missing checks, and the
+Run each axis in a separate sub-agent with clean context, in parallel as slots allow. The parent owns verification evidence, missing checks, and the
 final judgement. Leave fixes for a separate request.
 
 When the diff changes agent guidance, review the instructions themselves. For each consequential rule,
@@ -100,8 +100,7 @@ Pass the sub-agent the files that actually exist here:
 
 When the diff touches documentation, Standards must also check that those docs stay true to the code
 and workflows, per `AGENTS.md` ("Keeping the docs true"). If code changes warrant a doc update but the
-diff doesn't include it, report that as a Standards finding too, for example if a new concept is
-introduced in the code but not documented.
+diff doesn't include it, report that as a Standards finding too.
 
 For changed agent guidance, also read `.agents/skills/writing-for-agents/SKILL.md` and the guidance
 that the changed instructions invoke. Test the directions against realistic tasks. Check whether an
