@@ -1142,9 +1142,17 @@ describe('LibraryBrowseRepository', () => {
         it("prefers the song's own artwork", () => {
             seedSong({ id: 'a', title: 'Archangel', albumId: 'album-untrue', coverPath: '/covers/song.png' })
 
-            const result = repository.querySongs({ query: query(), window: { offset: 0, limit: 10 } })
+            const statements: string[] = []
+            const reader = new LibraryBrowseRepository({
+                db: drizzle(sqlite, {
+                    schema,
+                    logger: { logQuery: statement => statements.push(statement) },
+                }),
+            })
+            const result = reader.querySongs({ query: query(), window: { offset: 0, limit: 10 } })
 
             expect(result.rows[0]?.coverPath).toBe('/covers/song.png')
+            expect(statements.some(statement => /group by .*cover_path/i.test(statement))).toBe(false)
         })
 
         it("falls back to the album's, because a track with no embedded art still has an album", () => {

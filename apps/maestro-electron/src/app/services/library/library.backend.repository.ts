@@ -548,54 +548,51 @@ export class LibraryBackendRepository {
             )) {
                 const members = tx
                     .select({
-                        count: count(),
                         dateAdded: max(songsTable.createdAt),
                     })
                     .from(songsTable)
                     .where(eq(songsTable.albumId, affectedAlbumId))
                     .get()
-                if (!members || members.count == 0) {
-                    tx.delete(albumsTable).where(eq(albumsTable.id, affectedAlbumId)).run()
-                } else {
-                    tx.update(albumsTable)
-                        .set({ dateAdded: members.dateAdded })
-                        .where(eq(albumsTable.id, affectedAlbumId))
+                // Another track can rejoin this album later in the same scan.
+                // Keep its ID until removeUnusedCatalogEntities runs at completion.
+                tx.update(albumsTable)
+                    .set({ dateAdded: members?.dateAdded ?? null })
+                    .where(eq(albumsTable.id, affectedAlbumId))
+                    .run()
+                // Member aliases may have distinct user-confirmed resolutions even
+                // when their normalized album identity agrees. Retain every credit.
+                const credits = tx
+                    .select({ artistId: artistRawNameArtistsTable.artistId })
+                    .from(songsTable)
+                    .innerJoin(
+                        artistRawNamesTable,
+                        eq(artistRawNamesTable.rawText, songsTable.rawAlbumArtist),
+                    )
+                    .innerJoin(
+                        artistRawNameArtistsTable,
+                        eq(artistRawNameArtistsTable.artistRawNameId, artistRawNamesTable.id),
+                    )
+                    .innerJoin(artistsTable, eq(artistsTable.id, artistRawNameArtistsTable.artistId))
+                    .where(eq(songsTable.albumId, affectedAlbumId))
+                    .groupBy(artistRawNameArtistsTable.artistId)
+                    .orderBy(
+                        asc(min(artistRawNameArtistsTable.position)),
+                        asc(artistsTable.name),
+                        asc(artistsTable.id),
+                    )
+                    .all()
+                tx.delete(albumArtistsTable).where(eq(albumArtistsTable.albumId, affectedAlbumId)).run()
+                if (credits.length > 0)
+                    tx.insert(albumArtistsTable)
+                        .values(
+                            credits.map((credit, position) => ({
+                                albumId: affectedAlbumId,
+                                artistId: credit.artistId,
+                                role: 'primary',
+                                position,
+                            })),
+                        )
                         .run()
-                    // Member aliases may have distinct user-confirmed resolutions even
-                    // when their normalized album identity agrees. Retain every credit.
-                    const credits = tx
-                        .select({ artistId: artistRawNameArtistsTable.artistId })
-                        .from(songsTable)
-                        .innerJoin(
-                            artistRawNamesTable,
-                            eq(artistRawNamesTable.rawText, songsTable.rawAlbumArtist),
-                        )
-                        .innerJoin(
-                            artistRawNameArtistsTable,
-                            eq(artistRawNameArtistsTable.artistRawNameId, artistRawNamesTable.id),
-                        )
-                        .innerJoin(artistsTable, eq(artistsTable.id, artistRawNameArtistsTable.artistId))
-                        .where(eq(songsTable.albumId, affectedAlbumId))
-                        .groupBy(artistRawNameArtistsTable.artistId)
-                        .orderBy(
-                            asc(min(artistRawNameArtistsTable.position)),
-                            asc(artistsTable.name),
-                            asc(artistsTable.id),
-                        )
-                        .all()
-                    tx.delete(albumArtistsTable).where(eq(albumArtistsTable.albumId, affectedAlbumId)).run()
-                    if (credits.length > 0)
-                        tx.insert(albumArtistsTable)
-                            .values(
-                                credits.map((credit, position) => ({
-                                    albumId: affectedAlbumId,
-                                    artistId: credit.artistId,
-                                    role: 'primary',
-                                    position,
-                                })),
-                            )
-                            .run()
-                }
             }
 
             tx.delete(songArtistsTable).where(eq(songArtistsTable.songId, songId)).run()

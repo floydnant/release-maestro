@@ -47,6 +47,8 @@ import {
     exists,
     inArray,
     isNotNull,
+    isNull,
+    or,
     max,
     not,
     sql,
@@ -58,6 +60,8 @@ import { DatabaseClient } from '../../database/database.client'
 import {
     albumArtistsTable,
     albumsTable,
+    artistRawNameArtistsTable,
+    artistRawNamesTable,
     artistsTable,
     genresTable,
     recordLabelsTable,
@@ -188,6 +192,17 @@ export class LibraryBrowseRepository {
     }
 
     private albumArtistRefsQuery(artistId: string) {
+        // An album may combine multiple independently resolved aliases. Only a
+        // split of this song's own alias makes its reference ambiguous.
+        const otherResolution = this.database.db
+            .select({ id: artistRawNameArtistsTable.artistId })
+            .from(artistRawNameArtistsTable)
+            .where(
+                and(
+                    eq(artistRawNameArtistsTable.artistRawNameId, artistRawNamesTable.id),
+                    not(eq(artistRawNameArtistsTable.artistId, artistId)),
+                ),
+            )
         const otherArtist = this.database.db
             .select({ id: albumArtistsTable.artistId })
             .from(albumArtistsTable)
@@ -203,13 +218,25 @@ export class LibraryBrowseRepository {
                 sql`${albumArtistsTable} as credited_album indexed by ${sql.identifier('album_artists_artist_id_idx')}`,
             )
             .innerJoin(songsTable, eq(songsTable.albumId, sql<string>`credited_album.album_id`))
+            .leftJoin(artistRawNamesTable, eq(artistRawNamesTable.rawText, songsTable.rawAlbumArtist))
+            .leftJoin(
+                sql`${artistRawNameArtistsTable} as resolution`,
+                and(
+                    eq(sql<string>`resolution.artist_raw_name_id`, artistRawNamesTable.id),
+                    eq(sql<string>`resolution.artist_id`, artistId),
+                ),
+            )
             .innerJoin(sql`json_each(${songsTable.externalRefs}) as ref_key`, sql`true`)
             .innerJoin(sql`json_each(ref_key.value) as ref_value`, sql`true`)
             .where(
                 and(
                     eq(sql<string>`credited_album.artist_id`, artistId),
                     inArray(sql<string>`ref_key.key`, relevantExternalRefsMap.albumArtists),
-                    not(exists(otherArtist)),
+                    or(
+                        and(isNotNull(sql`resolution.artist_id`), not(exists(otherResolution))),
+                        // Older imports may have album credits but no raw name.
+                        and(isNull(artistRawNamesTable.id), not(exists(otherArtist))),
+                    ),
                 ),
             )
     }
@@ -677,7 +704,7 @@ export class LibraryBrowseRepository {
             const creditsBySong = this.artistCredits(songIds)
             const genresBySong = this.genres(songIds)
             const coversByAlbum = this.albumCovers(
-                rows.flatMap(row => (row.albumId == null ? [] : [row.albumId])),
+                rows.flatMap(row => (row.coverPath == null && row.albumId != null ? [row.albumId] : [])),
             )
 
             return {

@@ -167,7 +167,7 @@ Album fields come from the songs' normalized tags. The identity key groups songs
 album artist, record label, catalog number, date, and the explicit year tag. The displayed year falls
 back to the leading year in the date. Different identity values mean different albums, even when
 only one song was retagged. A rescan moves that song alone, keeps its song ID, and deletes its old
-album only after the last member leaves. Missing songs remain members. Links to deleted albums
+album at scan completion if no members remain. Temporary gaps during a swap preserve the album ID. Missing songs remain members. Links to deleted albums
 resolve to no album; the scanner does not guess that similarly named albums should merge.
 
 An album retains the union of its members' resolved album-artist credits, including missing members.
@@ -175,7 +175,7 @@ Whitespace-equivalent raw aliases can carry different confirmed resolutions; eac
 is linked once, in stable credit order. Rereading another member does not overwrite those links.
 
 Cover art is per song. An album prefers artwork from reachable members, choosing the most common
-cover and breaking ties by its content-addressed path. If no reachable member has artwork, it uses
+stored cover path and breaking ties by path. Identical folder images at distinct paths count separately. If no reachable member has artwork, it uses
 retained artwork from missing members by the same rule. The choice is independent of read order.
 Artwork differences are valid and produce no normalization issue. An album's date added is
 recomputed when a song joins or leaves it.

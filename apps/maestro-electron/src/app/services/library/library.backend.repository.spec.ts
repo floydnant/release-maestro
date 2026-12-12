@@ -497,6 +497,7 @@ describe('LibraryBackendRepository', () => {
 
         repository.ingestMetadata({ ...second, ...edit }, secondFact, scannedAt, EXTRACTOR_VERSION)
         repository.ingestMetadata({ ...first, ...edit }, fact, scannedAt, EXTRACTOR_VERSION)
+        repository.removeUnusedCatalogEntities()
         const songs = db.select().from(songsTable).orderBy(asc(songsTable.path)).all()
         const albums = db.select().from(albumsTable).all()
         expect(songs.map(song => song.id)).toEqual(originalSongs.map(song => song.id))
@@ -552,15 +553,42 @@ describe('LibraryBackendRepository', () => {
         expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverPath).toBeNull()
     })
 
+    it('keeps both album links when two tracks swap albums in a single scan', () => {
+        const at = new Date(fact.modifiedAt)
+        const secondFact = { ...fact, path: '/music/b.flac', fileName: 'b.flac' }
+        const first = newSongFixture({ albumTitle: 'Alpha' })
+        const second = newSongFixture({ ...secondFact, albumTitle: 'Beta' })
+        const albums = () =>
+            db
+                .select({ id: albumsTable.id, title: albumsTable.title })
+                .from(albumsTable)
+                .orderBy(asc(albumsTable.title))
+                .all()
+        repository.ingestMetadata(first, fact, at, EXTRACTOR_VERSION)
+        repository.ingestMetadata(second, secondFact, at, EXTRACTOR_VERSION)
+        const original = albums()
+        repository.ingestMetadata({ ...first, albumTitle: 'Beta' }, fact, at, EXTRACTOR_VERSION)
+        repository.ingestMetadata({ ...second, albumTitle: 'Alpha' }, secondFact, at, EXTRACTOR_VERSION)
+        repository.removeUnusedCatalogEntities()
+        expect(albums()).toEqual(original)
+    })
+
     it('retains confirmed album-artist aliases independently of member read order', () => {
         const scannedAt = new Date('2026-06-15T10:00:00Z')
-        const first = newSongFixture({ albumTitle: 'Album', albumArtist: 'Artist' })
+        const first = newSongFixture({
+            albumTitle: 'Album',
+            albumArtist: 'Artist',
+            extraMetadata: [['MUSICBRAINZ_ALBUM_ARTIST_ID', 'first-id']],
+        })
         const secondFact = { ...fact, path: '/music/alias.flac', fileName: 'alias.flac' }
         const second = {
             ...first,
             path: secondFact.path,
             fileName: secondFact.fileName,
             albumArtist: ' Artist ',
+            extraMetadata: [
+                ['MUSICBRAINZ_ALBUM_ARTIST_ID', 'second-id'],
+            ] satisfies SongMetadata['extraMetadata'],
         }
         repository.ingestMetadata(first, fact, scannedAt, EXTRACTOR_VERSION)
         repository.ingestMetadata(second, secondFact, scannedAt, EXTRACTOR_VERSION)
@@ -590,6 +618,13 @@ describe('LibraryBackendRepository', () => {
         ] as const) {
             repository.ingestMetadata(metadata, prescan, scannedAt, EXTRACTOR_VERSION)
             expect(credits()).toEqual(['Artist', 'Confirmed alias'])
+            const artist = db.select().from(artistsTable).where(eq(artistsTable.name, 'Artist')).get()
+            expect(browse.getArtistDetail(artist?.id ?? '')?.externalRefs).toEqual({
+                MUSICBRAINZ_ARTIST_ID: ['first-id'],
+            })
+            expect(browse.getArtistDetail('confirmed-alias')?.externalRefs).toEqual({
+                MUSICBRAINZ_ARTIST_ID: ['second-id'],
+            })
         }
     })
 
@@ -602,6 +637,7 @@ describe('LibraryBackendRepository', () => {
             EXTRACTOR_VERSION,
         )
         repository.ingestMetadata(newSongFixture(), fact, scannedAt, EXTRACTOR_VERSION)
+        repository.removeUnusedCatalogEntities()
         expect(db.select().from(albumsTable).all()).toEqual([])
         expect(db.select().from(albumArtistsTable).all()).toEqual([])
         expect(db.select().from(songsTable).get()?.albumId).toBeNull()
