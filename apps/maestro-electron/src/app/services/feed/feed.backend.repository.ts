@@ -202,8 +202,9 @@ export class FeedBackendRepository {
     }
 
     /**
-     * Records each fan once per profile URL, where the latest name and any known photo win, and each
-     * purchase once per fan and bought URL, dated by the first notification that reported it.
+     * Records each fan once per profile URL, named and pictured by the newest notification (a photo is
+     * kept when a notification has none), and each purchase once per fan and bought URL, dated by the
+     * first notification that reported it. Import can read older mail after newer mail.
      */
     private savePurchases(tx: Transaction, { purchases, eventDate }: FeedItemWithPurchases): void {
         for (const purchase of purchases) {
@@ -211,12 +212,15 @@ export class FeedBackendRepository {
             for (const fan of purchase.fans) {
                 const { id: fanId } = tx
                     .insert(feedFansTable)
-                    .values({ id: crypto.randomUUID(), ...fan })
+                    .values({ id: crypto.randomUUID(), ...fan, reportedAt: eventDate })
                     .onConflictDoUpdate({
                         target: feedFansTable.profileUrl,
                         set: {
-                            name: fan.name,
-                            imageUrl: sql`coalesce(excluded.image_url, ${feedFansTable.imageUrl})`,
+                            name: sql`case when excluded.reported_at >= ${feedFansTable.reportedAt} then excluded.name else ${feedFansTable.name} end`,
+                            imageUrl: sql`case when excluded.reported_at >= ${feedFansTable.reportedAt}
+                                then coalesce(excluded.image_url, ${feedFansTable.imageUrl})
+                                else coalesce(${feedFansTable.imageUrl}, excluded.image_url) end`,
+                            reportedAt: sql`max(${feedFansTable.reportedAt}, excluded.reported_at)`,
                         },
                     })
                     .returning({ id: feedFansTable.id })

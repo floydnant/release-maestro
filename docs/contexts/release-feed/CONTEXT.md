@@ -101,7 +101,8 @@ purchase and its fan attribution available.
 **Fan**:
 A Bandcamp listener named in a purchase notification. The profile URL identifies the fan; display
 names are not unique. A fan has a display name and may have a profile photo. The app keeps each fan
-once: a later notification updates the name, and a notification without a photo keeps the known one.
+once, named and pictured by the newest notification, whatever order import reads mail in. A
+notification without a photo keeps the known one.
 Track portraits name their fans in a tooltip. Above a release, each fan's name links to their
 Bandcamp profile. A fan who bought a given release or track is its **buyer**; "Bought by" in the UI
 names them.

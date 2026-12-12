@@ -1,5 +1,6 @@
 import { EmailVendor, type ExternalRefs } from '@release-maestro/core'
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { sql } from 'drizzle-orm'
 
 export type { ExternalRefs } from '@release-maestro/core'
 
@@ -86,6 +87,10 @@ export const feedFansTable = sqliteTable(
         profileUrl: text('profile_url').notNull(),
         name: text('name').notNull(),
         imageUrl: text('image_url'),
+        /** When the notification that last set the name and photo arrived, so older mail cannot undo them. */
+        reportedAt: integer('reported_at', { mode: 'timestamp' })
+            .notNull()
+            .default(sql`0`),
     },
     table => [uniqueIndex('feed_fans_profile_url_key').on(table.profileUrl)],
 )
