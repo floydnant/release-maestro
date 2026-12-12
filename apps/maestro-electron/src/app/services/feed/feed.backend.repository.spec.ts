@@ -16,6 +16,12 @@ import { createMigratedTestDatabase } from '../../../test/fixtures/database.fixt
 import { bandcampFeedItem } from '../../../test/fixtures/feed.fixture'
 import { FeedBackendRepository } from './feed.backend.repository'
 
+const viewOf = (item: FeedItemWithPurchases, isSnoozed = false) => ({
+    id: item.id,
+    emailId: item.source.messageId,
+    isSnoozed,
+})
+
 describe('FeedBackendRepository album purchases', () => {
     it.each([false, true])(
         'keeps an album and its history when a reimport falls back to its track URL: snoozed=%s',
@@ -29,7 +35,7 @@ describe('FeedBackendRepository album purchases', () => {
                     purchases: [{ tralbumUrl: trackUrl, title: null, fans: [mayaFan] }],
                 }
                 await repository.ingestFeedItems([album])
-                await repository.markFeedItemViewed(album.id, album.type, isSnoozed)
+                await repository.markFeedItemViewed(viewOf(album, isSnoozed))
                 const original = database.db.select().from(feedItemsTable).all()[0]
                 // Start a new repository, so identity comes from persisted release URLs, not a run's memo.
                 const next = new FeedBackendRepository(database.client)
@@ -113,7 +119,7 @@ describe('FeedBackendRepository album purchases', () => {
                 legacy.dedupeIdentifier = url + suffix
                 legacy.data.tralbumUrl = url + suffix
                 await repository.ingestFeedItems([legacy])
-                await repository.markFeedItemViewed('legacy', 'BANDCAMP.TRALBUM', false)
+                await repository.markFeedItemViewed(viewOf(legacy))
                 await repository.ingestFeedItems([
                     {
                         ...legacy,
@@ -157,8 +163,9 @@ describe('FeedBackendRepository album purchases', () => {
                 }
             }
             const firstSingleUrl = 'https://test.bandcamp.com/track/first-single'
-            await repository.ingestFeedItems([announcement('single', firstSingleUrl, new Date('2026-10-01'))])
-            await repository.markFeedItemViewed('single', 'BANDCAMP.TRALBUM', true)
+            const first = announcement('single', firstSingleUrl, new Date('2026-10-01'))
+            await repository.ingestFeedItems([first])
+            await repository.markFeedItemViewed(viewOf(first, true))
 
             // The import re-reads recent emails, so the same announcement arrives again.
             await repository.ingestFeedItems([announcement('reread', firstSingleUrl, new Date('2026-10-01'))])
@@ -167,6 +174,9 @@ describe('FeedBackendRepository album purchases', () => {
             ])
 
             await repository.ingestFeedItems([announcement('next', releaseUrl, new Date('2026-10-15'))])
+            // Leaving the old card in an open window must not dismiss the new email or snooze it.
+            await repository.markFeedItemViewed(viewOf(first, true))
+            expect(database.db.select().from(feedItemHistoryEntriesTable).all()).toHaveLength(1)
             expect(database.db.select().from(feedItemsTable).all()).toMatchObject([
                 {
                     id: 'single',
@@ -196,8 +206,8 @@ describe('FeedBackendRepository album purchases', () => {
                 single.dedupeIdentifier = singleUrl
                 single.data = { tralbumType: 'track', tralbumUrl: singleUrl }
                 await repository.ingestFeedItems([single, album])
-                await repository.markFeedItemViewed(single.id, single.type, true)
-                await repository.markFeedItemViewed(album.id, album.type, false)
+                await repository.markFeedItemViewed(viewOf(single, true))
+                await repository.markFeedItemViewed(viewOf(album))
 
                 const purchase = {
                     ...fansBoughtMusicFeedItem,
@@ -233,11 +243,12 @@ describe('FeedBackendRepository album purchases', () => {
                 }
             }
             // The single's page was refused at import, so it kept its own URL and never met its album.
+            const single = announcement('single', singleUrl, 'track', new Date('2026-10-01'))
             await repository.ingestFeedItems([
-                announcement('single', singleUrl, 'track', new Date('2026-10-01')),
+                single,
                 announcement('album', albumUrl, 'album', new Date('2026-10-15')),
             ])
-            await repository.markFeedItemViewed('single', 'BANDCAMP.TRALBUM', false)
+            await repository.markFeedItemViewed(viewOf(single))
 
             // A later purchase of the single links the two.
             await repository.ingestFeedItems([
@@ -368,6 +379,7 @@ describe('FeedBackendRepository album purchases', () => {
                 dedupeIdentifier: url.replace('https:', 'http:'),
                 source: {
                     ...newReleaseEmail,
+                    messageId: `track-${index}`,
                     type: 'EMAIL.BANDCAMP_NEW_RELEASE',
                     releaseUrl: url,
                     releaseType: 'track',
@@ -377,8 +389,8 @@ describe('FeedBackendRepository album purchases', () => {
                 purchases: [{ tralbumUrl: url, title: null, fans: [mayaFan] }],
             }))
             await repository.ingestFeedItems(tracks)
-            await repository.markFeedItemViewed('track-0', 'BANDCAMP.TRALBUM', true)
-            await repository.markFeedItemViewed('track-1', 'BANDCAMP.TRALBUM', false)
+            await repository.markFeedItemViewed(viewOf(tracks[0]!, true))
+            await repository.markFeedItemViewed(viewOf(tracks[1]!))
             const viewedAt = database.db.select().from(feedItemsTable).all()[0]?.lastViewedAt
             await repository.ingestFeedItems([
                 {
@@ -411,7 +423,7 @@ describe('FeedBackendRepository album purchases', () => {
                     snoozeHours: 0,
                 }),
             ).toEqual([])
-            await repository.markFeedItemViewed('track-1', 'BANDCAMP.TRALBUM', false)
+            await repository.markFeedItemViewed(viewOf(tracks[1]!))
             expect(database.db.select().from(feedItemsTable).all()[0]?.isSnoozed).toBe(false)
         } finally {
             database.sqlite.close()
@@ -469,12 +481,11 @@ describe('FeedBackendRepository snooze', () => {
         const database = createMigratedTestDatabase()
         try {
             const repository = new FeedBackendRepository(database.client)
-            await repository.ingestFeedItems([
-                bandcampFeedItem('snoozed', new Date('2026-10-02')),
-                bandcampFeedItem('viewed', new Date('2026-10-01')),
-            ])
-            await repository.markFeedItemViewed('snoozed', 'BANDCAMP.TRALBUM', true)
-            await repository.markFeedItemViewed('viewed', 'BANDCAMP.TRALBUM', false)
+            const snoozed = bandcampFeedItem('snoozed', new Date('2026-10-02'))
+            const viewed = bandcampFeedItem('viewed', new Date('2026-10-01'))
+            await repository.ingestFeedItems([snoozed, viewed])
+            await repository.markFeedItemViewed(viewOf(snoozed, true))
+            await repository.markFeedItemViewed(viewOf(viewed))
             const viewedAt = Date.now()
             const idsAfterHours = async (hours: number) => {
                 jest.spyOn(Date, 'now').mockReturnValue(viewedAt + hours * 60 * 60 * 1000)

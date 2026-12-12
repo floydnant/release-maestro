@@ -130,10 +130,10 @@ ipc.handle('has-feed', async () => {
 })
 
 // Mark feed item as viewed
-ipc.handle('mark-feed-item-viewed', async (_event, { id, type, isSnoozed = false }) => {
+ipc.handle('mark-feed-item-viewed', async (_event, view) => {
     const { FeedBackendService } = await import('../services/feed/feed.backend.service')
     const feedService = await diContainer.get(FeedBackendService)
-    return await feedService.markFeedItemAsViewed(id, type, isSnoozed)
+    return await feedService.markFeedItemAsViewed(view)
 })
 
 // ---------------------------------------------------------------------------

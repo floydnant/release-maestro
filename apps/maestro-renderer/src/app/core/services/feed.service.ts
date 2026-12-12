@@ -4,6 +4,7 @@ import {
     assertUnreachable,
     EmailImportProgressUpdate,
     EmailImportTrigger,
+    FeedItemView,
     HydratedFeedItem,
     ScrapedLinkMetadata,
     USE_SAME_MESSAGE,
@@ -147,11 +148,7 @@ export class FeedService {
         return hasFeed
     }
 
-    markFeedItemViewed(id: string, feedItemType: HydratedFeedItem['type'], isSnoozed = false): Promise<void> {
-        return this.electronService.ipcRenderer.invoke('mark-feed-item-viewed', {
-            id,
-            type: feedItemType,
-            isSnoozed,
-        })
+    markFeedItemViewed(view: FeedItemView): Promise<void> {
+        return this.electronService.ipcRenderer.invoke('mark-feed-item-viewed', view)
     }
 }

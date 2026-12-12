@@ -15,6 +15,13 @@ export const reloadFeedItemsRequestSchema = z.object({
 })
 export type ReloadFeedItemsRequest = z.infer<typeof reloadFeedItemsRequestSchema>
 
+// A view belongs to the notification displayed in the window, even if a later import reused its ID.
+export type FeedItemView = {
+    id: string
+    emailId: string
+    isSnoozed: boolean
+}
+
 const feedItemBaseSchema = z.object({
     id: z.string(),
     /**

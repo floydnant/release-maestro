@@ -83,7 +83,7 @@ describe('feed hydration playable-track filter', () => {
         )
         const firstPage = await service.loadFeed(0, 2)
         expect(firstPage.map(item => item.id)).toEqual(['first', 'second'])
-        await service.markFeedItemAsViewed('first', 'BANDCAMP.TRALBUM', false)
+        await service.markFeedItemAsViewed({ id: 'first', emailId: '<first@example.com>', isSnoozed: false })
         const nextPage = await service.loadFeed(
             0,
             2,
@@ -202,7 +202,7 @@ describe('feed hydration playable-track filter', () => {
 
     it('reloads requested items in place even after a view, without loading unrelated releases', async () => {
         await seed('first', 'second')
-        await service.markFeedItemAsViewed('first', 'BANDCAMP.TRALBUM', false)
+        await service.markFeedItemAsViewed({ id: 'first', emailId: '<first@example.com>', isSnoozed: false })
         scrape.mockResolvedValue(scrapedRelease(['https://audio.example/preview.mp3']))
         const result = await service.reloadFeedItems(['first'])
         expect(result.map(item => item.id)).toEqual(['first'])

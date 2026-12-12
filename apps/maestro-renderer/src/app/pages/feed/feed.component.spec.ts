@@ -331,7 +331,7 @@ describe(FeedComponent.name, () => {
             feed.onIntersectionChange(false, healthy, 1)
 
             expect(feedService.markFeedItemViewed.mock.calls).toEqual([
-                ['healthy', 'BANDCAMP.TRALBUM', false],
+                [{ id: 'healthy', emailId: 'email-healthy', isSnoozed: false }],
             ])
 
             // Loaded again while in view, it counts as seen once the user moves past it.
@@ -342,11 +342,11 @@ describe(FeedComponent.name, () => {
             expect(reloaded?.error).toBeNull()
             if (reloaded) feed.onIntersectionChange(false, reloaded, 0)
 
-            expect(feedService.markFeedItemViewed).toHaveBeenLastCalledWith(
-                'broken',
-                'BANDCAMP.TRALBUM',
-                false,
-            )
+            expect(feedService.markFeedItemViewed).toHaveBeenLastCalledWith({
+                id: 'broken',
+                emailId: 'email-broken',
+                isSnoozed: false,
+            })
         })
 
         it('keeps a retried release with nothing to play unviewed while unplayable releases are hidden', async () => {
@@ -416,7 +416,9 @@ describe(FeedComponent.name, () => {
             feed.onIntersectionChange(true, gone, 0)
             feed.onIntersectionChange(false, gone, 0)
 
-            expect(feedService.markFeedItemViewed.mock.calls).toEqual([['gone', 'BANDCAMP.TRALBUM', false]])
+            expect(feedService.markFeedItemViewed.mock.calls).toEqual([
+                [{ id: 'gone', emailId: 'email-gone', isSnoozed: false }],
+            ])
         })
 
         it('reloads one release in place from its Retry button, showing progress meanwhile', async () => {

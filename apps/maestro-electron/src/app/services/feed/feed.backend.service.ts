@@ -1,5 +1,6 @@
 import {
     EmailImportProgress,
+    FeedItemView,
     FeedItemWithPurchases,
     FetchFailedException,
     HydratedBandcampReleaseFeedItem,
@@ -157,7 +158,7 @@ export class FeedBackendService {
         }
     }
 
-    async markFeedItemAsViewed(id: string, feedItemType: HydratedFeedItem['type'], isSnoozed: boolean) {
-        await this.feedBackendRepository.markFeedItemViewed(id, feedItemType, isSnoozed)
+    async markFeedItemAsViewed(view: FeedItemView) {
+        await this.feedBackendRepository.markFeedItemViewed(view)
     }
 }

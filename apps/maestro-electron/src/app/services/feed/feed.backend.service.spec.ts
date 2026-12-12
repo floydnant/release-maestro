@@ -205,7 +205,11 @@ describe('FeedBackendService email import', () => {
                 snoozeHours: DEFAULT_FEED_SNOOZE_HOURS,
             })
             if (!stored) throw new Error('The announcement was not stored')
-            await feedRepository.markFeedItemViewed(stored.id, stored.type, false)
+            await feedRepository.markFeedItemViewed({
+                id: stored.id,
+                emailId: stored.source.messageId,
+                isSnoozed: false,
+            })
 
             // A caught-up feed reloads only when the import reports new releases.
             jest.setSystemTime(new Date('2026-10-16T10:00:00Z'))

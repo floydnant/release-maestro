@@ -3,6 +3,7 @@ import {
     BandcampPurchase,
     EmailVendor,
     FeedItemMaster,
+    FeedItemView,
     feedItemMasterSchema,
     FeedItemWithPurchases,
     normalizeBandcampReleaseUrl,
@@ -16,6 +17,10 @@ import {
     feedPurchasesTable,
     feedReleaseUrlsTable,
 } from '../../database/drizzle.schema'
+
+// An old card follows a merge only as far as the event it joined. A later announcement
+// at the same item ID belongs to a different card.
+type MergedItem = { id: string; previousEmailId: string; retainedEmailId: string }
 
 type Transaction = Parameters<Parameters<DatabaseClient['db']['transaction']>[0]>[0]
 
@@ -57,14 +62,18 @@ const releaseAfterMerge = (matches: FeedItemMaster[], incoming: FeedItemMaster):
  */
 export class FeedBackendRepository {
     // Open renderer windows can still write to track IDs collapsed during this app session.
-    private readonly mergedItemIds = new Map<string, string>()
+    private readonly mergedItemIds = new Map<string, MergedItem>()
 
     constructor(private db: DatabaseClient) {}
 
-    private resolveItemId(id: string): string {
-        let current = id
-        while (this.mergedItemIds.has(current)) current = this.mergedItemIds.get(current) ?? current
-        return current
+    private resolveItem(id: string, emailId?: string) {
+        let alias = this.mergedItemIds.get(id)
+        while (alias) {
+            if (emailId === alias.previousEmailId) emailId = alias.retainedEmailId
+            id = alias.id
+            alias = this.mergedItemIds.get(id)
+        }
+        return { id, emailId }
     }
 
     /**
@@ -80,7 +89,7 @@ export class FeedBackendRepository {
         if (feedItemsToIngest.length == 0) return 0
 
         let resurfaced = 0
-        const aliases = new Map<string, string>()
+        const aliases = new Map<string, MergedItem>()
         this.db.db.transaction(tx => {
             const itemsWithoutUrls = this.itemsWithoutUrls(tx)
             for (const incoming of feedItemsToIngest) {
@@ -97,7 +106,7 @@ export class FeedBackendRepository {
             }
         })
         // Publish aliases only after the transaction commits.
-        for (const [id, retainedId] of aliases) this.mergedItemIds.set(id, retainedId)
+        for (const [id, alias] of aliases) this.mergedItemIds.set(id, alias)
         return resurfaced
     }
 
@@ -135,7 +144,7 @@ export class FeedBackendRepository {
         { purchases: _purchases, ...incoming }: FeedItemWithPurchases,
         urls: string[],
         legacyIds: string[],
-        aliases: Map<string, string>,
+        aliases: Map<string, MergedItem>,
     ): { id: string; wasResurfaced: boolean } {
         const [retained, ...absorbed] = tx
             .select()
@@ -195,7 +204,14 @@ export class FeedBackendRepository {
                 .where(inArray(feedItemHistoryEntriesTable.feedItemId, absorbedIds))
                 .run()
             tx.delete(feedItemsTable).where(inArray(feedItemsTable.id, absorbedIds)).run()
-            for (const id of absorbedIds) aliases.set(id, retained.id)
+            for (const item of absorbed) {
+                aliases.set(item.id, {
+                    id: retained.id,
+                    previousEmailId: item.source.messageId,
+                    // A merge that resurfaces an event cannot transfer a view from another event.
+                    retainedEmailId: (resurfacedBy ? item : retained).source.messageId,
+                })
+            }
         }
         const release = releaseAfterMerge([retained, ...absorbed], incoming)
         tx.update(feedItemsTable)
@@ -318,7 +334,7 @@ export class FeedBackendRepository {
             .where(
                 and(
                     excludedIds.length > 0
-                        ? sql`${feedItemsTable.id} not in (select value from json_each(${JSON.stringify(excludedIds.map(id => this.resolveItemId(id)))}))`
+                        ? sql`${feedItemsTable.id} not in (select value from json_each(${JSON.stringify(excludedIds.map(id => this.resolveItem(id).id))}))`
                         : undefined,
                     or(
                         isNull(feedItemsTable.lastViewedAt),
@@ -344,7 +360,7 @@ export class FeedBackendRepository {
 
     /** Open windows may still address IDs merged into an album during the current app session. */
     async getFeedItems(ids: string[]): Promise<FeedItemWithPurchases[]> {
-        const requested = [...new Set(ids)].map(id => ({ id, resolvedId: this.resolveItemId(id) }))
+        const requested = [...new Set(ids)].map(id => ({ id, resolvedId: this.resolveItem(id).id }))
         const rows = await this.db.db
             .select()
             .from(feedItemsTable)
@@ -417,36 +433,28 @@ export class FeedBackendRepository {
             })
     }
 
-    async markFeedItemViewed(id: string, type: FeedItemMaster['type'], isSnoozed: boolean): Promise<void> {
-        id = this.resolveItemId(id)
-        const [feedItem] = await this.db.db.select().from(feedItemsTable).where(eq(feedItemsTable.id, id))
-        if (!feedItem) {
-            // @TODO: custom exception
-            throw new Error(`Feed item with id ${id} and type ${type} not found`)
-        }
+    async markFeedItemViewed(view: FeedItemView): Promise<void> {
+        const { id, emailId } = this.resolveItem(view.id, view.emailId)
+        this.db.db.transaction(tx => {
+            const row = tx.select().from(feedItemsTable).where(eq(feedItemsTable.id, id)).get()
+            if (!row) throw new Error(`Feed item with id ${id} not found`)
+            const item = feedItemMasterSchema.parse(row)
+            if (item.source.messageId !== emailId) return
 
-        // @TODO: this is technically service level logic, but idgaf right now
-        // Only create a view event if the item was not viewed in the last X mins
-        // (prevent spamming the view history when the user is e.g. scrolling up and down the feed)
-        const shouldCreateHistoryEntry =
-            !feedItem?.lastViewedAt ||
-            feedItem.lastViewedAt < new Date(Date.now() - FEED_VIEW_HISTORY_THROTTLE_TIME_MS)
+            const now = new Date()
+            tx.update(feedItemsTable)
+                .set({ isSnoozed: view.isSnoozed, lastViewedAt: now })
+                .where(eq(feedItemsTable.id, id))
+                .run()
 
-        const now = new Date()
-
-        // Update the feed item
-        await this.db.db
-            .update(feedItemsTable)
-            .set({ isSnoozed, lastViewedAt: now })
-            .where(eq(feedItemsTable.id, id))
-
-        // Add a view history entry if needed
-        if (shouldCreateHistoryEntry) {
-            await this.db.db.insert(feedItemHistoryEntriesTable).values({
-                id: crypto.randomUUID(),
-                feedItemId: id,
-                ts: now,
-            })
-        }
+            if (
+                !item.lastViewedAt ||
+                now.getTime() - item.lastViewedAt.getTime() > FEED_VIEW_HISTORY_THROTTLE_TIME_MS
+            ) {
+                tx.insert(feedItemHistoryEntriesTable)
+                    .values({ id: crypto.randomUUID(), feedItemId: id, ts: now })
+                    .run()
+            }
+        })
     }
 }

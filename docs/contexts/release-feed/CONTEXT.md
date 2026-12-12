@@ -220,7 +220,8 @@ item's event date and every event it has absorbed, such as the album after one o
 makes the item unviewed again. Rereading a previously merged announcement preserves the view and snooze. So
 does absorbing an entry the user has not seen. The item then shows that email and takes its date.
 The same URL with a different feed item type would not collapse. Open windows can still mark a
-merged track as viewed or snoozed through its original ID until they close.
+merged track as viewed or snoozed through its original ID until they close. A view or snooze
+from an old card never dismisses a newer announcement.
 
 **Release URLs**:
 Every URL a feed item answers to: its own release, its announcement's release, and each URL bought

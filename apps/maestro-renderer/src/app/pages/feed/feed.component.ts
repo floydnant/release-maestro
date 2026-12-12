@@ -419,7 +419,11 @@ export class FeedComponent {
         // item must have been in the viewport for X ms
         // (bc user might scroll through the feed quickly)
         this.feedService
-            .markFeedItemViewed(feedItem.id, feedItem.type, this.snoozedFeedItems.has(feedItem.id))
+            .markFeedItemViewed({
+                id: feedItem.id,
+                emailId: feedItem.data.emailId,
+                isSnoozed: this.snoozedFeedItems.has(feedItem.id),
+            })
             .catch(err => console.error(`Failed to mark feed item ${feedItem.id} as viewed:`, err))
     }
     viewedFeedItems = new Set<string>()
