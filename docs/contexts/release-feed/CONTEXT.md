@@ -42,7 +42,8 @@ when nothing was exported). After export ends, `finishing` keeps the import visi
 queued release processing and saving settle. It remains cancellable in this phase.
 Progress in this phase counts handled emails after their release data is saved, including work
 completed during export. Ready emails are saved in their original order while the remaining lookups
-continue. The total counts all exported emails, including skipped messages.
+continue. If a slow lookup holds up saves, the reader leaves further emails in the export directory
+until there is room for their bodies in memory. The total counts all exported emails, including skipped messages.
 Exactly one `completed`, `cancelled`, or `error` ends the import. A completed import reports both
 `totalImported` (how many the pass covered) and
 `newlyImported` (how many were not already in the feed, or come back to it because a newer email

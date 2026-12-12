@@ -3,6 +3,9 @@ import { EmailImportStreamPacket, EmailVendor } from '@release-maestro/core'
 import { AppleMailRepository } from './apple-mail.repository'
 import { SettingsBackendService } from '../settings.backend.service'
 
+// The exporter calls this before reading each file. A slow import leaves later bodies on disk.
+export type WaitForEmailCapacity = () => Promise<void> | void
+
 export interface EmailImporterPlugin {
     /**
      * Exports the emails in `mailboxName` received at or after `receivedSince`, or every email when it
@@ -12,6 +15,7 @@ export interface EmailImporterPlugin {
         signal: AbortSignal,
         mailboxName: string | null,
         receivedSince: Date | null,
+        waitForCapacity: WaitForEmailCapacity,
     ): Observable<EmailImportStreamPacket>
 }
 export type EmailImporterPluginConstructor = new () => EmailImporterPlugin
@@ -29,11 +33,12 @@ export class EmailBackendRepository {
         abortSignal: AbortSignal,
         mailboxName: string | null,
         receivedSince: Date | null,
+        waitForCapacity: WaitForEmailCapacity,
     ): Promise<Observable<EmailImportStreamPacket>> {
         const PluginClass = emailImporterPlugins[vendor]
         const plugin = new PluginClass()
 
-        return plugin.loadEmails(abortSignal, mailboxName, receivedSince)
+        return plugin.loadEmails(abortSignal, mailboxName, receivedSince, waitForCapacity)
     }
 
     getMailboxName(vendor: EmailVendor): string | null {

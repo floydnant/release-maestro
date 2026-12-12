@@ -31,7 +31,12 @@ import {
 } from '../bandcamp/bandcamp-api.exceptions'
 import { parseBandcampEmail } from '../bandcamp/bandcamp.email-parser'
 import { EmailBackendRepository } from '../email/email.backend.repository'
-import { EmailImportQueue, EmailSaveBatch, ResolvedRelease } from './email-import-queue'
+import {
+    EMAIL_IMPORT_SAVE_BATCH_SIZE,
+    EmailImportQueue,
+    EmailSaveBatch,
+    ResolvedRelease,
+} from './email-import-queue'
 import { FeedBackendRepository } from './feed.backend.repository'
 
 /**
@@ -119,6 +124,7 @@ export class EmailImportPass {
     // What has been saved.
     private exportEnded = false
     private saved = 0
+    private resumeReader?: () => void
     private imported = 0
     /** Viewed releases a newer email brought back; the feed shows them like new ones. */
     private resurfaced = 0
@@ -146,6 +152,7 @@ export class EmailImportPass {
             this.signal,
             this.mailboxName,
             receivedSince,
+            () => this.waitForCapacity(),
         )
 
         return concat(
@@ -154,6 +161,24 @@ export class EmailImportPass {
             emails$.pipe(connect(shared$ => merge(this.exportProgress(shared$), this.saveProgress(shared$)))),
             defer(() => this.finish()),
         )
+    }
+
+    /**
+     * Apple Mail reads one file at a time. Let it prepare the next batch during a save, then
+     * leave further bodies in the export directory until the oldest lookup and save finish.
+     * Cancellation or failure must also release the reader so the export can settle.
+     */
+    private waitForCapacity(): Promise<void> | void {
+        if (this.signal.aborted || this.exported - this.saved < 2 * EMAIL_IMPORT_SAVE_BATCH_SIZE) return
+        return new Promise<void>(resolve => {
+            const resume = () => {
+                this.signal.removeEventListener('abort', resume)
+                this.resumeReader = undefined
+                resolve()
+            }
+            this.resumeReader = resume
+            this.signal.addEventListener('abort', resume, { once: true })
+        })
     }
 
     private exportProgress(emails$: Observable<EmailImportStreamPacket>): Observable<EmailImportProgress> {
@@ -244,6 +269,7 @@ export class EmailImportPass {
         this.resurfaced += await this.feedRepository.ingestFeedItems(feedItems)
         this.imported += feedItems.length
         this.saved += emailCount
+        this.resumeReader?.()
     }
 
     private finishingUpdate(): EmailImportProgress {

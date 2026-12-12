@@ -6,7 +6,7 @@ import { createInterface } from 'readline'
 import { Observable, Subject } from 'rxjs'
 import { Email, EmailImportStreamPacket, emailSchema } from '@release-maestro/core'
 import { appPaths } from '../../app-env'
-import type { EmailImporterPlugin } from './email.backend.repository'
+import type { EmailImporterPlugin, WaitForEmailCapacity } from './email.backend.repository'
 
 const validateEmail = (data: unknown): Email | null => {
     const result = emailSchema.safeParse(data)
@@ -150,6 +150,7 @@ export class AppleMailRepository implements EmailImporterPlugin {
         abortSignal: AbortSignal,
         mailboxName: string | null,
         receivedSince: Date | null,
+        waitForCapacity?: WaitForEmailCapacity,
     ): Observable<EmailImportStreamPacket> {
         const result$ = new Subject<EmailImportStreamPacket>()
 
@@ -175,7 +176,11 @@ export class AppleMailRepository implements EmailImporterPlugin {
                 const unhandledOutput: string[] = []
                 createInterface({ input: childProcess.stderr }).on('line', line => {
                     handledLines = handledLines
-                        .then(() => this.handleExportLine(line, result$, unhandledOutput, abortSignal))
+                        .then(async () => {
+                            if (abortSignal.aborted) return
+                            await waitForCapacity?.()
+                            return this.handleExportLine(line, result$, unhandledOutput, abortSignal)
+                        })
                         .catch((error: unknown) => {
                             console.error('[AppleMailImporter] ', error)
                             lineFailure ??= error instanceof Error ? error : new Error(String(error))

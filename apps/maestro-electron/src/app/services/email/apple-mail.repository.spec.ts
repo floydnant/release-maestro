@@ -142,6 +142,34 @@ describe('AppleMailRepository', () => {
         await result
     })
 
+    it('leaves the next export file unread until the import has capacity', async () => {
+        const osascript = fakeExport()
+        let resume!: () => void
+        const capacity = new Promise<void>(resolve => {
+            resume = resolve
+        })
+        let blocked!: () => void
+        const waiting = new Promise<void>(resolve => {
+            blocked = resolve
+        })
+        const result = lastValueFrom(
+            new AppleMailRepository().loadEmails(new AbortController().signal, 'Releases', null, () => {
+                blocked()
+                return capacity
+            }),
+        )
+        const [, , exportPath] = await osascript.started
+        if (!exportPath) throw new Error('Missing export path')
+        const file = join(exportPath, 'email-1.txt')
+        await writeEmail(file, dataFile('Before', '2026-10-01T08:00:00'))
+        osascript.log(`Processed email 1/1: ${file}\n`)
+        await waiting
+        await osascript.exit(0)
+        await writeEmail(file, dataFile('After', '2026-10-01T08:00:00'))
+        resume()
+        await expect(result).resolves.toMatchObject({ email: { subject: 'After' } })
+    })
+
     it('emits every exported email, even when output is split mid-line and the export exits at once', async () => {
         const osascript = fakeExport()
         const result = loadAll()

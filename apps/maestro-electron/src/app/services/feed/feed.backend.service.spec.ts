@@ -372,6 +372,40 @@ describe('FeedBackendService email import', () => {
         ])
     })
 
+    it.each(['resume', 'cancel'])(
+        'holds further file reads behind a stalled lookup until %s',
+        async action => {
+            let finish!: () => void
+            scrapeTralbumInfo.mockImplementationOnce(
+                (_url, signal) =>
+                    new Promise((resolve, reject) => {
+                        finish = () => resolve(scrapedBandcampAlbum)
+                        signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+                    }),
+            )
+            const { updates, abortController } = await runImport()
+            const waitForCapacity = loadEmails.mock.calls[0]![4]
+            emails$.next(releasePacket('2026-10-01T10:00:00', 'https://test.bandcamp.com/track/held'))
+            for (let i = 2; i <= 100; i++) {
+                await waitForCapacity()
+                emails$.next(packet('2026-10-01T10:00:00', i, 101))
+            }
+
+            const resumed = jest.fn()
+            const waiting = Promise.resolve(waitForCapacity()).then(resumed)
+            await new Promise<void>(resolve => setImmediate(resolve))
+            expect(resumed).not.toHaveBeenCalled()
+            if (action === 'cancel') abortController.abort()
+            else finish()
+            await waiting
+            if (action === 'resume') emails$.next(packet('2026-10-01T10:00:00', 101, 101))
+            emails$.complete()
+            expect((await updates).at(-1)).toMatchObject(
+                action === 'cancel' ? { phase: 'cancelled' } : { phase: 'completed', totalProcessed: 101 },
+            )
+        },
+    )
+
     it('combines ready emails behind a slow lookup into bounded saves', async () => {
         let finishLookup = () => {}
         scrapeTralbumInfo.mockImplementationOnce(
@@ -1151,7 +1185,13 @@ describe('FeedBackendService email import', () => {
     it('reads the whole mailbox on the first import and checkpoints the newest email', async () => {
         const { updates } = await runImport()
 
-        expect(loadEmails).toHaveBeenCalledWith('APPLE_MAIL', expect.any(AbortSignal), 'Bandcamp', null)
+        expect(loadEmails).toHaveBeenCalledWith(
+            'APPLE_MAIL',
+            expect.any(AbortSignal),
+            'Bandcamp',
+            null,
+            expect.any(Function),
+        )
         emails$.next(packet('2026-09-30T08:15:00', 1, 3))
         emails$.next(packet('2026-10-01T21:40:12', 2, 3))
         emails$.next(packet('2026-09-12T10:00:00', 3, 3))
@@ -1178,6 +1218,7 @@ describe('FeedBackendService email import', () => {
             expect.any(AbortSignal),
             'Bandcamp',
             new Date(checkpoint.getTime() - DAY_MS),
+            expect.any(Function),
         )
     })
 
@@ -1327,6 +1368,12 @@ describe('FeedBackendService email import', () => {
         emails$.complete()
         await updates
 
-        expect(loadEmails).toHaveBeenCalledWith('APPLE_MAIL', expect.any(AbortSignal), 'Releases', null)
+        expect(loadEmails).toHaveBeenCalledWith(
+            'APPLE_MAIL',
+            expect.any(AbortSignal),
+            'Releases',
+            null,
+            expect.any(Function),
+        )
     })
 })
