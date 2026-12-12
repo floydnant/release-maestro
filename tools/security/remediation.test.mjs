@@ -28,9 +28,19 @@ test('waits exactly three days, skips missing timestamps, prereleases, and depre
     ])
 })
 
+test.each(['0', '2026-09-31T00:00:00Z'])(
+    'ignores a release with an invalid publication time %s',
+    timestamp => {
+        const { group, advisories, registry, now } = remediationInputs()
+        assert(registry.time)
+        registry.time['1.1.0'] = timestamp
+        assert.deepEqual(eligibleVersions(group, advisories, registry, 4320, now), ['1.1.1'])
+    },
+)
+
 test('an advisory without a matching published fix cannot produce a candidate', () => {
-    const { group, registry, now } = remediationInputs()
-    assert.deepEqual(eligibleVersions(group, [{ affected: [] }], registry, 4320, now), [])
+    const { group, advisories, registry, now } = remediationInputs()
+    assert.deepEqual(eligibleVersions(group, [{ ...advisories[0], affected: [] }], registry, 4320, now), [])
 })
 
 test('groups accepted and blocked findings, including all vulnerable versions and advisories', () => {
@@ -62,6 +72,7 @@ test('a partial fix or a new finding at a changed version fails verification des
 
 test('another unresolved finding does not prevent publishing a verified partial remediation', () => {
     const { group, findings } = remediationInputs()
+    /** @type {import('./scan-types.mjs').Finding} */
     const other = {
         ecosystem: 'npm',
         name: 'formatter',
@@ -110,6 +121,7 @@ test('PR body states when no findings remain unresolved', () => {
 
 test('an upstream exact pin falls back to an override after restoring a failed update', () => {
     const { group, findings } = remediationInputs()
+    /** @type {string[]} */
     const events = []
     let overridden = false
     const result = applyVerifiedFix(findings, group, {
@@ -158,6 +170,7 @@ test('failed rescans and policy checks restore all dependency inputs', () => {
 })
 
 test('policy rejection tries a later eligible release instead of failing every daily run', async () => {
+    /** @type {string[]} */
     const rejected = []
     const result = await applyFirstEligibleFix(['1.1.0', '1.1.1', '1.2.0'], {
         isSafe: async () => true,
@@ -167,11 +180,13 @@ test('policy rejection tries a later eligible release instead of failing every d
         },
         rejected: target => rejected.push(target),
     })
+    assert(result)
     assert.equal(result.target, '1.1.1')
     assert.deepEqual(rejected, ['1.1.0'])
 })
 
 test('an unknown failure stops the search instead of rejecting the candidate', async () => {
+    /** @type {string[]} */
     const attempted = []
     const search = applyFirstEligibleFix(['1.1.0', '1.1.1'], {
         isSafe: async () => true,
@@ -227,6 +242,7 @@ test('the PR says when an earlier fix removed a package from the lockfile', () =
 test('a newly disclosed advisory in the final scan invalidates an earlier verified fix', () => {
     const { group, findings } = remediationInputs()
     assert.equal(verifiedRemediation(findings, [], group), true)
+    /** @type {import('./scan-types.mjs').Finding[]} */
     const final = [
         {
             ecosystem: 'npm',
