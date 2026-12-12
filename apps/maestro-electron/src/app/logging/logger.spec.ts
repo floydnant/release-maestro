@@ -16,9 +16,7 @@ describe('main diagnostic logging', () => {
         logging = await import('./logger')
         backup = join(directory, 'main.old.log')
         currentFile = join(directory, 'main.log')
-        logging.initializeLogging(directory, true)
-        const electronLog = await import('electron-log/node')
-        electronLog.default.transports.console.level = false
+        jest.spyOn(console, 'info').mockImplementation()
     })
 
     afterEach(() => {
@@ -26,7 +24,34 @@ describe('main diagnostic logging', () => {
         fs.rmSync(directory, { recursive: true, force: true })
     })
 
+    it.each(['{"event":"unfinished', '{"event":"previous"}'])(
+        'keeps the first event separate from an unterminated record on restart (%s)',
+        lastLine => {
+            fs.writeFileSync(currentFile, lastLine)
+            logging.initializeLogging(directory, true)
+            logging.createMainLogger('app').info('app.start')
+
+            const [existing, startup] = fs.readFileSync(currentFile, 'utf8').split('\n')
+            expect(existing).toBe(lastLine)
+            expect(JSON.parse(startup ?? '')).toMatchObject({ event: 'app.start' })
+        },
+    )
+
+    it('restricts existing logs when starting a new session', () => {
+        for (const path of [currentFile, backup]) {
+            fs.writeFileSync(path, '')
+            fs.chmodSync(path, 0o644)
+        }
+        logging.initializeLogging(directory, true)
+        logging.createMainLogger('app').info('app.start')
+        const permissionMask = process.platform === 'win32' ? 0o600 : 0o777
+        for (const path of [currentFile, backup]) {
+            expect(fs.statSync(path).mode & permissionMask).toBe(0o600)
+        }
+    })
+
     it('writes sanitized unhandled promise rejections to the file', async () => {
+        logging.initializeLogging(directory, true)
         const listener = processOn.mock.calls.find(([event]) => event === 'unhandledRejection')?.[1]
         expect(listener).toBeDefined()
         listener?.(new Error('could not load /Users/alice/Private Music/index.html'))
@@ -45,6 +70,7 @@ describe('main diagnostic logging', () => {
 
     it.each([false, true])('keeps complete records after rotation, rename failure: %s', async renameFails => {
         const electronLog = await import('electron-log/node')
+        logging.initializeLogging(directory, true)
         electronLog.default.transports.file.maxSize = 4_096
         const previous = JSON.stringify({ event: 'previous.backup' })
         fs.writeFileSync(backup, `${previous}\n`)
@@ -75,6 +101,7 @@ describe('main diagnostic logging', () => {
     })
 
     it('previews the newest 20 events across rotation and skips damaged records', async () => {
+        logging.initializeLogging(directory, true)
         const log = logging.createMainLogger('scan')
         for (let index = 0; index < 21; index++) log.info('library.scan.finished', { index })
         fs.renameSync(currentFile, backup)
@@ -88,6 +115,7 @@ describe('main diagnostic logging', () => {
     })
 
     it('omits damaged legacy records from preview and export lines', async () => {
+        logging.initializeLogging(directory, true)
         const older = JSON.stringify({ event: 'older.valid' })
         const newer = JSON.stringify({ event: 'newer.valid' })
         fs.writeFileSync(backup, `${older}\n[log cropped]\npartial-record}\n`)

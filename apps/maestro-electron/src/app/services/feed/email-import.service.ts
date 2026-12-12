@@ -5,6 +5,7 @@ import {
     EmailImportTrigger,
     toRendererEmitter,
 } from '@release-maestro/core'
+import { randomUUID } from 'node:crypto'
 import { BrowserWindow } from 'electron'
 import { lastValueFrom, tap } from 'rxjs'
 import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
@@ -43,6 +44,7 @@ const broadcastToAllWindows: BroadcastProgress = update => {
 }
 
 interface RunningImport {
+    readonly importId: string
     startedAt: number
     /** Mutable: a manual request takes over the reporting of a running auto import. */
     trigger: EmailImportTrigger
@@ -102,6 +104,7 @@ export class EmailImportService {
         if (trigger === 'auto' && !this.isAutoImportDue()) return Promise.resolve()
 
         const started: RunningImport = {
+            importId: randomUUID(),
             startedAt: this.now(),
             trigger,
             abortController: new AbortController(),
@@ -109,9 +112,14 @@ export class EmailImportService {
             latest: { phase: 'started' },
         }
         this.running = started
-        log.info('feed.import.started', { trigger })
+        log.info('feed.import.started', { importId: started.importId, trigger })
         this.settled = this.run(started)
-            .catch(error => log.errorEvent('feed.import.reporting-failed', diagnosticErrorSummary(error)))
+            .catch(error =>
+                log.errorEvent('feed.import.reporting-failed', {
+                    importId: started.importId,
+                    ...diagnosticErrorSummary(error),
+                }),
+            )
             .finally(() => {
                 this.running = null
             })
@@ -147,7 +155,12 @@ export class EmailImportService {
     private report(running: RunningImport, progress: EmailImportProgress): void {
         running.latest = progress
         this.broadcast({ ...progress, trigger: running.trigger })
-        const fields = { trigger: running.trigger, durationMs: this.now() - running.startedAt }
+        if (progress.phase === 'started' || progress.phase === 'processing') return
+        const fields = {
+            importId: running.importId,
+            trigger: running.trigger,
+            durationMs: this.now() - running.startedAt,
+        }
         if (progress.phase === 'completed') {
             log.info('feed.import.completed', {
                 ...fields,
@@ -168,12 +181,13 @@ export class EmailImportService {
 
         report({ phase: 'started' })
         try {
-            this.stateStore.set('lastStartedAt', this.now())
+            this.stateStore.set('lastStartedAt', running.startedAt)
             const progress$ = await this.feed.triggerEmailImport(running.abortController.signal)
             await lastValueFrom(progress$.pipe(tap(report)), { defaultValue: undefined })
         } catch (error) {
             log.errorEvent('feed.import.run.failed', {
                 ...diagnosticErrorSummary(error),
+                importId: running.importId,
                 trigger: running.trigger,
             })
             report({

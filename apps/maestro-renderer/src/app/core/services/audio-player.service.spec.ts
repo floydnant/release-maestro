@@ -7,13 +7,7 @@ class FakeAudio extends EventTarget {
     duration = 180
     src = ''
     volume = 1
-    error = {
-        code: 0,
-        MEDIA_ERR_ABORTED: 1,
-        MEDIA_ERR_NETWORK: 2,
-        MEDIA_ERR_DECODE: 3,
-        MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
-    } satisfies Partial<MediaError>
+    error: MediaError | null = null
 
     pause = jest.fn()
     play = jest.fn(() => Promise.resolve())
@@ -79,6 +73,13 @@ describe(WebAudioPlayer.name, () => {
         player.play()
         audio.dispatchEvent(new Event('error'))
         expect(player.isLoading()).toBe(false)
+    })
+
+    it('records a media failure code without logging the source', () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation()
+        audio.error = fromPartial<MediaError>({ code: 2, MEDIA_ERR_NETWORK: 2 })
+        audio.dispatchEvent(new Event('error'))
+        expect(warn).toHaveBeenCalledWith('[audio-player] audio.media.failed', { errorCode: 2 })
     })
 
     it('does not let an older rejected play request clear the current loading state', async () => {

@@ -7,7 +7,8 @@ tests and isolated instances.
 
 If the backup cannot be replaced, rotation keeps complete recent records from the last 256 KiB
 of the current file. Preview and export skip malformed lines left by older rotations or interrupted
-writes.
+writes. At startup the logger separates an unfinished last line from the new session and restricts
+existing logs to the current user on POSIX systems.
 
 The main process uses the Node transport from `electron-log` to avoid its generic Electron IPC listener.
 `createMainLogger` writes main-process events, and the typed
@@ -30,6 +31,8 @@ pass settings, email content, metadata payloads, whole domain objects, full path
 logger. The shared logger removes common paths, URLs, and email addresses from strings as a second
 line of defense. Review any new string field for private content before adding it.
 
+A scan uses its existing `scanId`. Each email import keeps one `importId` when a manual request
+takes over an automatic import. Switching mailboxes starts a separate import with a new ID.
 For import errors, record the error type and code with `diagnosticErrorSummary`. Apple Mail error
 messages can contain the configured mailbox name; the full message remains available to the UI.
 

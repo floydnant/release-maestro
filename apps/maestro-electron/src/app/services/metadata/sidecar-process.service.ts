@@ -82,8 +82,9 @@ export class SidecarProcessService {
             this.handleExit(child, new Error(`metadata-engine failed to start: ${error.message}`))
         })
         child.on('close', (code, signal) => {
-            if (this.process !== child) return
-            const fields = { exitCode: code ?? -1, signal: signal ?? 'none' }
+            // Report the old worker even when another request has already replaced it.
+            // Only handleExit may settle requests, and it checks the child's identity.
+            const fields = { pid: child.pid ?? 0, exitCode: code ?? -1, signal: signal ?? 'none' }
             if (code === 0) log.info('worker.exited', fields)
             else log.warn('worker.exited', fields)
             this.handleExit(

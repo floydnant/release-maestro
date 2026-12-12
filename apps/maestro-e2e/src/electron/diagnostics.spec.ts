@@ -35,8 +35,10 @@ test('keeps renderer and worker events in a local log and exports them', async (
 
     const consoleMessages: string[] = []
     page.on('console', message => consoleMessages.push(message.text()))
-    await dialog.getByRole('button', { name: 'Refresh preview' }).press('Enter')
+    const refresh = dialog.getByRole('button', { name: 'Refresh preview' })
+    await refresh.press('Enter')
     await expect(preview).toContainText('diagnostics.preview.refreshed')
+    await expect(refresh).toBeFocused()
     await expect
         .poll(() =>
             consoleMessages.some(message => message.includes('[diagnostics] diagnostics.preview.refreshed')),
@@ -61,8 +63,8 @@ test('keeps renderer and worker events in a local log and exports them', async (
         .poll(async () => {
             const content = await readFile(logPath, 'utf8').catch(() => '')
             return content
-                .trim()
                 .split('\n')
+                .slice(0, -1)
                 .filter(Boolean)
                 .map(line => JSON.parse(line) as { source: string; event: string })
         })
@@ -87,11 +89,13 @@ test('keeps renderer and worker events in a local log and exports them', async (
     }, exportPath)
     await writeFile(exportPath, 'old export')
     await chmod(exportPath, 0o644)
-    await dialog.getByRole('button', { name: 'Export diagnostics' }).click()
+    const exportButton = dialog.getByRole('button', { name: 'Export diagnostics' })
+    await exportButton.press('Enter')
     await expect(page.getByRole('status', { name: 'Diagnostics export' })).toContainText(
         'Saved diagnostics to',
     )
 
+    await expect(exportButton).toBeFocused()
     const exported = (await readFile(exportPath, 'utf8')).trim().split('\n')
     expect((await stat(exportPath)).mode & permissionMask).toBe(0o600)
     expect(exported.map(line => JSON.parse(line) as { event: string })).toEqual(
@@ -101,7 +105,7 @@ test('keeps renderer and worker events in a local log and exports them', async (
         ]),
     )
     expect(exported.join('\n')).not.toContain('Private Music')
-    await page.keyboard.press('Escape')
+    await exportButton.press('Escape')
     await expect(dialog).toBeHidden()
     await expect(settings).toBeFocused()
 })

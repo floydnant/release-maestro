@@ -36,18 +36,11 @@ export class WebAudioPlayer {
             this.pause()
             this.ended$.next()
         })
-        this.audioElem.addEventListener('error', e => {
+        this.audioElem.addEventListener('error', () => {
             this.isLoading.set(false)
-            const mediaError = (e.target as HTMLAudioElement | null)?.error
-            switch (mediaError?.code) {
-                case mediaError?.MEDIA_ERR_NETWORK:
-                case mediaError?.MEDIA_ERR_DECODE:
-                case mediaError?.MEDIA_ERR_SRC_NOT_SUPPORTED:
-                    log.warn('audio.media.failed', { errorCode: mediaError.code })
-                    break
-                default:
-                    break
-            }
+            const mediaError = this.audioElem.error
+            if (!mediaError || mediaError.code === mediaError.MEDIA_ERR_ABORTED) return
+            log.warn('audio.media.failed', { errorCode: mediaError.code })
         })
     }
 

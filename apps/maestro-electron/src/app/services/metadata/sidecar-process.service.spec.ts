@@ -56,7 +56,16 @@ it.each<[{ exitCode: number | null; signalCode: NodeJS.Signals | null }]>([
 
     oldChild.stdout.end()
     oldChild.stderr.end()
-    oldChild.emit('close', exit.exitCode, exit.signalCode)
+    const warn = jest.spyOn(console, 'warn').mockImplementation()
+    try {
+        oldChild.emit('close', exit.exitCode, exit.signalCode)
+        expect(warn).toHaveBeenCalledWith(
+            '[main:metadata-worker] worker.exited',
+            expect.objectContaining({ exitCode: exit.exitCode ?? -1, signal: exit.signalCode ?? 'none' }),
+        )
+    } finally {
+        warn.mockRestore()
+    }
     newChild.stdout.write(`${JSON.stringify({ type: 'response', id: replacement.id, ok: true })}\n`)
     await expect(replacement.done).resolves.toMatchObject({ ok: true })
 

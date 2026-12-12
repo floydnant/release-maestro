@@ -34,6 +34,19 @@ describe('diagnostic logs', () => {
         expect(parsed?.fields['message']).toHaveLength(2_000)
     })
 
+    it('rejects oversized renderer keys and drops oversized local keys', () => {
+        const fields = { ['a'.repeat(10_000)]: 1, durationMs: 42 }
+        expect(parseDiagnosticEntry({ level: 'info', scope: 'app', event: 'app.start', fields })).toBeNull()
+        expect(diagnosticEntry('info', 'app', 'app.start', fields).fields).toEqual({ durationMs: 42 })
+    })
+
+    it('redacts query values after parentheses in a URL', () => {
+        const error = new Error('See https://example.test/record(live)?token=private')
+        const entry = diagnosticEntry('error', 'process', 'process.unhandled-rejection', {}, error)
+        expect(entry.fields['errorMessage']).toEqual('See [url]')
+        expect(JSON.stringify(entry)).not.toContain('token=private')
+    })
+
     it('removes filenames that contain spaces', () => {
         const entry = diagnosticEntry(
             'error',

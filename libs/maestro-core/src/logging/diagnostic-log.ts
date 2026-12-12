@@ -15,14 +15,18 @@ export interface DiagnosticPreviewEntry extends DiagnosticEntry {
 }
 
 const MAX_FIELDS = 20
+const FIELD_NAME = /^[a-zA-Z][a-zA-Z0-9]{0,79}$/
 const MAX_FIELD_LENGTH = 2_000
 const MAX_STACK_LENGTH = 4_000
 
 /** Keep useful error text while removing common private data before it reaches any sink. */
 export function sanitizeDiagnosticText(value: string, maxLength = MAX_FIELD_LENGTH): string {
+    // Limit work on external strings before running the matchers. Leave room to recognize
+    // addresses that straddle the output limit.
     return value
-        .replace(/https?:\/\/[^\s)]+/gi, '[url]')
-        .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, '[email]')
+        .slice(0, MAX_STACK_LENGTH * 2)
+        .replace(/https?:\/\/\S+/gi, '[url]')
+        .replace(/(?<![\w.+-])[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, '[email]')
         .replace(/(?:[A-Za-z]:\\|\\\\|\/)[^\r\n]*/g, '[path]')
         .slice(0, maxLength)
 }
@@ -67,7 +71,7 @@ export function diagnosticEntry(
         ...(error === undefined ? {} : diagnosticErrorFields(error)),
         ...fields,
     }).slice(0, MAX_FIELDS)) {
-        if (!/^[a-zA-Z][a-zA-Z0-9]*$/.test(key)) continue
+        if (!FIELD_NAME.test(key)) continue
         if (typeof value === 'string') {
             safeFields[key] = sanitizeDiagnosticText(
                 value,
@@ -97,7 +101,8 @@ export function parseDiagnosticEntry(value: unknown): DiagnosticEntry | null {
     if (typeof entry.scope !== 'string' || typeof entry.event !== 'string') return null
     if (!entry.fields || typeof entry.fields !== 'object' || Array.isArray(entry.fields)) return null
     if (Object.keys(entry.fields).length > MAX_FIELDS) return null
-    for (const field of Object.values(entry.fields)) {
+    for (const [key, field] of Object.entries(entry.fields)) {
+        if (!FIELD_NAME.test(key)) return null
         if (field !== null && !['string', 'number', 'boolean'].includes(typeof field)) return null
     }
     return diagnosticEntry(entry.level as DiagnosticLevel, entry.scope, entry.event, entry.fields)
