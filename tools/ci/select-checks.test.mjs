@@ -105,8 +105,13 @@ test('an unchanged serve target does not override a launcher change in the same 
 
 test('renderer project edits expand the browser matrix unless the serve target is unchanged', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'ci-renderer-'))
+    /** @param {...string} args */
     const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
     const project = 'apps/maestro-renderer/project.json'
+    /**
+     * @param {number | null} port
+     * @param {boolean} optimization
+     */
     const commit = (port, optimization) => {
         const targets = {
             serve: port ? { configurations: { e2e: { port } } } : undefined,
@@ -138,6 +143,7 @@ test('renderer project edits expand the browser matrix unless the serve target i
             })
             const [jobs, matrix] = readFileSync(output, 'utf8').trim().split('\n')
             assert.deepEqual(new Set(JSON.parse(jobs.slice('checks='.length))), new Set(all))
+            /** @type {ReturnType<typeof selectChecks>['renderer']} */
             const { include } = JSON.parse(matrix.slice('renderer='.length))
             assert.equal(include.filter(job => job.suite).length, suites)
         }

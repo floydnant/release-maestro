@@ -9,34 +9,60 @@ export const installerNames = {
     windows: ['Release-Maestro-Windows-x64.exe'],
 }
 
-export function releaseVersion(tag) {
+/**
+ * @param {unknown} tag
+ * @returns {asserts tag is string}
+ */
+function assertReleaseTag(tag) {
     if (typeof tag !== 'string' || !/^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(tag)) {
         throw new Error('Expected a stable release tag such as v0.1.0')
     }
+}
+
+/** @param {unknown} tag */
+export function releaseVersion(tag) {
+    assertReleaseTag(tag)
     return tag.slice(1)
 }
 
+/**
+ * @param {unknown} tag
+ * @param {unknown} version
+ */
 export function verifyVersion(tag, version) {
     const expected = releaseVersion(tag)
     if (version !== expected) throw new Error(`Release ${tag} does not match package.json version ${version}`)
 }
 
+/**
+ * @param {unknown} tag
+ * @param {unknown} release
+ */
 export function verifyPublishedRelease(tag, release) {
     releaseVersion(tag)
     if (
         release === null ||
         typeof release !== 'object' ||
+        !('tagName' in release) ||
         release.tagName !== tag ||
+        !('isDraft' in release) ||
         release.isDraft !== false ||
+        !('isPrerelease' in release) ||
         release.isPrerelease !== false
     ) {
         throw new Error(`Expected an existing published stable release for ${tag}`)
     }
 }
 
+/**
+ * @param {string} directory
+ * @param {string | undefined} platform
+ */
 export function collectAssets(directory, platform) {
+    if (platform !== 'all' && platform !== 'linux' && platform !== 'macos' && platform !== 'windows') {
+        throw new Error(`Unknown release platform: ${platform}`)
+    }
     const expected = platform === 'all' ? Object.values(installerNames).flat() : installerNames[platform]
-    if (!expected) throw new Error(`Unknown release platform: ${platform}`)
     const files = readdirSync(directory, { withFileTypes: true })
         .filter(entry => entry.isFile())
         .map(entry => entry.name)
@@ -63,10 +89,18 @@ export function collectAssets(directory, platform) {
         .map(name => join(directory, name))
 }
 
+/** @typedef {(command: string, args: string[]) => string} ReleaseCommand */
+
+/** @type {ReleaseCommand} */
 const run = (command, args) => execFileSync(command, args, { encoding: 'utf8' }).trim()
 
+/**
+ * @param {string | undefined} tag
+ * @param {string} repository
+ * @param {ReleaseCommand} [command]
+ */
 export function resolveRelease(tag, repository, command = run) {
-    releaseVersion(tag)
+    assertReleaseTag(tag)
     const release = JSON.parse(
         command('gh', [
             'release',
@@ -87,6 +121,13 @@ export function resolveRelease(tag, repository, command = run) {
     return { tag, sha }
 }
 
+/**
+ * @param {string} tag
+ * @param {string} repository
+ * @param {string} directory
+ * @param {unknown} version
+ * @param {ReleaseCommand} [command]
+ */
 export function uploadRelease(tag, repository, directory, version, command = run) {
     verifyVersion(tag, version)
     const release = JSON.parse(
@@ -105,14 +146,24 @@ export function uploadRelease(tag, repository, directory, version, command = run
     command('gh', ['release', 'upload', tag, ...files, '--repo', repository, '--clobber'])
 }
 
+/**
+ * @param {string} name
+ */
+function requiredEnvironment(name) {
+    const value = process.env[name]
+    if (!value) throw new Error(`${name} is required`)
+    return value
+}
+
 function main() {
     const [operation] = process.argv.slice(2)
     const tag = process.env.RELEASE_TAG
     const directory = join(process.env.RUNNER_TEMP ?? '.', 'release-assets')
     switch (operation) {
         case 'resolve': {
-            const release = resolveRelease(tag, process.env.GITHUB_REPOSITORY)
-            appendFileSync(process.env.GITHUB_OUTPUT, `tag=${release.tag}\nsha=${release.sha}\n`)
+            const output = requiredEnvironment('GITHUB_OUTPUT')
+            const release = resolveRelease(tag, requiredEnvironment('GITHUB_REPOSITORY'))
+            appendFileSync(output, `tag=${release.tag}\nsha=${release.sha}\n`)
             break
         }
         case 'verify':
@@ -127,8 +178,8 @@ function main() {
         }
         case 'upload':
             uploadRelease(
-                tag,
-                process.env.GITHUB_REPOSITORY,
+                requiredEnvironment('RELEASE_TAG'),
+                requiredEnvironment('GITHUB_REPOSITORY'),
                 directory,
                 JSON.parse(readFileSync('package.json', 'utf8')).version,
             )
