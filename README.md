@@ -30,10 +30,11 @@ Download the latest installer from [GitHub releases](https://github.com/floydnan
 
 ## Prerequisites
 
-- Node.js (use the version in `.node-version`)
+- Node.js (use the version in [`.node-version`](.node-version))
 - pnpm (install it separately if the command is unavailable)
-- Rust 1.89 or newer (`cargo` and `rustc`) for the metadata-engine sidecar. Development builds only
-  the host architecture; `make dev` does not require `rustup`.
+- Rust (`cargo` and `rustc`) at or above the minimum in
+  [`rust-version`](apps/metadata-engine/Cargo.toml) for the metadata-engine sidecar.
+  Development builds only the host architecture. `make dev` does not require `rustup`.
 - `rustup` for macOS packaging, which builds the sidecar for both Apple Silicon and Intel
 - macOS (required for Apple Mail email import; the app itself builds on all platforms)
 
@@ -46,13 +47,18 @@ make dev
 
 Node.js, pnpm, and Rust are required. Electron downloads its binary on first use, so the first app
 launch or Electron test run needs network access or a populated Electron download cache.
-`.node-version` selects the development and CI Node.js
-version on the supported Node.js 24 LTS line. `package.json` declares the supported range and project
-pnpm release. Use `pnpm` normally; pnpm downloads and runs the project's declared release when necessary.
-If an older pnpm fails to switch versions with `ENOEXEC` on macOS, install the declared release
-with `npm install --global --allow-scripts=pnpm pnpm@12.26.0`, then retry. `make install`
-installs the root package from the lockfile, fetches the locked Rust crates, and installs Playwright
-Chromium with its system dependencies. Linux system dependencies may require sudo. Chromium
+
+[`package.json`](package.json) declares the supported Node.js ranges in `engines.node` and the
+pnpm release in `packageManager`. pnpm normally downloads and runs that release automatically.
+If an older pnpm fails to switch versions with `ENOEXEC` on macOS, run this command from the
+repository root and retry the install.
+
+```bash
+npm install --global --allow-scripts=pnpm "$(node -p 'require("./package.json").packageManager')"
+```
+
+`make install` installs the root package from the lockfile, fetches the locked Rust crates, and
+installs Playwright Chromium with its system dependencies. Linux system dependencies may require sudo. Chromium
 requires an OS supported by the installed Playwright version.
 
 `make dev` builds the host metadata-engine binary and starts the Angular dev server and Electron

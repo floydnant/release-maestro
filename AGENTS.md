@@ -111,6 +111,9 @@ honor an explicitly requested file destination. Dates in ADRs or maintained refe
 These documents are only worth loading if they still describe the repository. Update them as part of
 the change that invalidates them, not afterwards.
 
+- **Dependency and tool versions** — link to the manifest, lockfile, or configuration that sets
+  the version. Include a number in prose only when it matters to the explanation, such as a
+  compatibility boundary or evidence about a specific release.
 - **A domain concept the glossary doesn't have** — add it to the relevant
   `docs/contexts/*/CONTEXT.md` in the same change that introduces it. A term you had to invent to
   name your work is exactly what the glossary is for. Renaming or retiring a concept means editing
