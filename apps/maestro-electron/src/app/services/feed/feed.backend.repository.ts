@@ -10,7 +10,6 @@ import {
     normalizeBandcampReleaseUrl,
     isBandcampArtistUrl,
 } from '@release-maestro/core'
-import type { ResolvedRelease } from './email-import-queue'
 import { DatabaseClient } from '../../database/database.client'
 import {
     feedEmailImportCheckpointsTable,
@@ -23,7 +22,7 @@ import {
 
 // An old card follows a merge only as far as the event it joined. A later announcement
 // at the same item ID belongs to a different card.
-type MergedItem = { id: string; previousEmailId: string; retainedEmailId: string }
+type MergedItem = { id: string; previousEmailId: string; previousDate: Date; retainedEmailId: string }
 
 type Transaction = Parameters<Parameters<DatabaseClient['db']['transaction']>[0]>[0]
 
@@ -83,12 +82,18 @@ export class FeedBackendRepository {
 
     private resolveItem(id: string, emailId?: string) {
         let alias = this.mergedItemIds.get(id)
+        let displayedDate: Date | undefined
         while (alias) {
-            if (emailId === alias.previousEmailId) emailId = alias.retainedEmailId
+            if (emailId === alias.previousEmailId) {
+                // A chain of merges can pass through a purchase newer than both announcements.
+                // Keep the date of the email that was actually on screen.
+                displayedDate ??= alias.previousDate
+                emailId = alias.retainedEmailId
+            }
             id = alias.id
             alias = this.mergedItemIds.get(id)
         }
-        return { id, emailId }
+        return { id, emailId, displayedDate }
     }
 
     /**
@@ -231,30 +236,32 @@ export class FeedBackendRepository {
                 .run()
             tx.delete(feedItemsTable).where(inArray(feedItemsTable.id, absorbedIds)).run()
             for (const item of absorbed) {
-                // An older card cannot dismiss a newer announcement, even if the announcement
-                // arrived before this merge and the retained release was already unviewed.
-                const newerAnnouncement = isAnnouncementAfter(retained, item.eventDate)
                 aliases.set(item.id, {
                     id: retained.id,
                     previousEmailId: item.source.messageId,
-                    retainedEmailId: (resurfacedBy || newerAnnouncement ? item : retained).source.messageId,
+                    previousDate: item.eventDate,
+                    retainedEmailId: (resurfacedBy ? item : retained).source.messageId,
                 })
             }
         }
         const release = releaseAfterMerge([retained, ...absorbed], incoming)
         const displayed = resurfacedBy ?? retained
-        // Replaying the displayed announcement can resolve a link that previously failed,
-        // including when the announcement belonged to an absorbed single.
-        const resolvedDisplayedSource =
-            incoming.source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' &&
-            incoming.source.originalReleaseUrl &&
-            incoming.source.messageId === displayed.source.messageId
+        // Another notification can resolve the same custom link. Refresh just the link, keeping
+        // the displayed email's identity and metadata.
+        const source = displayed.source
+        const redirect = incoming.source
+        const resolvedSource =
+            source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' &&
+            redirect.type === 'EMAIL.BANDCAMP_NEW_RELEASE' &&
+            redirect.originalReleaseUrl === source.releaseUrl
+                ? { ...source, originalReleaseUrl: source.releaseUrl, releaseUrl: redirect.releaseUrl }
+                : resurfacedBy?.source
         tx.update(feedItemsTable)
             .set({
                 dedupeIdentifier: release.dedupeIdentifier,
                 data: release.data,
                 latestMergedEventAt: latestMergedEventAt > displayed.eventDate ? latestMergedEventAt : null,
-                source: resolvedDisplayedSource ? incoming.source : resurfacedBy?.source,
+                source: resolvedSource,
                 ...(resurfacedBy && {
                     lastViewedAt: null,
                     isSnoozed: false,
@@ -413,21 +420,21 @@ export class FeedBackendRepository {
     }
 
     /**
-     * The album of the stored album item that owns a URL, or null. A track item may still gain its
-     * album, so only an album answers.
+     * The redirect and parent album are independent. A standalone track keeps its Bandcamp
+     * address but needs another lookup in case it has since joined an album.
      */
-    async findStoredAlbum(url: string): Promise<ResolvedRelease | null> {
+    async findStoredRelease(url: string): Promise<{ albumUrl?: string; bandcampUrl?: string }> {
         const [row] = await this.db.db
             .select({ data: feedItemsTable.data, bandcampUrl: feedReleaseUrlsTable.bandcampUrl })
             .from(feedReleaseUrlsTable)
             .innerJoin(feedItemsTable, eq(feedItemsTable.id, feedReleaseUrlsTable.feedItemId))
             .where(eq(feedReleaseUrlsTable.url, normalizeUrl(url)))
-        if (!row) return null
+        if (!row || (!row.bandcampUrl && !isBandcampArtistUrl(url))) return {}
         const data = bandcampTralbumFeedItem.shape.data.parse(row.data)
-        if (data.tralbumType !== 'album') return null
-        if (row.bandcampUrl) return { releaseUrl: data.tralbumUrl, bandcampUrl: row.bandcampUrl }
-        // An unresolved custom domain can still redirect on a later pass.
-        return isBandcampArtistUrl(url) ? { releaseUrl: data.tralbumUrl } : null
+        return {
+            albumUrl: data.tralbumType === 'album' ? data.tralbumUrl : undefined,
+            bandcampUrl: row.bandcampUrl ?? undefined,
+        }
     }
 
     async countItemsIngestedAfterDate(date: Date): Promise<number> {
@@ -471,12 +478,16 @@ export class FeedBackendRepository {
     }
 
     async markFeedItemViewed(view: FeedItemView): Promise<void> {
-        const { id, emailId } = this.resolveItem(view.id, view.emailId)
+        const { id, emailId, displayedDate } = this.resolveItem(view.id, view.emailId)
         this.db.db.transaction(tx => {
             const row = tx.select().from(feedItemsTable).where(eq(feedItemsTable.id, id)).get()
             if (!row) throw new Error(`Feed item with id ${id} not found`)
             const item = feedItemMasterSchema.parse(row)
-            if (item.source.messageId !== emailId) return
+            if (
+                item.source.messageId !== emailId ||
+                (displayedDate && isAnnouncementAfter(item, displayedDate))
+            )
+                return
 
             const now = new Date()
             tx.update(feedItemsTable)

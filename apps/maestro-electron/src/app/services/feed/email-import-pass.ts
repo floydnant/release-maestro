@@ -256,10 +256,16 @@ export class EmailImportPass {
     }
 
     private async resolveRelease(url: string): Promise<void> {
-        const release =
-            (await this.feedRepository.findStoredAlbum(url)) ??
-            (await lookupRelease(this.bandcampApi, url, this.signal))
-        this.queue.resolve(url, release)
+        const { albumUrl, bandcampUrl } = await this.feedRepository.findStoredRelease(url)
+        if (albumUrl) {
+            this.queue.resolve(url, { releaseUrl: albumUrl, bandcampUrl })
+            return
+        }
+        const release = await lookupRelease(this.bandcampApi, bandcampUrl ?? url, this.signal)
+        this.queue.resolve(url, {
+            releaseUrl: release.releaseUrl,
+            bandcampUrl: bandcampUrl ?? release.bandcampUrl,
+        })
     }
 
     private async save({ emailCount, feedItems }: EmailSaveBatch): Promise<void> {

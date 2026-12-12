@@ -889,6 +889,45 @@ describe('FeedBackendService email import', () => {
         expect(stored.map(item => item.data.tralbumUrl).sort()).toEqual([albumUrl, trackUrl(2)])
     })
 
+    it('rechecks a redirected standalone track at its Bandcamp address until it has an album', async () => {
+        const custom = 'https://label.example/track/alias'
+        const target = 'https://test.bandcamp.com/track/second'
+        const album = 'https://test.bandcamp.com/album/first'
+        const replay = async () => {
+            emails$ = new Subject()
+            const { updates } = await runImport()
+            emails$.next(releasePacket('2026-10-01T21:40:12', custom))
+            emails$.complete()
+            expect((await updates).at(-1)?.phase).toBe('completed')
+            return feedRepository.listFeedItems({
+                index: 0,
+                count: 5,
+                snoozeHours: DEFAULT_FEED_SNOOZE_HOURS,
+            })
+        }
+        scrapeTralbumInfo.mockResolvedValueOnce({
+            ...scrapedGroupedAlbum,
+            type: 'track',
+            parentAlbumUrl: null,
+            bandcampUrl: target,
+        })
+        await replay()
+        scrapeTralbumInfo.mockImplementationOnce(async url => {
+            throw new BandcampApiFailedToFetchTralbumException(url, 404)
+        })
+        expect(await replay()).toMatchObject([{ data: { tralbumUrl: target } }])
+        scrapeTralbumInfo.mockResolvedValueOnce({
+            ...scrapedGroupedAlbum,
+            type: 'track',
+            parentAlbumUrl: album,
+        })
+        expect(await replay()).toMatchObject([
+            { data: { tralbumUrl: album }, source: { releaseUrl: target } },
+        ])
+        await replay()
+        expect(scrapeTralbumInfo.mock.calls.map(([url]) => url)).toEqual([custom, target, target])
+    })
+
     it('leaves an offline album lookup uncovered so the next import can retry it', async () => {
         scrapeTralbumInfo.mockRejectedValueOnce(new Error('Offline'))
         const { updates } = await runImport()
