@@ -23,7 +23,7 @@ import {
     EmailVendor,
     FetchFailedException,
 } from '@release-maestro/core'
-import { BandcampApiBackendService } from '../bandcamp/bandcamp-api.backend.service'
+import { BandcampApiBackendService, redirectedBandcampUrl } from '../bandcamp/bandcamp-api.backend.service'
 import {
     BandcampApiFailedToFetchTralbumException,
     BandcampApiMalformedTralbumDataException,
@@ -51,15 +51,6 @@ const MAX_RELEASE_LOOKUPS = 8
 const RELEASE_LOOKUP_RETRY_MS = [250, 1000]
 
 /**
- * The track page cannot name its album: it is malformed, its redirects fail, or Bandcamp refuses it
- * (gone, forbidden, unavailable here). Rethrowing would stop every later import at the same email.
- */
-const releaseIsUnknowable = (error: unknown) =>
-    error instanceof BandcampApiRedirectException ||
-    error instanceof BandcampApiMalformedTralbumDataException ||
-    (error instanceof BandcampApiFailedToFetchTralbumException && error.isPermanent)
-
-/**
  * Worth another attempt: the network or Bandcamp's servers failed. A failure that outlasts the
  * retries fails the import, and the next import retries it. Bandcamp's own rate limit is not retried
  * here, because the HTTP client already waits out cooldowns for imports.
@@ -80,7 +71,15 @@ const lookupRelease = async (
             const { parentAlbumUrl, bandcampUrl } = await bandcampApi.scrapeTralbumInfo(url, signal, 'import')
             return { releaseUrl: parentAlbumUrl ?? bandcampUrl ?? url, bandcampUrl }
         } catch (error) {
-            if (releaseIsUnknowable(error)) return { releaseUrl: url }
+            if (error instanceof BandcampApiRedirectException) return { releaseUrl: url }
+            if (
+                error instanceof BandcampApiMalformedTralbumDataException ||
+                (error instanceof BandcampApiFailedToFetchTralbumException && error.isPermanent)
+            ) {
+                // A redirect can identify the release even if its page cannot tell us the parent album.
+                const bandcampUrl = redirectedBandcampUrl(url, error.url)
+                return { releaseUrl: bandcampUrl ?? url, bandcampUrl }
+            }
             const retryDelay = RELEASE_LOOKUP_RETRY_MS[attempt]
             if (signal.aborted || retryDelay === undefined || !isTransientFailure(error)) throw error
             await waitForRetry(retryDelay, undefined, { signal })

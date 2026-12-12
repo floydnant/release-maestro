@@ -45,6 +45,13 @@ const parseBandData = ($: CheerioAPI): BandData | null => {
     }
 }
 
+/** Only a final Bandcamp release page can supply the identity of a custom-domain link. */
+export const redirectedBandcampUrl = (requested: string, final: string): string | undefined => {
+    if (isBandcampArtistUrl(requested) || !isBandcampArtistUrl(final)) return undefined
+    if (!/^\/(album|track)\/[^/]+\/?$/.test(new URL(final).pathname)) return undefined
+    return normalizeBandcampReleaseUrl(final) ?? undefined
+}
+
 export class BandcampApiBackendService {
     constructor(private readonly http: BandcampHttpClient) {}
 
@@ -68,7 +75,7 @@ export class BandcampApiBackendService {
         } catch (err) {
             this.http.discardPage(result)
             if (err instanceof Error) {
-                throw new BandcampApiMalformedTralbumDataException(url, err)
+                throw new BandcampApiMalformedTralbumDataException(result.url || url, err)
             }
             throw err
         }
@@ -103,12 +110,7 @@ export class BandcampApiBackendService {
         const requestedUrl = new URL(url)
         const requestedOnBandcamp = isBandcampArtistUrl(url)
         const identityOrigin = requestedOnBandcamp ? requestedUrl.origin : pageUrl.origin
-        const bandcampUrl =
-            !requestedOnBandcamp &&
-            isBandcampArtistUrl(pageUrl.href) &&
-            /^\/(album|track)\/[^/]+\/?$/.test(pageUrl.pathname)
-                ? normalizeBandcampReleaseUrl(pageUrl.href)
-                : null
+        const bandcampUrl = redirectedBandcampUrl(url, pageUrl.href)
         const releaseLink = (href: string): string | null => {
             const resolved = URL.parse(href, pageUrl)
             if (!resolved) return null

@@ -246,6 +246,45 @@ describe('FeedBackendService email import', () => {
         },
     )
 
+    it.each([200, 404])('keeps a custom redirect to an unreadable Bandcamp album (HTTP %i)', async status => {
+        const custom = 'https://label.example/album/alias'
+        const target = fansBoughtMusicFeedItem.data.tralbumUrl
+        const fetchMock = jest
+            .spyOn(globalThis, 'fetch')
+            .mockImplementation(async input =>
+                String(input) === custom
+                    ? new Response(null, { status: 302, headers: { Location: target } })
+                    : new Response('No album data', { status }),
+            )
+        try {
+            service = new FeedBackendService(
+                fromPartial<EmailBackendRepository>({ loadEmails, getMailboxName: () => mailboxName }),
+                new BandcampApiBackendService(new BandcampHttpClient()),
+                feedRepository,
+                fromPartial<SettingsBackendService>({ getSettings: () => ({}) }),
+            )
+            const { updates } = await runImport()
+            emails$.next(releasePacket('2026-10-02T10:00:00Z', custom))
+            emails$.complete()
+            expect((await updates).at(-1)).toMatchObject({ phase: 'completed' })
+            await feedRepository.ingestFeedItems([fansBoughtMusicFeedItem])
+            expect(
+                await feedRepository.listFeedItems({
+                    index: 0,
+                    count: 5,
+                    snoozeHours: DEFAULT_FEED_SNOOZE_HOURS,
+                }),
+            ).toMatchObject([
+                {
+                    source: { releaseUrl: target },
+                    purchases: fansBoughtMusicFeedItem.purchases,
+                },
+            ])
+        } finally {
+            fetchMock.mockRestore()
+        }
+    })
+
     it('counts a viewed release that a newer announcement brings back as newly imported', async () => {
         jest.useFakeTimers({ now: new Date('2026-10-02T10:00:00Z') })
         try {

@@ -75,6 +75,8 @@ export const feedReleaseUrlsTable = sqliteTable(
     'feed_release_urls',
     {
         url: text('url').primaryKey(),
+        /** The Bandcamp page a custom address redirected to, which may have a different track slug. */
+        bandcampUrl: text('bandcamp_url'),
         feedItemId: text('feed_item_id')
             .notNull()
             .references(() => feedItemsTable.id, { onDelete: 'cascade', onUpdate: 'cascade' }),

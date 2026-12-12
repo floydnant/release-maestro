@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm'
 import {
     BandcampPurchase,
+    bandcampTralbumFeedItem,
     EmailVendor,
     FeedItemMaster,
     FeedItemView,
@@ -36,6 +37,9 @@ const normalizeUrl = (url: string) => normalizeBandcampReleaseUrl(url) ?? url
 
 /** Timestamps are stored to the second, so compare a stored date with an incoming one at that precision. */
 const storedSeconds = (date: Date) => Math.floor(date.getTime() / 1000)
+
+const isAnnouncementAfter = (item: FeedItemMaster, date: Date) =>
+    item.source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' && storedSeconds(item.eventDate) > storedSeconds(date)
 
 /** The release URLs an item answers to: its own, its announcement's, and every URL bought through it. */
 const releaseUrlsOf = (item: FeedItemWithPurchases): string[] => [
@@ -113,6 +117,15 @@ export class FeedBackendRepository {
                     .values(urls.map(url => ({ url, feedItemId: id })))
                     .onConflictDoNothing()
                     .run()
+                // A custom link can resolve long after the item was created, and its announcement
+                // need not be the one displayed. Keep the target with the link that supplied it.
+                const { source } = incoming
+                if (source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' && source.originalReleaseUrl) {
+                    tx.update(feedReleaseUrlsTable)
+                        .set({ bandcampUrl: source.releaseUrl })
+                        .where(eq(feedReleaseUrlsTable.url, source.originalReleaseUrl))
+                        .run()
+                }
                 this.savePurchases(tx, incoming)
             }
         })
@@ -193,13 +206,15 @@ export class FeedBackendRepository {
             const covered = item.latestMergedEventAt ?? item.eventDate
             return covered > latest ? covered : latest
         }, retained.eventDate)
-        const isNewerAnnouncement =
-            incoming.source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' &&
-            storedSeconds(incoming.eventDate) > storedSeconds(latestMergedEventAt)
-        // An absorbed item the user has not seen, such as an album announced after its viewed single.
-        const unseenAbsorbed =
-            retained.lastViewedAt === null ? [] : absorbed.filter(item => !item.lastViewedAt)
-        // The newest email that brings the item back, which it then shows.
+        const isNewerAnnouncement = isAnnouncementAfter(incoming, latestMergedEventAt)
+        // An unseen item brings a viewed one back. Even if both are unseen, show the newer
+        // announcement so leaving the older card in another window cannot dismiss the new one.
+        const unseenAbsorbed = absorbed.filter(
+            item =>
+                !item.lastViewedAt &&
+                (retained.lastViewedAt !== null || isAnnouncementAfter(item, retained.eventDate)),
+        )
+        // Choose the newest qualifying email. Only a previously viewed item counts as newly imported.
         const resurfacedBy = [...(isNewerAnnouncement ? [incoming] : []), ...unseenAbsorbed].reduce<
             FeedItemMaster | undefined
         >((newest, item) => (!newest || item.eventDate > newest.eventDate ? item : newest), undefined)
@@ -216,30 +231,34 @@ export class FeedBackendRepository {
                 .run()
             tx.delete(feedItemsTable).where(inArray(feedItemsTable.id, absorbedIds)).run()
             for (const item of absorbed) {
+                // An older card cannot dismiss a newer announcement, even if the announcement
+                // arrived before this merge and the retained release was already unviewed.
+                const newerAnnouncement = isAnnouncementAfter(retained, item.eventDate)
                 aliases.set(item.id, {
                     id: retained.id,
                     previousEmailId: item.source.messageId,
-                    // A merge that resurfaces an event cannot transfer a view from another event.
-                    retainedEmailId: (resurfacedBy ? item : retained).source.messageId,
+                    retainedEmailId: (resurfacedBy || newerAnnouncement ? item : retained).source.messageId,
                 })
             }
         }
         const release = releaseAfterMerge([retained, ...absorbed], incoming)
+        const displayed = resurfacedBy ?? retained
+        // Replaying the displayed announcement can resolve a link that previously failed,
+        // including when the announcement belonged to an absorbed single.
+        const resolvedDisplayedSource =
+            incoming.source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' &&
+            incoming.source.originalReleaseUrl &&
+            incoming.source.messageId === displayed.source.messageId
         tx.update(feedItemsTable)
             .set({
                 dedupeIdentifier: release.dedupeIdentifier,
                 data: release.data,
-                latestMergedEventAt:
-                    latestMergedEventAt > (resurfacedBy ?? retained).eventDate ? latestMergedEventAt : null,
-                // A previously unresolved announcement may have gained its Bandcamp URL on replay.
-                ...(incoming.source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' &&
-                    incoming.source.originalReleaseUrl &&
-                    incoming.source.messageId === retained.source.messageId && { source: incoming.source }),
+                latestMergedEventAt: latestMergedEventAt > displayed.eventDate ? latestMergedEventAt : null,
+                source: resolvedDisplayedSource ? incoming.source : resurfacedBy?.source,
                 ...(resurfacedBy && {
                     lastViewedAt: null,
                     isSnoozed: false,
                     eventDate: resurfacedBy.eventDate,
-                    source: resurfacedBy.source,
                 }),
             })
             .where(eq(feedItemsTable.id, retained.id))
@@ -399,19 +418,16 @@ export class FeedBackendRepository {
      */
     async findStoredAlbum(url: string): Promise<ResolvedRelease | null> {
         const [row] = await this.db.db
-            .select({ item: feedItemsTable })
+            .select({ data: feedItemsTable.data, bandcampUrl: feedReleaseUrlsTable.bandcampUrl })
             .from(feedReleaseUrlsTable)
             .innerJoin(feedItemsTable, eq(feedItemsTable.id, feedReleaseUrlsTable.feedItemId))
             .where(eq(feedReleaseUrlsTable.url, normalizeUrl(url)))
         if (!row) return null
-        const { data, source } = feedItemMasterSchema.parse(row.item)
+        const data = bandcampTralbumFeedItem.shape.data.parse(row.data)
         if (data.tralbumType !== 'album') return null
-        if (isBandcampArtistUrl(url)) return { releaseUrl: data.tralbumUrl }
-        // An unresolved custom domain may still redirect. Reuse a known target, including a
-        // renamed track, only when this announcement supplied both URLs.
-        return source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' && source.originalReleaseUrl === url
-            ? { releaseUrl: data.tralbumUrl, bandcampUrl: source.releaseUrl }
-            : null
+        if (row.bandcampUrl) return { releaseUrl: data.tralbumUrl, bandcampUrl: row.bandcampUrl }
+        // An unresolved custom domain can still redirect on a later pass.
+        return isBandcampArtistUrl(url) ? { releaseUrl: data.tralbumUrl } : null
     }
 
     async countItemsIngestedAfterDate(date: Date): Promise<number> {

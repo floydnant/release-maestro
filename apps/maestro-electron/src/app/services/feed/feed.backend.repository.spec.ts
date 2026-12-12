@@ -324,6 +324,95 @@ describe('FeedBackendRepository album purchases', () => {
         },
     )
 
+    it.each(['single first', 'album first'])(
+        'does not transfer a stale single view to a newer album when both are unviewed (%s)',
+        async order => {
+            const database = createMigratedTestDatabase()
+            try {
+                const repository = new FeedBackendRepository(database.client)
+                const album = bandcampFeedItem('first', new Date('2026-10-15'))
+                album.ingestedAt = new Date(order === 'single first' ? '2026-10-18' : '2026-10-16')
+                const single = bandcampFeedItem('single', new Date('2026-10-01'))
+                single.ingestedAt = new Date('2026-10-17')
+                if (single.source.type !== 'EMAIL.BANDCAMP_NEW_RELEASE') throw new Error('Expected single')
+                const url = 'https://test.bandcamp.com/track/single'
+                single.source.releaseUrl = single.dedupeIdentifier = url
+                single.data = { tralbumType: 'track', tralbumUrl: url }
+                await repository.ingestFeedItems(order === 'single first' ? [single, album] : [album, single])
+                await repository.ingestFeedItems([
+                    {
+                        ...fansBoughtMusicFeedItem,
+                        purchases: [{ tralbumUrl: url, title: null, fans: [mayaFan] }],
+                    },
+                ])
+                await repository.markFeedItemViewed(viewOf(single, true))
+                expect(await repository.getFeedItems([album.id])).toMatchObject([
+                    { source: album.source, lastViewedAt: null, isSnoozed: false },
+                ])
+            } finally {
+                database.sqlite.close()
+            }
+        },
+    )
+
+    it.each(['album', 'track'] as const)(
+        'retains the custom %s redirect when a purchase supplies the displayed source',
+        async kind => {
+            const database = createMigratedTestDatabase()
+            try {
+                const repository = new FeedBackendRepository(database.client)
+                const album = fansBoughtMusicFeedItem.data.tralbumUrl
+                const custom = 'https://label.example/' + kind + '/alias'
+                const target = kind === 'album' ? album : new URL('/track/second', album).href
+                const announcement = bandcampFeedItem('alias', new Date('2026-09-01'))
+                if (announcement.source.type !== 'EMAIL.BANDCAMP_NEW_RELEASE')
+                    throw new Error('Expected announcement')
+                announcement.source.originalReleaseUrl = custom
+                announcement.source.releaseUrl = target
+                announcement.data.tralbumUrl = announcement.dedupeIdentifier = album
+                await repository.ingestFeedItems([fansBoughtMusicFeedItem, announcement])
+                const restarted = new FeedBackendRepository(database.client)
+                expect(await restarted.findStoredAlbum(custom)).toEqual({
+                    releaseUrl: album,
+                    bandcampUrl: target,
+                })
+            } finally {
+                database.sqlite.close()
+            }
+        },
+    )
+
+    it('uses the resolved track URL when a replay brings an unseen single into a viewed album', async () => {
+        const database = createMigratedTestDatabase()
+        try {
+            const repository = new FeedBackendRepository(database.client)
+            const album = bandcampFeedItem('first', new Date('2026-09-01'))
+            await repository.ingestFeedItems([album])
+            await repository.markFeedItemViewed(viewOf(album))
+            const single = bandcampFeedItem('single', new Date('2026-09-02'))
+            const custom = 'https://label.example/track/alias'
+            const track = 'https://test.bandcamp.com/track/second'
+            if (single.source.type !== 'EMAIL.BANDCAMP_NEW_RELEASE') throw new Error('Expected announcement')
+            single.source.releaseUrl = single.dedupeIdentifier = custom
+            single.source.releaseType = 'track'
+            single.data = { tralbumType: 'track', tralbumUrl: custom }
+            await repository.ingestFeedItems([single])
+            await repository.ingestFeedItems([
+                {
+                    ...single,
+                    data: album.data,
+                    dedupeIdentifier: album.dedupeIdentifier,
+                    source: { ...single.source, originalReleaseUrl: custom, releaseUrl: track },
+                },
+            ])
+            expect(await repository.getFeedItems([album.id])).toMatchObject([
+                { source: { releaseUrl: track } },
+            ])
+        } finally {
+            database.sqlite.close()
+        }
+    })
+
     it('merges fans across notifications and reimports using their profile identity', async () => {
         const database = createMigratedTestDatabase()
         try {

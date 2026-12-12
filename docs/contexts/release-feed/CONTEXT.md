@@ -218,8 +218,9 @@ item even when a release announcement supplied its source. When track entries co
 album, the first imported entry keeps its identity, source, viewed state and snooze state. The view
 history from every merged entry follows that identity. An announcement received after the feed
 item's event date and every event it has absorbed, such as the album after one of its singles,
-makes the item unviewed again. Rereading a previously merged announcement preserves the view and snooze. So
-does absorbing an entry the user has not seen. The item then shows that email and takes its date.
+makes a viewed item unviewed again. So does absorbing an entry the user has not seen. The item
+then shows that email and takes its date. An already unviewed item also shows a newer announcement.
+Rereading a previously merged announcement preserves the view and snooze.
 The same URL with a different feed item type would not collapse. Open windows can still mark a
 merged track as viewed or snoozed through its original ID until they close. A view or snooze
 from an old card never dismisses a newer announcement.
@@ -231,7 +232,8 @@ them, so a reimported track whose page has become unavailable still reaches its 
 release URLs use HTTPS and omit queries, fragments and trailing slashes. Links served through a
 custom domain retain their original Bandcamp host for release and track identities. When the email
 itself names a custom domain and its page redirects to Bandcamp, import records both addresses.
-It uses the Bandcamp address to group the release and match the announced track.
+It keeps the redirect target with the original URL, even when another notification supplies the
+displayed source. It uses the Bandcamp address to group the release and match the announced track.
 
 **Event date**:
 When the thing the feed item describes actually happened — for a notification, when the email was
