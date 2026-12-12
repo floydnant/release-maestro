@@ -401,7 +401,7 @@ export class LibraryScanService {
         coverPath: string | null
     }): void {
         if (!metadata.coverPath) return
-        // The cover-art cache is content-addressed, so the path dedupes identical artwork.
+        // Use the display path for both cached embedded artwork and folder images.
         if (this.seenCoverPaths.has(metadata.coverPath)) return
         this.seenCoverPaths.add(metadata.coverPath)
         const preview: LibraryAlbumPreview = {

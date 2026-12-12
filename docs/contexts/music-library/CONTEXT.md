@@ -163,8 +163,9 @@ reports the number of _distinct songs_ with open issues, not the number of issue
 _Avoid_: tag error, validation error — those mean read failures
 
 **Album preview**:
-A deduped album cover streamed to the renderer during a scan for the import mosaic. Keyed by cover
-path, which works as a dedup key because the cover cache is content-addressed.
+An album cover streamed to the renderer during a scan for the import mosaic. Previews use the
+display path to remove duplicates. Identical embedded artwork shares a cache path. Folder images
+at different paths produce separate previews, even if they have the same bytes.
 
 ### Catalog
 
