@@ -7,7 +7,9 @@ import {
     feedItemMasterSchema,
     FeedItemWithPurchases,
     normalizeBandcampReleaseUrl,
+    isBandcampArtistUrl,
 } from '@release-maestro/core'
+import type { ResolvedRelease } from './email-import-queue'
 import { DatabaseClient } from '../../database/database.client'
 import {
     feedEmailImportCheckpointsTable,
@@ -41,7 +43,12 @@ const releaseUrlsOf = (item: FeedItemWithPurchases): string[] => [
         [
             item.dedupeIdentifier,
             item.data.tralbumUrl,
-            ...(item.source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' ? [item.source.releaseUrl] : []),
+            ...(item.source.type === 'EMAIL.BANDCAMP_NEW_RELEASE'
+                ? [
+                      item.source.releaseUrl,
+                      ...(item.source.originalReleaseUrl ? [item.source.originalReleaseUrl] : []),
+                  ]
+                : []),
             ...item.purchases.map(purchase => purchase.tralbumUrl),
         ].map(normalizeUrl),
     ),
@@ -220,6 +227,10 @@ export class FeedBackendRepository {
                 data: release.data,
                 latestMergedEventAt:
                     latestMergedEventAt > (resurfacedBy ?? retained).eventDate ? latestMergedEventAt : null,
+                // A previously unresolved announcement may have gained its Bandcamp URL on replay.
+                ...(incoming.source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' &&
+                    incoming.source.originalReleaseUrl &&
+                    incoming.source.messageId === retained.source.messageId && { source: incoming.source }),
                 ...(resurfacedBy && {
                     lastViewedAt: null,
                     isSnoozed: false,
@@ -382,15 +393,21 @@ export class FeedBackendRepository {
      * The album of the stored album item that owns a URL, or null. A track item may still gain its
      * album, so only an album answers.
      */
-    async findStoredAlbumUrl(url: string): Promise<string | null> {
+    async findStoredAlbum(url: string): Promise<ResolvedRelease | null> {
         const [row] = await this.db.db
             .select({ item: feedItemsTable })
             .from(feedReleaseUrlsTable)
             .innerJoin(feedItemsTable, eq(feedItemsTable.id, feedReleaseUrlsTable.feedItemId))
             .where(eq(feedReleaseUrlsTable.url, normalizeUrl(url)))
         if (!row) return null
-        const { data } = feedItemMasterSchema.parse(row.item)
-        return data.tralbumType === 'album' ? data.tralbumUrl : null
+        const { data, source } = feedItemMasterSchema.parse(row.item)
+        if (data.tralbumType !== 'album') return null
+        if (isBandcampArtistUrl(url)) return { releaseUrl: data.tralbumUrl }
+        // An unresolved custom domain may still redirect. Reuse a known target, including a
+        // renamed track, only when this announcement supplied both URLs.
+        return source.type === 'EMAIL.BANDCAMP_NEW_RELEASE' && source.originalReleaseUrl === url
+            ? { releaseUrl: data.tralbumUrl, bandcampUrl: source.releaseUrl }
+            : null
     }
 
     async countItemsIngestedAfterDate(date: Date): Promise<number> {

@@ -75,7 +75,7 @@ export const parseBandcampEmail = (email: Email): BandcampEmailFeedSourceItem | 
         return {
             ...email,
             releaseUrl: releaseUrl,
-            releaseType: releaseUrl.includes('bandcamp.com/track') ? ('track' as const) : ('album' as const),
+            releaseType: new URL(releaseUrl).pathname.startsWith('/track/') ? 'track' : 'album',
             type: 'EMAIL.BANDCAMP_NEW_RELEASE',
             links: links,
         }
@@ -116,7 +116,9 @@ export const parseBandcampEmail = (email: Email): BandcampEmailFeedSourceItem | 
         })
 
         return {
-            ...email,
+            messageId: email.messageId,
+            dateReceived: email.dateReceived,
+            isRead: email.isRead,
             type: 'EMAIL.BANDCAMP_FANS_BOUGHT_MUSIC',
             purchases: mergeBandcampPurchases(
                 tralbumUrls.map(tralbumUrl => ({ tralbumUrl, title: null, fans: [] })),

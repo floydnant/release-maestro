@@ -5,6 +5,7 @@ import {
     ScrapedTralbumInfo,
     tralbumDataAttrSchema,
     normalizeBandcampReleaseUrl,
+    isBandcampArtistUrl,
 } from '@release-maestro/core'
 import { BandcampApiMalformedTralbumDataException } from './bandcamp-api.exceptions'
 import { BandcampHttpClient, BandcampRequestPurpose } from './bandcamp-http.client'
@@ -100,9 +101,14 @@ export class BandcampApiBackendService {
         // host, so relative and same-site absolute links still match the notification's URLs.
         const pageUrl = new URL(result.url || url)
         const requestedUrl = new URL(url)
-        const identityOrigin = requestedUrl.hostname.endsWith('.bandcamp.com')
-            ? requestedUrl.origin
-            : pageUrl.origin
+        const requestedOnBandcamp = isBandcampArtistUrl(url)
+        const identityOrigin = requestedOnBandcamp ? requestedUrl.origin : pageUrl.origin
+        const bandcampUrl =
+            !requestedOnBandcamp &&
+            isBandcampArtistUrl(pageUrl.href) &&
+            /^\/(album|track)\/[^/]+\/?$/.test(pageUrl.pathname)
+                ? normalizeBandcampReleaseUrl(pageUrl.href)
+                : null
         const releaseLink = (href: string): string | null => {
             const resolved = URL.parse(href, pageUrl)
             if (!resolved) return null
@@ -124,6 +130,7 @@ export class BandcampApiBackendService {
             releaseDate: tralbumData?.album_release_date || tralbumData?.current.release_date || null,
             type: tralbumData?.current.type || 'album',
             parentAlbumUrl,
+            ...(bandcampUrl && { bandcampUrl }),
             id: tralbumData?.current.id || null,
             about: about + credits,
             aboutLinks: [...aboutLinks, ...creditsLinks],

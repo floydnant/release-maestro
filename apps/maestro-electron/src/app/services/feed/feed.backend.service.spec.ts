@@ -187,6 +187,65 @@ describe('FeedBackendService email import', () => {
         },
     )
 
+    it.each([
+        ['album/first', null],
+        ['track/single', 1],
+    ] as const)(
+        'groups a custom-domain %s redirected to Bandcamp and plays the announced track',
+        async (path, expectedIndex) => {
+            const custom = `https://music.artist.example/${path}`
+            const album = 'https://test.bandcamp.com/album/first'
+            const track = 'https://test.bandcamp.com/track/second'
+            const target = expectedIndex === null ? album : track
+            const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+                if (String(input) === custom)
+                    return new Response(null, { status: 302, headers: { Location: target } })
+                const data = {
+                    current: { title: 'First', type: String(input) === track ? 'track' : 'album', id: 123 },
+                    album_url: '/album/first',
+                    trackinfo: ['first', 'second'].map(title => ({
+                        title,
+                        title_link: `/track/${title}`,
+                        duration: 123,
+                        album_preorder: false,
+                        file: { 'mp3-128': `https://audio.example/${title}.mp3` },
+                    })),
+                }
+                return new Response(`<div data-tralbum='${JSON.stringify(data)}'></div>`)
+            })
+            try {
+                service = new FeedBackendService(
+                    fromPartial<EmailBackendRepository>({ loadEmails, getMailboxName: () => mailboxName }),
+                    new BandcampApiBackendService(new BandcampHttpClient()),
+                    feedRepository,
+                    fromPartial<SettingsBackendService>({ getSettings: () => ({}) }),
+                )
+                const { updates } = await runImport()
+                emails$.next(releasePacket('2026-10-02T10:00:00Z', custom))
+                emails$.next({
+                    current: 2,
+                    total: 2,
+                    email: {
+                        ...fansBoughtMusicEmail,
+                        htmlBody: `<div class="item-tralbum-text"><a href="${album}">First</a>
+                    <div class="bought-by"><a href="${adamFan.profileUrl}">${adamFan.name}</a></div></div>`,
+                    },
+                })
+                emails$.complete()
+                expect((await updates).at(-1)).toMatchObject({ phase: 'completed', newlyImported: 1 })
+                const hydrated = await service.loadFeed(0, 5)
+                expect(hydrated).toHaveLength(1)
+                expect(hydrated[0]?.data).toMatchObject({
+                    releaseUrl: album,
+                    announcedTrackIndex: expectedIndex,
+                    fans: [{ profileUrl: adamFan.profileUrl }],
+                })
+            } finally {
+                fetchMock.mockRestore()
+            }
+        },
+    )
+
     it('counts a viewed release that a newer announcement brings back as newly imported', async () => {
         jest.useFakeTimers({ now: new Date('2026-10-02T10:00:00Z') })
         try {

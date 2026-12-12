@@ -31,6 +31,8 @@ export type ScrapedTralbumInfo = {
     artist: string | null
     releaseDate: CalendarDay | null
     type: 'album' | 'track'
+    /** The actual Bandcamp page when a custom domain redirects there. */
+    bandcampUrl?: string
     parentAlbumUrl: string | null
     id: number | null
     artworkUrl: string | null

@@ -228,7 +228,9 @@ Every URL a feed item answers to: its own release, its announcement's release, a
 through it. Each release URL belongs to one feed item. Import finds an existing item through any of
 them, so a reimported track whose page has become unavailable still reaches its known album. Bandcamp
 release URLs use HTTPS and omit queries, fragments and trailing slashes. Links served through a
-custom domain retain their original Bandcamp host for release and track identities.
+custom domain retain their original Bandcamp host for release and track identities. When the email
+itself names a custom domain and its page redirects to Bandcamp, import records both addresses.
+It uses the Bandcamp address to group the release and match the announced track.
 
 **Event date**:
 When the thing the feed item describes actually happened — for a notification, when the email was

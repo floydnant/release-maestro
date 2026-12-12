@@ -1,4 +1,9 @@
-import { BandcampEmailFeedSourceItem, BandcampPurchase, FeedItemWithPurchases } from '@release-maestro/core'
+import {
+    BandcampEmailFeedSourceItem,
+    BandcampPurchase,
+    FeedItemWithPurchases,
+    isBandcampArtistUrl,
+} from '@release-maestro/core'
 
 /** Emails saved together while the export is still running. */
 export const EMAIL_IMPORT_SAVE_BATCH_SIZE = 50
@@ -10,7 +15,10 @@ export type EmailSaveBatch = {
     feedItems: FeedItemWithPurchases[]
 }
 
-const isTrackUrl = (url: string) => url.includes('/track/')
+/** The album or standalone track to display and, for redirected links, the page it came from. */
+export type ResolvedRelease = { releaseUrl: string; bandcampUrl?: string }
+
+const needsLookup = (url: string) => url.includes('/track/') || !isBandcampArtistUrl(url)
 
 const createBandcampFeedItem = (
     email: BandcampEmailFeedSourceItem,
@@ -49,17 +57,21 @@ const createBandcampFeedItem = (
  */
 const feedItemsForEmail = (
     email: BandcampEmailFeedSourceItem,
-    releaseUrlOf: (url: string) => string | undefined,
+    resolve: (url: string) => ResolvedRelease | undefined,
 ): FeedItemWithPurchases[] | null => {
     if (email.type === 'EMAIL.BANDCAMP_NEW_RELEASE') {
-        const releaseUrl = releaseUrlOf(email.releaseUrl)
-        return releaseUrl === undefined ? null : [createBandcampFeedItem(email, releaseUrl, [])]
+        const resolved = resolve(email.releaseUrl)
+        if (!resolved) return null
+        const source = resolved.bandcampUrl
+            ? { ...email, originalReleaseUrl: email.releaseUrl, releaseUrl: resolved.bandcampUrl }
+            : email
+        return [createBandcampFeedItem(source, resolved.releaseUrl, [])]
     }
 
     // The parser lists each bought URL once, so grouping needs no further purchase merging.
     const purchasesByRelease = new Map<string, BandcampPurchase[]>()
     for (const purchase of email.purchases) {
-        const releaseUrl = releaseUrlOf(purchase.tralbumUrl)
+        const releaseUrl = resolve(purchase.tralbumUrl)?.releaseUrl
         if (releaseUrl === undefined) return null
         purchasesByRelease.set(releaseUrl, [...(purchasesByRelease.get(releaseUrl) ?? []), purchase])
     }
@@ -72,7 +84,7 @@ const feedItemsForEmail = (
  * Exported emails waiting to be saved, in export order.
  *
  * A track's feed item belongs to its parent album, so an email that mentions a track waits until
- * that album is known. Every other email is ready at once. Emails leave only from the front, so
+ * that album is known. Custom domains wait for the redirected URL. Emails leave only from the front, so
  * saves keep export order however the lookups finish. Skipped and unrelated emails (`null`) hold
  * their place too, which keeps the saved count in step with the export.
  */
@@ -81,15 +93,15 @@ export class EmailImportQueue {
     private readonly waiting: (BandcampEmailFeedSourceItem | null)[] = []
     /** Ready to save, in export order: each email's feed items. */
     private readonly ready: FeedItemWithPurchases[][] = []
-    /** The release each bought or announced track belongs to; null while its lookup runs. */
-    private readonly trackReleases = new Map<string, string | null>()
+    /** Track and custom-domain links, shared across emails. Null while the lookup runs. */
+    private readonly releases = new Map<string, ResolvedRelease | null>()
 
     /** Emails not yet handed out for saving. */
     get size(): number {
         return this.waiting.length + this.ready.length
     }
 
-    /** Queues an email and returns the tracks whose parent album nobody has asked for yet. */
+    /** Queues an email and returns the release links that still need a lookup. */
     enqueue(email: BandcampEmailFeedSourceItem | null): string[] {
         this.waiting.push(email)
         const urls =
@@ -100,16 +112,15 @@ export class EmailImportQueue {
                   : email.purchases.map(purchase => purchase.tralbumUrl)
         const lookups: string[] = []
         for (const url of urls) {
-            if (!isTrackUrl(url) || this.trackReleases.has(url)) continue
-            this.trackReleases.set(url, null)
+            if (!needsLookup(url) || this.releases.has(url)) continue
+            this.releases.set(url, null)
             lookups.push(url)
         }
         return lookups
     }
 
-    /** Records the release a track's feed item belongs to: its parent album, or the track itself. */
-    resolveTrack(trackUrl: string, releaseUrl: string): void {
-        this.trackReleases.set(trackUrl, releaseUrl)
+    resolve(url: string, release: ResolvedRelease): void {
+        this.releases.set(url, release)
     }
 
     /**
@@ -134,7 +145,7 @@ export class EmailImportQueue {
     /** Builds each email's feed items once, when it and every email before it are ready. */
     private moveReadyEmails(): void {
         const releaseUrlOf = (url: string) =>
-            isTrackUrl(url) ? (this.trackReleases.get(url) ?? undefined) : url
+            this.releases.has(url) ? (this.releases.get(url) ?? undefined) : { releaseUrl: url }
         let moved = 0
         for (const email of this.waiting) {
             const feedItems = email === null ? [] : feedItemsForEmail(email, releaseUrlOf)

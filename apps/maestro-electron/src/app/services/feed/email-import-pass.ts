@@ -31,7 +31,7 @@ import {
 } from '../bandcamp/bandcamp-api.exceptions'
 import { parseBandcampEmail } from '../bandcamp/bandcamp.email-parser'
 import { EmailBackendRepository } from '../email/email.backend.repository'
-import { EmailImportQueue, EmailSaveBatch } from './email-import-queue'
+import { EmailImportQueue, EmailSaveBatch, ResolvedRelease } from './email-import-queue'
 import { FeedBackendRepository } from './feed.backend.repository'
 
 /**
@@ -42,14 +42,14 @@ import { FeedBackendRepository } from './feed.backend.repository'
  */
 const EMAIL_IMPORT_CHECKPOINT_OVERLAP_MS = 1000 * 60 * 60 * 24
 // Keeps the request gate's background slots filled; the gate owns the network limit.
-const MAX_PARENT_ALBUM_LOOKUPS = 8
-const PARENT_ALBUM_LOOKUP_RETRY_MS = [250, 1000]
+const MAX_RELEASE_LOOKUPS = 8
+const RELEASE_LOOKUP_RETRY_MS = [250, 1000]
 
 /**
  * The track page cannot name its album: it is malformed, its redirects fail, or Bandcamp refuses it
  * (gone, forbidden, unavailable here). Rethrowing would stop every later import at the same email.
  */
-const parentAlbumIsUnknowable = (error: unknown) =>
+const releaseIsUnknowable = (error: unknown) =>
     error instanceof BandcampApiRedirectException ||
     error instanceof BandcampApiMalformedTralbumDataException ||
     (error instanceof BandcampApiFailedToFetchTralbumException && error.isPermanent)
@@ -64,19 +64,19 @@ const isTransientFailure = (error: unknown) =>
     (error instanceof BandcampApiFailedToFetchTralbumException &&
         (error.status >= 500 || error.status === 408))
 
-/** A track's parent album, or the track itself when it is standalone or its page cannot say. */
-const findParentAlbum = async (
+/** Keep the email link when a page cannot identify its album or its Bandcamp address. */
+const lookupRelease = async (
     bandcampApi: BandcampApiBackendService,
-    trackUrl: string,
+    url: string,
     signal: AbortSignal,
-): Promise<string> => {
+): Promise<ResolvedRelease> => {
     for (let attempt = 0; ; attempt++) {
         try {
-            const track = await bandcampApi.scrapeTralbumInfo(trackUrl, signal, 'import')
-            return track.parentAlbumUrl ?? trackUrl
+            const { parentAlbumUrl, bandcampUrl } = await bandcampApi.scrapeTralbumInfo(url, signal, 'import')
+            return { releaseUrl: parentAlbumUrl ?? bandcampUrl ?? url, bandcampUrl }
         } catch (error) {
-            if (parentAlbumIsUnknowable(error)) return trackUrl
-            const retryDelay = PARENT_ALBUM_LOOKUP_RETRY_MS[attempt]
+            if (releaseIsUnknowable(error)) return { releaseUrl: url }
+            const retryDelay = RELEASE_LOOKUP_RETRY_MS[attempt]
             if (signal.aborted || retryDelay === undefined || !isTransientFailure(error)) throw error
             await waitForRetry(retryDelay, undefined, { signal })
         }
@@ -84,7 +84,7 @@ const findParentAlbum = async (
 }
 
 /** What can make the front of the import queue ready to save. */
-type QueueChange = 'email-queued' | 'track-resolved' | 'export-ended'
+type QueueChange = 'email-queued' | 'release-resolved' | 'export-ended'
 
 /**
  * One import: exports the configured mailbox, turns its Bandcamp notifications into feed items and
@@ -93,7 +93,7 @@ type QueueChange = 'email-queued' | 'track-resolved' | 'export-ended'
  * Its progress stream has three parts, in this order of responsibility:
  *
  * 1. Export progress: `processing` for each exported email, then `finishing` when the export ends.
- * 2. Save progress: parent album lookups run concurrently, while saves follow export order. Once the
+ * 2. Save progress: release lookups run concurrently, while saves follow export order. Once the
  *    export has ended, each save reports `finishing` with the number of emails saved so far.
  * 3. Exactly one terminal update, `completed`, `cancelled` or `error`, once the export has stopped
  *    and every queued save has settled.
@@ -207,21 +207,21 @@ export class EmailImportPass {
         )
     }
 
-    /** Save batches in export order, released as the export and the parent album lookups allow. */
+    /** Save batches in export order, released as the export and the release lookups allow. */
     private readyBatches(emails$: Observable<EmailImportStreamPacket>): Observable<EmailSaveBatch> {
         return emails$.pipe(
-            // Each exported email joins the queue, and names the tracks that need a lookup.
+            // Each exported email joins the queue, and names the releases that need a lookup.
             map(({ email }) => this.queue.enqueue(email && parseBandcampEmail(email))),
-            // Share each email's track lookups between the queue, the lookups, and the end of the export.
-            connect(trackLookups$ =>
+            // Share each email's lookups between the queue, the lookups, and the end of the export.
+            connect(lookups$ =>
                 merge(
-                    trackLookups$.pipe(map((): QueueChange => 'email-queued')),
-                    trackLookups$.pipe(
+                    lookups$.pipe(map((): QueueChange => 'email-queued')),
+                    lookups$.pipe(
                         mergeAll(),
-                        mergeMap(trackUrl => this.resolveTrack(trackUrl), MAX_PARENT_ALBUM_LOOKUPS),
-                        map((): QueueChange => 'track-resolved'),
+                        mergeMap(url => this.resolveRelease(url), MAX_RELEASE_LOOKUPS),
+                        map((): QueueChange => 'release-resolved'),
                     ),
-                    trackLookups$.pipe(ignoreElements(), endWith<QueueChange>('export-ended')),
+                    lookups$.pipe(ignoreElements(), endWith<QueueChange>('export-ended')),
                 ),
             ),
             mergeMap(change => {
@@ -231,12 +231,11 @@ export class EmailImportPass {
         )
     }
 
-    private async resolveTrack(trackUrl: string): Promise<void> {
-        // Reimports and the checkpoint overlap reread tracks whose album is already stored.
-        const releaseUrl =
-            (await this.feedRepository.findStoredAlbumUrl(trackUrl)) ??
-            (await findParentAlbum(this.bandcampApi, trackUrl, this.signal))
-        this.queue.resolveTrack(trackUrl, releaseUrl)
+    private async resolveRelease(url: string): Promise<void> {
+        const release =
+            (await this.feedRepository.findStoredAlbum(url)) ??
+            (await lookupRelease(this.bandcampApi, url, this.signal))
+        this.queue.resolve(url, release)
     }
 
     private async save({ emailCount, feedItems }: EmailSaveBatch): Promise<void> {

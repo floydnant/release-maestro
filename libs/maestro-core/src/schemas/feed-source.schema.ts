@@ -20,6 +20,8 @@ export type BandcampPurchase = z.infer<typeof bandcampPurchaseSchema>
 export const bandcampEmailNewReleaseFeedSourceItemSchema = emailSchema.extend({
     type: z.literal('EMAIL.BANDCAMP_NEW_RELEASE'),
     releaseUrl: z.string(),
+    /** The email's original address when the release redirected to a Bandcamp URL. */
+    originalReleaseUrl: z.string().optional(),
     releaseType: z.enum(['album', 'track']),
     links: z.string().array(),
 })
