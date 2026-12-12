@@ -1834,6 +1834,34 @@ test('an MCP-only holder does not block Electron E2E', async () => {
     await childResult(wrapper)
 })
 
+test.each([0, 7])('run-workflow preserves exit code %i when identity inspection lags', async code => {
+    const fixture = await createFixture()
+    const delay = join(fixture.base, 'delay-inspection.mjs')
+    await writeFile(
+        delay,
+        `import childProcess from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
+const spawn = childProcess.spawn
+childProcess.spawn = (...args) => {
+    const child = spawn(...args)
+    // Let the command finish while Node cannot yet deliver its exit event.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200)
+    return child
+}
+syncBuiltinESMExports()`,
+    )
+    const result = run(
+        fixture,
+        fixture.main,
+        ['run-workflow', 'renderer-e2e', '--', 'sh', '-c', `exit ${code}`],
+        { NODE_OPTIONS: `--import="${delay}"` },
+    )
+
+    assert.equal(result.status, code, result.stderr)
+    const registry = JSON.parse(await readFile(join(fixture.state, 'registry.json'), 'utf8'))
+    assert.deepEqual(registry.transients, {})
+})
+
 test('a workflow tolerates a child that exits before holder registration', async () => {
     const fixture = await createFixture()
     const script = `
