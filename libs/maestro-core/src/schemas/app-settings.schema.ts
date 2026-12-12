@@ -66,11 +66,16 @@ export function mergeSettingsPatch(current: AppSettings, patch: Partial<AppSetti
         ...patch,
         library: { ...current.library, ...patch.library },
         ...(patch.feed && { feed: { ...current.feed, ...patch.feed } }),
-        emailPluginConfig: {
-            ...current.emailPluginConfig,
-            ...patch.emailPluginConfig,
-            ...(appleMail && { APPLE_MAIL: { ...current.emailPluginConfig.APPLE_MAIL, ...appleMail } }),
-        },
+        emailPluginConfig:
+            'emailPluginConfig' in patch && patch.emailPluginConfig === undefined
+                ? {}
+                : {
+                      ...current.emailPluginConfig,
+                      ...patch.emailPluginConfig,
+                      ...(appleMail && {
+                          APPLE_MAIL: { ...current.emailPluginConfig.APPLE_MAIL, ...appleMail },
+                      }),
+                  },
     }
 }
 
