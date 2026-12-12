@@ -201,6 +201,7 @@ export class SidecarProcessService {
                 onEvent,
             })
 
+            log.debug('worker.request.started', { requestId: id, method })
             const request: MetadataRequest = { type: 'request', id, method, params }
             child.stdin.write(`${JSON.stringify(request)}\n`, error => {
                 if (error) {

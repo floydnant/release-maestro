@@ -29,7 +29,7 @@ it('fails pending requests on a broken pipe and ignores the old worker exiting a
     expect(first.kill).toHaveBeenCalledTimes(1)
 
     const ping = sidecar.startRequest('ping', {})
-    first.emit('exit', 1, null)
+    first.emit('close', 1, null)
     const response = { type: 'response', id: ping.id, ok: true }
     second.stdout.write(JSON.stringify(response) + '\n')
     await expect(ping.done).resolves.toEqual(response)

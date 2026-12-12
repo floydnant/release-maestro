@@ -9,10 +9,12 @@ If the backup cannot be replaced, rotation keeps complete recent records from th
 of the current file. Preview and export skip malformed lines left by older rotations or interrupted
 writes.
 
-The main process owns the file writer. `createMainLogger` writes main-process events, and the typed
+The main process uses the Node transport from `electron-log` to avoid its generic Electron IPC listener.
+`createMainLogger` writes main-process events, and the typed
 `diagnostics:log` IPC channel accepts renderer events. `createRendererLogger` writes every event to
 the browser console before sending it to main. The web build keeps the console sink. The Rust
 metadata worker writes JSON diagnostics to stderr; the main process reads them one line at a time.
+In debug mode, match `worker.request.started` to `protocol.request-received` by `requestId`.
 The worker's stdout remains reserved for the JSONL request protocol.
 
 Unhandled main-process promise rejections and uncaught exceptions pass through the shared sanitizer
@@ -31,10 +33,10 @@ line of defense. Review any new string field for private content before adding i
 For import errors, record the error type and code with `diagnosticErrorSummary`. Apple Mail error
 messages can contain the configured mailbox name; the full message remains available to the UI.
 
-The production Settings > Diagnostics page shows the latest 20 entries. It can open the log folder
-or save a JSONL export of both bounded files. The export adds the app version and platform. It does
-not include the database or settings. Users review the export file before sharing it. No log is
-uploaded automatically.
+Settings → Support → Diagnostics shows the latest 20 events, newest first. It can open the log
+folder or save a JSONL export of both bounded files in chronological order. The export adds the app
+version and platform. It excludes the database and settings. Review the export before sharing it.
+No log is uploaded automatically.
 
 Use `pnpm exec nx test maestro-core`, `pnpm exec nx test maestro-electron`, and the Electron
 diagnostics E2E spec to check sanitization, the IPC hop, file output, worker forwarding, and export.

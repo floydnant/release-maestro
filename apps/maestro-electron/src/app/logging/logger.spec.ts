@@ -1,46 +1,29 @@
-import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-let mockLogDirectory: string
-const mockApp = Object.assign(new EventEmitter(), { isPackaged: true })
-
-jest.mock('electron', () => ({ app: mockApp, ipcMain: { on: jest.fn() } }))
-jest.mock('../app-env', () => ({
-    appPaths: {
-        get log() {
-            return mockLogDirectory
-        },
-    },
-}))
-jest.mock('electron-log/main', () => {
-    const logger = jest.requireActual<typeof import('electron-log/node')>('electron-log/node')
-    logger.transports.ipc = Object.assign(jest.fn<void, [unknown]>(), {
-        level: false,
-        transforms: [],
-    } satisfies Pick<typeof logger.transports.ipc, 'level' | 'transforms'>)
-    return logger
-})
-
 describe('main diagnostic logging', () => {
+    let directory: string
+    let backup: string
+    let currentFile: string
     let logging: typeof import('./logger')
     let processOn: jest.SpyInstance<NodeJS.Process, Parameters<NodeJS.Process['on']>>
 
     beforeEach(async () => {
         jest.resetModules()
-        mockApp.removeAllListeners()
-        mockLogDirectory = fs.mkdtempSync(join(tmpdir(), 'maestro-logging-'))
+        directory = fs.mkdtempSync(join(tmpdir(), 'maestro-logging-'))
         processOn = jest.spyOn(process, 'on').mockImplementation(() => process)
         logging = await import('./logger')
-        logging.initializeLogging()
-        const electronLog = await import('electron-log/main')
+        backup = join(directory, 'main.old.log')
+        currentFile = join(directory, 'main.log')
+        logging.initializeLogging(directory, true)
+        const electronLog = await import('electron-log/node')
         electronLog.default.transports.console.level = false
     })
 
     afterEach(() => {
         jest.restoreAllMocks()
-        fs.rmSync(mockLogDirectory, { recursive: true, force: true })
+        fs.rmSync(directory, { recursive: true, force: true })
     })
 
     it('writes sanitized unhandled promise rejections to the file', async () => {
@@ -61,10 +44,10 @@ describe('main diagnostic logging', () => {
     })
 
     it.each([false, true])('keeps complete records after rotation, rename failure: %s', async renameFails => {
-        const electronLog = await import('electron-log/main')
+        const electronLog = await import('electron-log/node')
         electronLog.default.transports.file.maxSize = 4_096
-        const backup = JSON.stringify({ event: 'previous.backup' })
-        fs.writeFileSync(logging.diagnosticLogFiles()[0], `${backup}\n`)
+        const previous = JSON.stringify({ event: 'previous.backup' })
+        fs.writeFileSync(backup, `${previous}\n`)
         const rename = jest.spyOn(fs, 'renameSync')
         if (renameFails) {
             rename.mockImplementation(() => {
@@ -78,7 +61,7 @@ describe('main diagnostic logging', () => {
 
         expect(rename).toHaveBeenCalled()
         const lines = await logging.readDiagnosticLines()
-        const current = fs.readFileSync(logging.diagnosticLogFiles()[1], 'utf8').trim().split('\n')
+        const current = fs.readFileSync(currentFile, 'utf8').trim().split('\n')
         // Check the files too: filtering invalid lines at export must not conceal a broken writer.
         for (const line of [...lines, ...current]) expect(() => JSON.parse(line)).not.toThrow()
         expect(current.map(line => JSON.parse(line))).toEqual(
@@ -87,15 +70,28 @@ describe('main diagnostic logging', () => {
                 expect.objectContaining({ fields: expect.objectContaining({ index: 39 }) }),
             ]),
         )
-        expect(fs.statSync(logging.diagnosticLogFiles()[1]).size).toBeLessThan(5_000)
-        if (renameFails) expect(fs.readFileSync(logging.diagnosticLogFiles()[0], 'utf8')).toBe(`${backup}\n`)
+        expect(fs.statSync(currentFile).size).toBeLessThan(5_000)
+        if (renameFails) expect(fs.readFileSync(backup, 'utf8')).toBe(`${previous}\n`)
+    })
+
+    it('previews the newest 20 events across rotation and skips damaged records', async () => {
+        const log = logging.createMainLogger('scan')
+        for (let index = 0; index < 21; index++) log.info('library.scan.finished', { index })
+        fs.renameSync(currentFile, backup)
+        fs.writeFileSync(currentFile, 'invalid\nnull\n')
+        log.info('app.start')
+
+        const preview = await logging.readDiagnosticPreview()
+        expect(preview).toHaveLength(20)
+        expect(preview[0]).toMatchObject({ event: 'app.start', level: 'info', source: 'main' })
+        expect(preview[19]?.fields).toEqual({ index: 2 })
     })
 
     it('omits damaged legacy records from preview and export lines', async () => {
         const older = JSON.stringify({ event: 'older.valid' })
         const newer = JSON.stringify({ event: 'newer.valid' })
-        fs.writeFileSync(logging.diagnosticLogFiles()[0], `${older}\n[log cropped]\npartial-record}\n`)
-        fs.writeFileSync(logging.diagnosticLogFiles()[1], `${newer}\n{"event":"incomplete`)
+        fs.writeFileSync(backup, `${older}\n[log cropped]\npartial-record}\n`)
+        fs.writeFileSync(currentFile, `${newer}\n{"event":"incomplete`)
 
         await expect(logging.readDiagnosticLines()).resolves.toEqual([older, newer])
     })

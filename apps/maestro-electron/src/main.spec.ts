@@ -5,16 +5,12 @@ import { deferred } from './test/fixtures/deferred.fixture'
 const mockApp = Object.assign(new EventEmitter(), {
     quit: jest.fn(),
     setName: jest.fn(),
-    getVersion: () => 'test',
     isPackaged: false,
 })
 const mockDestroyAll = jest.fn<Promise<void>, []>()
 
 jest.mock('./app/logging/logging.events', () => ({}))
-jest.mock('./app/logging/logger', () => ({
-    ...jest.requireActual('./app/logging/logger'),
-    initializeLogging: jest.fn(),
-}))
+jest.mock('./environments/environment', () => ({ environment: { version: 'test' } }))
 jest.mock('dotenv/config', () => ({}))
 jest.mock('electron', () => ({ app: mockApp, BrowserWindow: {} }))
 jest.mock('./app/app', () => ({

@@ -1,16 +1,45 @@
-import { asAppIpcMain } from '@release-maestro/core'
+import { asAppIpcMain, parseDiagnosticEntry } from '@release-maestro/core'
 import { app, dialog, ipcMain, shell } from 'electron'
 import { mkdir, open } from 'node:fs/promises'
-import { diagnosticLogDirectory, readDiagnosticLines } from './logger'
+import {
+    createMainLogger,
+    initializeLogging,
+    readDiagnosticLines,
+    readDiagnosticPreview,
+    writeDiagnosticEntry,
+} from './logger'
+import { environment } from '../../environments/environment'
 import App from '../app'
+import { appPaths } from '../app-env'
+
+initializeLogging(appPaths.log, app.isPackaged)
 
 const ipc = asAppIpcMain(ipcMain)
 
-ipc.handle('diagnostics:preview', async () => (await readDiagnosticLines()).slice(-20))
+ipc.on('diagnostics:log', (_event, value) => {
+    const entry = parseDiagnosticEntry(value)
+    if (entry) writeDiagnosticEntry(entry, 'renderer')
+})
+
+app.on('render-process-gone', (_event, _webContents, details) => {
+    createMainLogger('electron').error('renderer.process-gone', new Error(details.reason), {
+        reason: details.reason,
+        exitCode: details.exitCode,
+    })
+})
+app.on('child-process-gone', (_event, details) => {
+    createMainLogger('electron').warn('electron.child-process-gone', {
+        type: details.type,
+        reason: details.reason,
+        exitCode: details.exitCode,
+    })
+})
+
+ipc.handle('diagnostics:preview', readDiagnosticPreview)
 
 ipc.handle('diagnostics:open-folder', async () => {
-    await mkdir(diagnosticLogDirectory(), { recursive: true })
-    const error = await shell.openPath(diagnosticLogDirectory())
+    await mkdir(appPaths.log, { recursive: true })
+    const error = await shell.openPath(appPaths.log)
     if (error) throw new Error(error)
 })
 
@@ -30,7 +59,7 @@ ipc.handle('diagnostics:export', async () => {
         level: 'info',
         source: 'diagnostics',
         event: 'diagnostics.exported',
-        appVersion: app.getVersion(),
+        appVersion: environment.version,
         platform: process.platform,
     })
     const lines = await readDiagnosticLines()

@@ -9,6 +9,11 @@ export interface DiagnosticEntry {
     fields: DiagnosticFields
 }
 
+export interface DiagnosticPreviewEntry extends DiagnosticEntry {
+    time: string
+    source: 'main' | 'renderer' | 'worker'
+}
+
 const MAX_FIELDS = 20
 const MAX_FIELD_LENGTH = 2_000
 const MAX_STACK_LENGTH = 4_000

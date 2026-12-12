@@ -4,6 +4,9 @@ import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { launchReleaseMaestro } from './launch-release-maestro'
 
+// Windows exposes the read-only attribute, not POSIX group and other permission bits.
+const permissionMask = process.platform === 'win32' ? 0o600 : 0o777
+
 let electronApp: ElectronApplication | undefined
 
 test.afterEach(async () => {
@@ -20,22 +23,30 @@ test('keeps renderer and worker events in a local log and exports them', async (
     electronApp = await launchReleaseMaestro(appDataDir, testInfo)
     const page = await electronApp.firstWindow()
     await page.getByRole('button', { name: 'Skip for now' }).click()
-    await page.getByRole('link', { name: 'Settings' }).click()
-    await page.getByRole('link', { name: 'Diagnostics' }).click()
-    await expect(page.getByRole('heading', { name: 'Diagnostics' })).toBeVisible()
+    const settings = page.getByRole('link', { name: 'Settings', exact: true })
+    await settings.click()
+    const dialog = page.getByRole('dialog', { name: 'Settings' })
+    const diagnostics = dialog.getByRole('link', { name: 'Diagnostics' })
+    await diagnostics.press('Enter')
+    await expect(diagnostics).toHaveAttribute('aria-current', 'page')
+    await expect(dialog.getByRole('heading', { name: 'Diagnostics' })).toBeVisible()
+    const preview = dialog.getByRole('list', { name: 'Latest 20 events' })
+    await expect(preview).toContainText('renderer.ready')
 
     const consoleMessages: string[] = []
     page.on('console', message => consoleMessages.push(message.text()))
-    await page.getByRole('button', { name: 'Refresh preview' }).click()
+    await dialog.getByRole('button', { name: 'Refresh preview' }).press('Enter')
+    await expect(preview).toContainText('diagnostics.preview.refreshed')
     await expect
         .poll(() =>
             consoleMessages.some(message => message.includes('[diagnostics] diagnostics.preview.refreshed')),
         )
         .toBe(true)
 
-    await page.evaluate(async () => {
+    const appVersion = await page.evaluate(async () => {
         const electron = window.require('electron') as typeof import('electron')
         await electron.ipcRenderer.invoke('metadata:ping')
+        return electron.ipcRenderer.invoke('get-app-version')
     })
 
     await electronApp.evaluate(() => {
@@ -57,7 +68,11 @@ test('keeps renderer and worker events in a local log and exports them', async (
         })
         .toEqual(
             expect.arrayContaining([
-                expect.objectContaining({ source: 'main', event: 'app.start' }),
+                expect.objectContaining({
+                    source: 'main',
+                    event: 'app.start',
+                    fields: expect.objectContaining({ version: appVersion }),
+                }),
                 expect.objectContaining({ source: 'renderer', event: 'diagnostics.preview.refreshed' }),
                 expect.objectContaining({ source: 'worker', event: 'engine.started' }),
                 expect.objectContaining({ source: 'main', event: 'process.unhandled-rejection' }),
@@ -71,19 +86,22 @@ test('keeps renderer and worker events in a local log and exports them', async (
         })) as typeof dialog.showSaveDialog
     }, exportPath)
     await writeFile(exportPath, 'old export')
-    if (process.platform !== 'win32') await chmod(exportPath, 0o644)
-    await page.getByRole('button', { name: 'Export diagnostics' }).click()
+    await chmod(exportPath, 0o644)
+    await dialog.getByRole('button', { name: 'Export diagnostics' }).click()
     await expect(page.getByRole('status', { name: 'Diagnostics export' })).toContainText(
         'Saved diagnostics to',
     )
 
     const exported = (await readFile(exportPath, 'utf8')).trim().split('\n')
-    if (process.platform !== 'win32') expect((await stat(exportPath)).mode & 0o777).toBe(0o600)
+    expect((await stat(exportPath)).mode & permissionMask).toBe(0o600)
     expect(exported.map(line => JSON.parse(line) as { event: string })).toEqual(
         expect.arrayContaining([
-            expect.objectContaining({ event: 'diagnostics.exported' }),
+            expect.objectContaining({ event: 'diagnostics.exported', appVersion }),
             expect.objectContaining({ event: 'process.unhandled-rejection' }),
         ]),
     )
     expect(exported.join('\n')).not.toContain('Private Music')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(settings).toBeFocused()
 })

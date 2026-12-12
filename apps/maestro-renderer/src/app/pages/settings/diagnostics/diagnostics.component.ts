@@ -1,4 +1,6 @@
+import { DatePipe, KeyValuePipe } from '@angular/common'
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core'
+import { DiagnosticPreviewEntry } from '@release-maestro/core'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { HlmCard } from '@spartan-ng/helm/card'
 import { ElectronService } from '../../../core/services/electron/electron.service'
@@ -8,7 +10,7 @@ const log = createRendererLogger('diagnostics')
 
 @Component({
     selector: 'app-diagnostics',
-    imports: [HlmButton, HlmCard],
+    imports: [DatePipe, KeyValuePipe, HlmButton, HlmCard],
     templateUrl: './diagnostics.component.html',
     changeDetection: ChangeDetectionStrategy.OnPush,
     host: { class: 'block' },
@@ -16,7 +18,8 @@ const log = createRendererLogger('diagnostics')
 export class DiagnosticsComponent {
     private readonly electron = inject(ElectronService)
     readonly isElectron = this.electron.isElectron
-    readonly preview = signal<string[]>([])
+    readonly preview = signal<DiagnosticPreviewEntry[]>([])
+    readonly previewError = signal(false)
     readonly loading = signal(false)
     readonly busy = signal(false)
     readonly error = signal<string | null>(null)
@@ -28,13 +31,13 @@ export class DiagnosticsComponent {
 
     async refresh(): Promise<void> {
         this.loading.set(true)
-        this.error.set(null)
+        this.previewError.set(false)
         try {
             this.preview.set(await this.electron.getDiagnosticsPreview())
             log.info('diagnostics.preview.refreshed', { entryCount: this.preview().length })
         } catch (error) {
             log.error('diagnostics.preview.failed', error)
-            this.error.set('Could not read the local log. Try again.')
+            this.previewError.set(true)
         } finally {
             this.loading.set(false)
         }
