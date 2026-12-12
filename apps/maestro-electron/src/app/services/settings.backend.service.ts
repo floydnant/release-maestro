@@ -1,4 +1,9 @@
-import { AppSettings, appSettingsSchema, mergeSettingsPatch, storedAppSettingsSchema } from '@release-maestro/core'
+import {
+    AppSettings,
+    appSettingsSchema,
+    mergeSettingsPatch,
+    storedAppSettingsSchema,
+} from '@release-maestro/core'
 import { PersistentStore } from '../utils/persistent-store.util'
 
 export class SettingsBackendService {
