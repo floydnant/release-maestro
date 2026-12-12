@@ -84,7 +84,9 @@ _Avoid_: pruning, cleanup, deletion
 
 **Moved song**:
 A previously imported file discovered at a different path, including a renamed file. A unique match
-keeps the original song ID, Added date, external references, and dismissed normalization issues.
+keeps the original song ID, Added date, stored external references, and dismissed normalization issues.
+Each read records which references came from tags so a later refresh can replace those values and
+keep the other references, including distinct values under the same key.
 It is reported as changed, including moves repaired on retry. Unchanged rescans can also repair a
 unique missing/present pair left by an earlier interrupted scan with known discovery history.
 Unavailable source volumes do not prove a move, even after their folders leave settings. The app
@@ -99,12 +101,14 @@ Existing reachable songs receive a content hash on their next scan. Older missin
 unique stored tags, audio properties, and size. Fields their historical extraction could not populate
 do not supply identity evidence. Artwork paths and user-added external references are excluded.
 This fallback is an inference, not proof of equal audio bytes. Untagged legacy songs need a scan at
-their original location before content matching is possible.
+their original location before content matching is possible. Competing legacy and hash matches
+leave the songs separate. Matching tags cannot override conflicting hashes or narrow a group of copies.
 
 Move matching requires one original identity and exactly one seen path with the matching identity. The
 destination must have first appeared after the original was last confirmed available. These scan
-timestamps are separate from the Added date. First discovery is unknown for pre-upgrade rows; those
-rows cannot act as destinations in automatic matching. Their future moves still match newly discovered
+timestamps are separate from the Added date. A new hash replacing known bytes starts a new
+discovery history at that path. First discovery is unknown for pre-upgrade rows, so those rows
+cannot act as destinations in automatic matching until the app observes a change of content. Their future moves still match newly discovered
 destinations. Existing legacy duplicates remain separate because past coexistence cannot be reconstructed.
 Availability includes discovery and successful probes
 of excluded originals, so known copies stay distinct after either disappears. The original directory
@@ -116,7 +120,9 @@ filesystem errors retain separate rows. Moving and editing tags together is not 
 A unique rename confirmed by an absent original directory entry, waiting for a complete scan before
 identity merging. The destination stores the original song ID. Later renames and returns to the
 original path can reuse that evidence after a failed scan. All intermediate paths must be absent
-before merging. Observed coexistence discards the pending relationship and keeps separate songs.
+before merging. Observed coexistence or changed bytes discard the pending relationship. Cancellation
+stops new probes. If cancellation prevents a coexistence check, a later absence cannot prove that
+the unchecked original was already gone when the destination appeared.
 A discovered path that never completes a metadata read has no identity evidence. Its missing
 discovery row remains separate if the file moves again before a successful read.
 

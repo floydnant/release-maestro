@@ -52,6 +52,7 @@ import {
     yearFromMetadata,
     relevantExternalRefsMap,
     stableHash,
+    storedExternalRefs,
 } from './library-normalization'
 
 /**
@@ -71,6 +72,9 @@ interface MovedSongCandidate {
     found: DbSong
     intermediate?: DbSong[]
 }
+
+const previousLocations = (candidate: MovedSongCandidate) =>
+    [candidate.original, ...(candidate.intermediate ?? [])].filter(song => song.id != candidate.found.id)
 
 export interface ScanReconciliation {
     seenAt: Date
@@ -122,31 +126,46 @@ export class LibraryBackendRepository {
             normalizationIssues: null,
         }
         this.invalidateCoexistingMoves(scan.seenAt)
-        for (const probe of this.findAvailabilityProbes(scan.seenAt)) {
-            if (
-                (await this.compareLocations(probe.originalPath, probe.foundPath, scan.unavailableFolders)) ==
-                'copy'
+        const probes = new Map(this.findAvailabilityProbes(scan.seenAt).map(probe => [probe.songId, probe]))
+        const candidates = scan.abortSignal?.aborted ? [] : this.findMovedSongCandidates(scan.seenAt)
+        // A matched destination takes precedence over a same-size availability
+        // probe. Check each original once, including every link of a rename chain.
+        for (const candidate of candidates) {
+            for (const previous of previousLocations(candidate)) {
+                probes.set(previous.id, {
+                    songId: previous.id,
+                    originalPath: previous.path,
+                    foundPath: candidate.found.path,
+                })
+            }
+        }
+        const moved = new Set<string>()
+        for (const probe of probes.values()) {
+            if (scan.abortSignal?.aborted) {
+                // A later absence cannot prove that unchecked originals and copies
+                // did not coexist during this scan. Keep that uncertainty on retry.
+                for (const batch of songIdBatches([...probes.keys()])) {
+                    this.database.db
+                        .update(songsTable)
+                        .set({ lastUnverifiedAt: scan.seenAt })
+                        .where(inArray(songsTable.id, batch))
+                        .run()
+                }
+                break
+            }
+            const location = await this.compareLocations(
+                probe.originalPath,
+                probe.foundPath,
+                scan.unavailableFolders,
             )
-                this.recordSongAvailable(probe.songId, scan.seenAt)
+            if (location == 'copy') this.recordSongAvailable(probe.songId, scan.seenAt)
+            if (location == 'moved') moved.add(probe.songId)
+            probes.delete(probe.songId)
         }
-        const provenMoves: MovedSongCandidate[] = []
-        for (const candidate of this.findMovedSongCandidates(scan.seenAt)) {
-            let proven = true
-            for (const previous of [candidate.original, ...(candidate.intermediate ?? [])]) {
-                if (previous.id == candidate.found.id) continue
-                const location = await this.compareLocations(
-                    previous.path,
-                    candidate.found.path,
-                    scan.unavailableFolders,
-                )
-                if (location == 'copy') this.recordSongAvailable(previous.id, scan.seenAt)
-                if (location != 'moved') proven = false
-            }
-            if (proven) {
-                this.recordPendingMove(candidate)
-                provenMoves.push(candidate)
-            }
-        }
+        const provenMoves = candidates.filter(candidate =>
+            previousLocations(candidate).every(song => moved.has(song.id)),
+        )
+        for (const candidate of provenMoves) this.recordPendingMove(candidate)
 
         // Check after every asynchronous probe has settled. Cancellation during proof
         // collection must leave all identities intact, including earlier proven pairs.
@@ -169,14 +188,15 @@ export class LibraryBackendRepository {
             )
                 continue
             this.reconcileMovedSong(candidate)
+            result.normalizationIssues = 0
+            if (scan.changedPaths.has(candidate.found.path)) continue
             if (candidate.found.firstSeenAt?.getTime() == scan.seenAt.getTime()) {
                 result.adjustments.new -= 1
                 result.adjustments.changed += 1
-            } else if (!scan.changedPaths.has(candidate.found.path)) {
+            } else {
                 result.adjustments.unchanged -= 1
                 result.adjustments.changed += 1
             }
-            result.normalizationIssues = 0
         }
         if (result.normalizationIssues != null)
             result.normalizationIssues = this.countOpenIssuesForReadSongs(scan.seenAt)
@@ -254,11 +274,18 @@ export class LibraryBackendRepository {
             .from(songsTable)
             .where(eq(songsTable.lastSeenAt, seenAt))
             .all()
-        const seenBySize = new Map<number, typeof seenSongs>()
-        for (const song of seenSongs) {
-            const group = seenBySize.get(song.size) ?? []
-            group.push(song)
-            seenBySize.set(song.size, group)
+        // Only the latest discovery for each size is needed to tell whether
+        // any destination is new enough. Prefer a qualifying case-only alias.
+        type Destination = { path: string; firstSeenAt: Date }
+        const bySize = new Map<number, Destination>()
+        const bySpelling = new Map<string, Destination>()
+        for (const { size, path, firstSeenAt } of seenSongs) {
+            if (!firstSeenAt) continue
+            const key = size + '/' + path.toLowerCase()
+            const latest = bySize.get(size)
+            const alias = bySpelling.get(key)
+            if (!latest || latest.firstSeenAt < firstSeenAt) bySize.set(size, { path, firstSeenAt })
+            if (!alias || alias.firstSeenAt < firstSeenAt) bySpelling.set(key, { path, firstSeenAt })
         }
         const originals = this.database.db
             .select({
@@ -271,13 +298,10 @@ export class LibraryBackendRepository {
             .where(and(lt(songsTable.lastSeenAt, seenAt), inArray(songsTable.size, seenSizes)))
             .all()
         const probes = originals.flatMap(original => {
-            const found = (seenBySize.get(original.size) ?? []).filter(
-                song => song.firstSeenAt != null && song.firstSeenAt > original.lastAvailableAt,
-            )
-            // Prefer a possible case alias: its old spelling is not a separate original.
+            const alias = bySpelling.get(original.size + '/' + original.path.toLowerCase())
             const destination =
-                found.find(song => song.path.toLowerCase() == original.path.toLowerCase()) ?? found[0]
-            return destination
+                alias && alias.firstSeenAt > original.lastAvailableAt ? alias : bySize.get(original.size)
+            return destination && destination.firstSeenAt > original.lastAvailableAt
                 ? [{ songId: original.id, originalPath: original.path, foundPath: destination.path }]
                 : []
         })
@@ -300,17 +324,13 @@ export class LibraryBackendRepository {
     /** Match only complete, unambiguous pairs after every discovery/deep-read batch. */
     private findMovedSongCandidates(seenAt: Date): MovedSongCandidate[] {
         const candidates = new Map<string, MovedSongCandidate>()
+        const seenCount = count(sql`case when ${eq(songsTable.lastSeenAt, seenAt)} then 1 end`)
         const contentGroups = this.database.db
-            .select({ hash: songsTable.contentHash, size: songsTable.size })
+            .select({ hash: songsTable.contentHash, size: songsTable.size, total: count(), seen: seenCount })
             .from(songsTable)
             .where(isNotNull(songsTable.contentHash))
             .groupBy(songsTable.contentHash, songsTable.size)
-            .having(
-                and(
-                    gt(count(), 1),
-                    eq(count(sql`case when ${eq(songsTable.lastSeenAt, seenAt)} then 1 end`), 1),
-                ),
-            )
+            .having(and(gt(count(), 1), gt(seenCount, 0)))
             .all()
         const consider = (pair: DbSong[], legacy: boolean) => {
             if (
@@ -333,7 +353,12 @@ export class LibraryBackendRepository {
                 const firstSeenAt = found.firstSeenAt
                 if (
                     !firstSeenAt ||
-                    pair.some(song => song.id != found.id && firstSeenAt <= song.lastAvailableAt)
+                    pair.some(
+                        song =>
+                            song.id != found.id &&
+                            (firstSeenAt <= song.lastAvailableAt ||
+                                (song.lastUnverifiedAt != null && firstSeenAt <= song.lastUnverifiedAt)),
+                    )
                 )
                     return
             } else return
@@ -358,8 +383,11 @@ export class LibraryBackendRepository {
                     intermediate: pair.filter(song => song.id != original.id && song.id != found.id),
                 })
         }
+        const contentCounts = new Map<string, number>()
         for (const group of contentGroups) {
             if (!group.hash) continue
+            contentCounts.set(group.hash + '/' + group.size, group.total)
+            if (group.seen != 1) continue
             consider(
                 this.database.db
                     .select()
@@ -371,10 +399,20 @@ export class LibraryBackendRepository {
         }
         // Older original rows have no byte hash. Group their persisted tags and audio properties,
         // excluding artwork paths and user-editable references. Only inspect sizes needing this fallback.
+        const destinationSizes = this.database.db
+            .select({ size: songsTable.size })
+            .from(songsTable)
+            .where(and(eq(songsTable.lastSeenAt, seenAt), isNotNull(songsTable.contentHash)))
         const legacySizes = this.database.db
             .select({ size: songsTable.size })
             .from(songsTable)
-            .where(and(isNull(songsTable.contentHash), lt(songsTable.lastSeenAt, seenAt)))
+            .where(
+                and(
+                    isNull(songsTable.contentHash),
+                    lt(songsTable.lastSeenAt, seenAt),
+                    inArray(songsTable.size, destinationSizes),
+                ),
+            )
         const legacyRows = this.database.db
             .select()
             .from(songsTable)
@@ -400,7 +438,26 @@ export class LibraryBackendRepository {
             group.push(song)
             legacyGroups.set(key, group)
         }
-        for (const pair of legacyGroups.values()) consider(pair, true)
+        for (const group of legacyGroups.values()) {
+            // A hash match is unsafe if an indistinguishable legacy original could
+            // also own the destination. A pending chain must agree on every known hash.
+            const legacy = group.filter(song => !song.contentHash && song.lastSeenAt < seenAt)
+            if (!legacy.length) continue
+            const origins = new Set(legacy.map(song => song.moveOriginId ?? song.id))
+            for (const song of group) {
+                const candidate = candidates.get(song.id)
+                if (candidate && (origins.size != 1 || !origins.has(candidate.original.id))) {
+                    candidates.delete(song.id)
+                }
+            }
+            // An earlier extractor may have produced different tags for identical
+            // bytes. A smaller tag group cannot disambiguate those copies.
+            const hashed = group.filter(song => song.contentHash)
+            const first = hashed[0]
+            if (!first || hashed.some(song => song.contentHash != first.contentHash)) continue
+            if ((contentCounts.get(first.contentHash + '/' + first.size) ?? 1) > hashed.length) continue
+            consider(group, true)
+        }
         return [...candidates.values()]
     }
 
@@ -475,7 +532,14 @@ export class LibraryBackendRepository {
                     addedAt: original.addedAt,
                     firstSeenAt: original.firstSeenAt,
                     moveOriginId: null,
-                    externalRefs: mergeExternalRefs(sources.map(song => song.externalRefs)),
+                    externalRefs: mergeExternalRefs([
+                        found.externalRefs,
+                        ...sources.map(song =>
+                            song.tagExternalRefs
+                                ? storedExternalRefs(song.externalRefs, song.tagExternalRefs)
+                                : song.externalRefs,
+                        ),
+                    ]),
                 })
                 .where(eq(songsTable.id, original.id))
                 .run()
@@ -617,6 +681,25 @@ export class LibraryBackendRepository {
                     comparison.changed += 1
                     comparison.changedPaths.push(fact.path)
                 }
+            }
+            // Persist observed coexistence in this batch's transaction. Otherwise a
+            // restart before reconciliation can overwrite the only proof of a copy.
+            const touched = [...new Set(existingSongs.map(song => song.moveOriginId ?? song.id))]
+            for (const ids of songIdBatches(touched)) {
+                const seenOrigins = tx
+                    .select({ id: songsTable.id })
+                    .from(songsTable)
+                    .where(and(inArray(songsTable.id, ids), eq(songsTable.lastSeenAt, seenAt)))
+                const coexisting = tx
+                    .select({ id: songsTable.moveOriginId })
+                    .from(songsTable)
+                    .where(and(inArray(songsTable.moveOriginId, ids), eq(songsTable.lastSeenAt, seenAt)))
+                    .groupBy(songsTable.moveOriginId)
+                    .having(or(gt(count(), 1), inArray(songsTable.moveOriginId, seenOrigins)))
+                tx.update(songsTable)
+                    .set({ moveOriginId: null })
+                    .where(inArray(songsTable.moveOriginId, coexisting))
+                    .run()
             }
         })
 
@@ -957,11 +1040,28 @@ export class LibraryBackendRepository {
                     id: songsTable.id,
                     lastSeenAt: songsTable.lastSeenAt,
                     albumId: songsTable.albumId,
+                    contentHash: songsTable.contentHash,
+                    moveOriginId: songsTable.moveOriginId,
+                    externalRefs: songsTable.externalRefs,
+                    tagExternalRefs: songsTable.tagExternalRefs,
                 })
                 .from(songsTable)
                 .where(eq(songsTable.path, metadata.path))
                 .get()
             const songId = existingSong?.id ?? randomUUID()
+            // The previous occupant's chronology cannot rule out a move onto this path.
+            // A failed read leaves the old hash and pending evidence untouched.
+            const replaced =
+                existingSong?.contentHash != null && existingSong.contentHash != metadata.contentHash
+            if (replaced) {
+                tx.update(songsTable)
+                    .set({ moveOriginId: null })
+                    .where(eq(songsTable.moveOriginId, existingSong.moveOriginId ?? songId))
+                    .run()
+            }
+            const stored = existingSong?.tagExternalRefs
+                ? storedExternalRefs(existingSong.externalRefs, existingSong.tagExternalRefs)
+                : {}
             const songValues = {
                 path: metadata.path,
                 fileName: metadata.fileName,
@@ -1008,9 +1108,13 @@ export class LibraryBackendRepository {
                 codec: metadata.fileInfo?.codec ?? null,
                 metadataHash: metadataHash(metadata),
                 contentHash: metadata.contentHash,
+                ...(replaced
+                    ? { firstSeenAt: existingSong.lastSeenAt, moveOriginId: null, lastUnverifiedAt: null }
+                    : {}),
                 normalizerVersion: NORMALIZER_VERSION,
                 extractorVersion,
-                externalRefs,
+                tagExternalRefs: externalRefs,
+                externalRefs: mergeExternalRefs([externalRefs, stored]),
                 albumId,
             } satisfies Omit<typeof songsTable.$inferInsert, 'id'>
 
@@ -1274,7 +1378,7 @@ const legacyMoveKey = (song: DbSong, includeDiscFields = true): string =>
         genre: normalizeDisplayText(song.rawGenre),
         label: normalizeDisplayText(song.rawRecordLabel),
         catalogNumber: song.catalogNumber,
-        year: song.year,
+        year: yearFromMetadata(song),
         // The extractor treats zero positions as unknown, including historical rows.
         track: song.trackNumber === 0 ? null : song.trackNumber,
         ...(includeDiscFields
@@ -1304,50 +1408,47 @@ const reconcileAlbumMembers = (
     for (const affectedAlbumId of new Set(albumIds.filter((id): id is string => id != null))) {
         const members = tx
             .select({
-                count: count(),
                 dateAdded: max(songsTable.createdAt),
             })
             .from(songsTable)
             .where(eq(songsTable.albumId, affectedAlbumId))
             .get()
-        if (!members || members.count == 0) {
-            tx.delete(albumsTable).where(eq(albumsTable.id, affectedAlbumId)).run()
-        } else {
-            tx.update(albumsTable)
-                .set({ dateAdded: members.dateAdded })
-                .where(eq(albumsTable.id, affectedAlbumId))
+        // Another track can rejoin this album later in the same scan.
+        // Keep its ID until removeUnusedCatalogEntities runs at completion.
+        tx.update(albumsTable)
+            .set({ dateAdded: members?.dateAdded ?? null })
+            .where(eq(albumsTable.id, affectedAlbumId))
+            .run()
+        // Member aliases may have distinct user-confirmed resolutions even
+        // when their normalized album identity agrees. Retain every credit.
+        const credits = tx
+            .select({ artistId: artistRawNameArtistsTable.artistId })
+            .from(songsTable)
+            .innerJoin(artistRawNamesTable, eq(artistRawNamesTable.rawText, songsTable.rawAlbumArtist))
+            .innerJoin(
+                artistRawNameArtistsTable,
+                eq(artistRawNameArtistsTable.artistRawNameId, artistRawNamesTable.id),
+            )
+            .innerJoin(artistsTable, eq(artistsTable.id, artistRawNameArtistsTable.artistId))
+            .where(eq(songsTable.albumId, affectedAlbumId))
+            .groupBy(artistRawNameArtistsTable.artistId)
+            .orderBy(
+                asc(min(artistRawNameArtistsTable.position)),
+                asc(artistsTable.name),
+                asc(artistsTable.id),
+            )
+            .all()
+        tx.delete(albumArtistsTable).where(eq(albumArtistsTable.albumId, affectedAlbumId)).run()
+        if (credits.length > 0)
+            tx.insert(albumArtistsTable)
+                .values(
+                    credits.map((credit, position) => ({
+                        albumId: affectedAlbumId,
+                        artistId: credit.artistId,
+                        role: 'primary',
+                        position,
+                    })),
+                )
                 .run()
-            // Member aliases may have distinct user-confirmed resolutions even
-            // when their normalized album identity agrees. Retain every credit.
-            const credits = tx
-                .select({ artistId: artistRawNameArtistsTable.artistId })
-                .from(songsTable)
-                .innerJoin(artistRawNamesTable, eq(artistRawNamesTable.rawText, songsTable.rawAlbumArtist))
-                .innerJoin(
-                    artistRawNameArtistsTable,
-                    eq(artistRawNameArtistsTable.artistRawNameId, artistRawNamesTable.id),
-                )
-                .innerJoin(artistsTable, eq(artistsTable.id, artistRawNameArtistsTable.artistId))
-                .where(eq(songsTable.albumId, affectedAlbumId))
-                .groupBy(artistRawNameArtistsTable.artistId)
-                .orderBy(
-                    asc(min(artistRawNameArtistsTable.position)),
-                    asc(artistsTable.name),
-                    asc(artistsTable.id),
-                )
-                .all()
-            tx.delete(albumArtistsTable).where(eq(albumArtistsTable.albumId, affectedAlbumId)).run()
-            if (credits.length > 0)
-                tx.insert(albumArtistsTable)
-                    .values(
-                        credits.map((credit, position) => ({
-                            albumId: affectedAlbumId,
-                            artistId: credit.artistId,
-                            role: 'primary',
-                            position,
-                        })),
-                    )
-                    .run()
-        }
     }
 }

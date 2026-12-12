@@ -181,6 +181,16 @@ export const mergeExternalRefs = (refsList: (ExternalRefs | undefined)[]): Exter
     return merged
 }
 
+// Refresh file tags without losing stored-only references, even when both share a key.
+export const storedExternalRefs = (refs: ExternalRefs, tags: ExternalRefs): ExternalRefs => {
+    const stored: ExternalRefs = {}
+    for (const key of Object.values(ExternalRefKeys)) {
+        const values = refs[key]?.filter(value => !tags[key]?.includes(value))
+        if (values?.length) stored[key] = values
+    }
+    return stored
+}
+
 export const relevantExternalRefsMap = {
     artists: [
         ExternalRefKeys.MusicBrainzArtistId,

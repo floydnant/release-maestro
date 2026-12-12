@@ -349,7 +349,15 @@ describe('move reconciliation across scan retries', () => {
         ])
     })
 
-    it.each(['discovery error', 'cancelled', 'fatal'] as const)(
+    it('does not infer a move from an unchecked source after cancellation', async () => {
+        await rm(original.path)
+        await firstValueFrom(scanner('cancelled'))
+        expect(rows().every(song => song.moveOriginId == null)).toBe(true)
+        await firstValueFrom(scanner('clean'))
+        expect(rows()).toHaveLength(2)
+    })
+
+    it.each(['discovery error', 'fatal'] as const)(
         'retains pending move evidence without applying identities after %s',
         async outcome => {
             const identity = rows()[0]!

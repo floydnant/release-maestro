@@ -174,7 +174,7 @@ export const songsTable = sqliteTable(
         modifiedAt: integer('modified_at', { mode: 'timestamp_ms' }).notNull(),
         createdAt: integer('created_at', { mode: 'timestamp_ms' }),
         addedAt: integer('added_at', { mode: 'timestamp_ms' }),
-        /** Scan chronology is independent of Added. Null means pre-upgrade history is unknown. */
+        /** First observation of this content at this path, independent of Added. Null means unknown. */
         firstSeenAt: integer('first_seen_at', { mode: 'timestamp_ms' }),
         /** Includes successful probes of originals outside the configured folders. */
         lastAvailableAt: integer('last_available_at', { mode: 'timestamp_ms' })
@@ -226,6 +226,10 @@ export const songsTable = sqliteTable(
         contentHash: text('content_hash'),
         // A proven rename whose identity merge is waiting for a complete scan.
         moveOriginId: text('move_origin_id'),
+        /** A cancelled scan left possible coexistence with a copy unchecked. */
+        lastUnverifiedAt: integer('last_unverified_at', { mode: 'timestamp_ms' }),
+        /** Last extracted values, separate from references retained through a move. */
+        tagExternalRefs: text('tag_external_refs', { mode: 'json' }).$type<ExternalRefs>(),
         /**
          * Which revision of the normaliser produced this row's derived columns. Null
          * for rows written before the column existed, which is why a version mismatch
@@ -246,6 +250,7 @@ export const songsTable = sqliteTable(
         index('songs_file_fingerprint_idx').on(table.fileFingerprint),
         index('songs_content_hash_size_idx').on(table.contentHash, table.size),
         index('songs_size_idx').on(table.size),
+        index('songs_move_origin_idx').on(table.moveOriginId),
         index('songs_album_id_idx').on(table.albumId),
 
         // One index per sortable browse column. Browse queries move windows through an

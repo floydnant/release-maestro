@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "1073d2fe-2b25-4bd8-8225-3e4bb0b6955c",
-  "prevId": "cfa99125-f0aa-4de6-b521-4ef2a1270d84",
+  "id": "99fd355d-bcb9-41a9-892e-5d1211a64c00",
+  "prevId": "a02cc7b2-180d-48fc-aee8-ef068c30d22e",
   "tables": {
     "album_artists": {
       "name": "album_artists",
@@ -1665,19 +1665,19 @@
           ],
           "isUnique": false
         },
-        "songs_album_disc_track_idx": {
-          "name": "songs_album_disc_track_idx",
+        "songs_album_id_track_number_idx": {
+          "name": "songs_album_id_track_number_idx",
           "columns": [
             "album_id",
-            "disc_number",
             "track_number",
             "id"
           ],
           "isUnique": false
         },
-        "songs_disc_track_idx": {
-          "name": "songs_disc_track_idx",
+        "songs_album_disc_track_idx": {
+          "name": "songs_album_disc_track_idx",
           "columns": [
+            "album_id",
             "disc_number",
             "track_number",
             "id"

@@ -13,6 +13,7 @@ use std::{
     fmt, fs,
     io::{self, Read},
     path::Path,
+    sync::atomic::{AtomicBool, Ordering},
     time::SystemTime,
 };
 
@@ -625,6 +626,14 @@ pub fn read_song_metadata_v2(
     file_path: &Path,
     cover_art_cache_dir: String,
 ) -> Result<SongMetadata, ReadSongMetadataError> {
+    read_song_metadata_cancellable(file_path, cover_art_cache_dir, &AtomicBool::new(false))
+}
+
+pub fn read_song_metadata_cancellable(
+    file_path: &Path,
+    cover_art_cache_dir: String,
+    cancel: &AtomicBool,
+) -> Result<SongMetadata, ReadSongMetadataError> {
     let path = file_path.to_string_lossy().into_owned();
     let metadata = fs::metadata(file_path).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => ReadSongMetadataError::FileNotFound { path: path.clone() },
@@ -964,7 +973,7 @@ pub fn read_song_metadata_v2(
                 .and_then(get_first_image_in_folder)
         });
 
-    let content_hash = file_content_hash(file_path).map_err(|error| {
+    let content_hash = file_content_hash(file_path, cancel).map_err(|error| {
         ReadSongMetadataError::FileMetadataReadFailed {
             path: path.clone(),
             message: error.to_string(),
@@ -1013,11 +1022,14 @@ pub fn read_song_metadata_v2(
     })
 }
 
-fn file_content_hash(path: &Path) -> io::Result<String> {
+fn file_content_hash(path: &Path, cancel: &AtomicBool) -> io::Result<String> {
     let mut file = fs::File::open(path)?;
     let mut hash = Sha256::new();
     let mut buffer = [0_u8; 65_536];
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::from(io::ErrorKind::Interrupted));
+        }
         let count = file.read(&mut buffer)?;
         if count == 0 {
             break;
@@ -1212,22 +1224,29 @@ mod tests {
     #[test]
     fn content_identity_survives_copy_and_rename_but_detects_different_bytes() {
         let dir = tempfile::tempdir().unwrap();
+        let cancel = super::AtomicBool::new(false);
         let old = dir.path().join("old.wav");
         let new = dir.path().join("renamed.wav");
         std::fs::write(&old, b"same audio bytes").unwrap();
         std::fs::copy(&old, &new).unwrap();
         assert_eq!(
-            file_content_hash(&old).unwrap(),
-            file_content_hash(&new).unwrap()
+            file_content_hash(&old, &super::AtomicBool::new(true))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::Interrupted
+        );
+        assert_eq!(
+            file_content_hash(&old, &cancel).unwrap(),
+            file_content_hash(&new, &cancel).unwrap()
         );
         std::fs::remove_file(&old).unwrap();
         assert_eq!(
-            file_content_hash(&new).unwrap(),
+            file_content_hash(&new, &cancel).unwrap(),
             hex_digest(b"same audio bytes")
         );
         std::fs::write(&new, b"some other bytes").unwrap();
         assert_ne!(
-            file_content_hash(&new).unwrap(),
+            file_content_hash(&new, &cancel).unwrap(),
             hex_digest(b"same audio bytes")
         );
     }

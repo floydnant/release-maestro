@@ -68,6 +68,132 @@ describe('moved songs', () => {
         },
     )
 
+    it('does not probe or merge after cancellation', async () => {
+        discover([metadata('/old/a')], first)
+        discover([metadata('/new/a')], next)
+        const abort = new AbortController()
+        abort.abort()
+        await finish(next, { abortSignal: abort.signal })
+        expect(compareLocations).not.toHaveBeenCalled()
+        expect(rows()).toHaveLength(2)
+        expect(rows().every(song => song.present && !song.moveOriginId)).toBe(true)
+    })
+
+    it('stops issuing probes when the first reply arrives after cancellation', async () => {
+        discover([metadata('/old/a'), metadata('/old/b', { contentHash: 'b'.repeat(64) })], first)
+        discover([metadata('/new/a'), metadata('/new/b', { contentHash: 'b'.repeat(64) })], next)
+        const abort = new AbortController()
+        compareLocations.mockImplementationOnce(async () => {
+            abort.abort()
+            return 'copy'
+        })
+        await finish(next, { abortSignal: abort.signal })
+        expect(compareLocations).toHaveBeenCalledTimes(1)
+        expect(
+            rows().filter(
+                song => song.path.startsWith('/old/') && song.lastAvailableAt.getTime() === next.getTime(),
+            ),
+        ).toHaveLength(1)
+        expect(rows()).toHaveLength(4)
+    })
+
+    it('rejects a hash match when a second legacy copy could be the source', async () => {
+        discover([metadata('/old/a'), metadata('/old/b')], first)
+        database.db
+            .update(songsTable)
+            .set({ contentHash: null, firstSeenAt: null })
+            .where(eq(songsTable.path, '/old/b'))
+            .run()
+        discover([metadata('/new/c')], next)
+        await finish(next)
+        expect(rows()).toHaveLength(3)
+        expect(rows().every(song => !song.moveOriginId)).toBe(true)
+    })
+
+    it('does not let a narrower legacy group bypass an ambiguous byte match', async () => {
+        discover(
+            [
+                metadata('/old/a', { title: 'Earlier extraction' }),
+                metadata('/old/b', { title: 'Earlier extraction' }),
+                metadata('/old/legacy'),
+            ],
+            first,
+        )
+        database.db
+            .update(songsTable)
+            .set({ contentHash: null, firstSeenAt: null })
+            .where(eq(songsTable.path, '/old/legacy'))
+            .run()
+        discover([metadata('/new/c')], next)
+        await finish(next)
+        expect(rows()).toHaveLength(4)
+    })
+
+    it('rejects conflicting hashes along a pending legacy move', async () => {
+        discover([metadata('/old/a')], first)
+        database.db.update(songsTable).set({ contentHash: null, firstSeenAt: null }).run()
+        discover([metadata('/new/b')], next)
+        await finish(next, { complete: false })
+        const later = new Date(30_000)
+        discover([metadata('/new/c', { contentHash: 'b'.repeat(64) })], later)
+        await finish(later)
+        expect(rows()).toHaveLength(3)
+    })
+
+    it('forgets a pending move when both paths reappear before an interrupted reconciliation', async () => {
+        const a = metadata('/old/a')
+        const b = metadata('/new/b')
+        discover([a], first)
+        discover([b], next)
+        await finish(next, { complete: false })
+        const interrupted = new Date(30_000)
+        repository.processPrescanBatch([fact(b)], interrupted)
+        repository.processPrescanBatch([fact(a)], interrupted)
+        repository = new LibraryBackendRepository(database.client, compareLocations)
+        const later = new Date(40_000)
+        discover([b], later)
+        await finish(later)
+        expect(rows()).toHaveLength(2)
+        expect(rows().every(song => !song.moveOriginId)).toBe(true)
+    })
+
+    it('releases an edited pending destination so a later move retains its own identity', async () => {
+        discover([metadata('/old/a')], first)
+        const b = metadata('/new/b')
+        discover([b], next)
+        const identity = rows().find(song => song.path == b.path)?.id
+        await finish(next, { complete: false })
+        const edited = { ...b, contentHash: 'b'.repeat(64) }
+        discover([edited], new Date(30_000))
+        await finish(new Date(30_000))
+        discover([{ ...edited, path: '/new/c' }], new Date(40_000))
+        await finish(new Date(40_000))
+        expect(rows().find(song => song.id === identity)?.path).toBe('/new/c')
+        expect(rows()).toHaveLength(2)
+    })
+
+    it('recognizes an older import before year derivation from date', async () => {
+        discover([metadata('/old/a', { date: '2007' })], first)
+        const identity = rows()[0]?.id
+        database.db.update(songsTable).set({ contentHash: null, firstSeenAt: null, year: null }).run()
+        discover([metadata('/new/b', { date: '2007' })], next)
+        await finish(next)
+        expect(rows()).toMatchObject([{ id: identity, year: 2007 }])
+    })
+
+    it('retains the source history when a moved file replaces different bytes at a known path', async () => {
+        const a = metadata('/old/a')
+        const b = metadata('/old/b', { contentHash: 'b'.repeat(64) })
+        discover([a, b], first)
+        const identity = rows().find(song => song.path === a.path)?.id
+        const updated = { ...fact(b), modifiedAt: 4_000 }
+        repository.processPrescanBatch([updated], next)
+        repository.ingestMetadata({ ...a, path: b.path }, updated, next, 'test-extractor')
+        const result = await finish(next, { changedPaths: new Set([b.path]) })
+        expect(rows()).toMatchObject([{ id: identity, path: b.path }])
+        expect(result.adjustments).toEqual({ new: 0, changed: 0, unchanged: 0 })
+    })
+
     it('recognizes an untagged rename using bytes even when the filename-derived title changes', async () => {
         discover([metadata('/music/one.wav', { title: 'one.wav', artist: null })], first)
         const original = rows().at(0)
@@ -154,9 +280,9 @@ describe('moved songs', () => {
             .sort()
         discover([metadata('/new/one.mp3'), metadata('/new/two.mp3', { contentHash: 'b'.repeat(64) })], next)
         const abort = new AbortController()
-        // Availability probes finish first; cancellation arrives while proving the last pair.
-        compareLocations.mockImplementation(async (original, found) => {
-            if (original == '/old/two.mp3' && found == '/new/two.mp3') abort.abort()
+        // Both replies establish absence, but cancellation precedes the merge.
+        compareLocations.mockImplementation(async () => {
+            if (compareLocations.mock.calls.length === 2) abort.abort()
             return 'moved'
         })
         expect((await finish(next, { abortSignal: abort.signal })).adjustments.changed).toBe(0)
@@ -432,11 +558,25 @@ describe('moved songs', () => {
                 externalRefs: { MUSICBRAINZ_RECORDING_ID: ['user-reference'] },
             }),
         ])
+        const moved = { ...oldSong, path: '/new/original.mp3' }
+        repository.ingestMetadata(moved, fact(moved), new Date(30_000), 'new-extractor')
+        expect(rows()[0]?.externalRefs).toEqual({ MUSICBRAINZ_RECORDING_ID: ['user-reference'] })
         expect(database.db.select().from(normalizationIssuesTable).all()).toEqual(
             issues.map(issue =>
                 expect.objectContaining({ id: issue.id, entityId: original.id, status: 'DISMISSED' }),
             ),
         )
+    })
+
+    it('replaces extracted references while keeping stored values on the same key', () => {
+        const song = metadata('/music/one.mp3', { extraMetadata: [['MUSICBRAINZ_RECORDING_ID', 'old']] })
+        discover([song], first)
+        database.db
+            .update(songsTable)
+            .set({ externalRefs: { MUSICBRAINZ_RECORDING_ID: ['old', 'stored'] } })
+            .run()
+        discover([{ ...song, extraMetadata: [['MUSICBRAINZ_RECORDING_ID', 'new']] }], next)
+        expect(rows()[0]?.externalRefs).toEqual({ MUSICBRAINZ_RECORDING_ID: ['new', 'stored'] })
     })
 
     it('recomputes the album cover after removing the old path', async () => {
@@ -460,6 +600,7 @@ describe('moved songs', () => {
         const identity = rows()[0]?.id
         discover([metadata('/new/song.mp3', { albumTitle: 'Corrected album' })], next)
         await finish(next)
+        repository.removeUnusedCatalogEntities()
         expect(rows()[0]?.id).toBe(identity)
         expect(database.db.select().from(albumsTable).all()).toEqual([
             expect.objectContaining({ title: 'Corrected album' }),

@@ -158,7 +158,9 @@ describe('LibraryBackendService', () => {
 
         const updates = await firstValueFrom(service.scan(['/music'], abort.signal).pipe(toArray()))
 
-        expect(repository.markNotSeenPresent).not.toHaveBeenCalled()
+        expect(repository.reconcileScan).toHaveBeenCalledWith(
+            expect.objectContaining({ complete: false, abortSignal: abort.signal }),
+        )
         expect(repository.removeUnusedCatalogEntities).not.toHaveBeenCalled()
         expect(updates).toEqual([])
     })
