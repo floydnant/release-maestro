@@ -1,10 +1,5 @@
+import { deferred } from '../../test/fixtures/deferred.fixture'
 import { DiContainer, PROVIDER_DESTROY, PROVIDER_INIT } from './dependency-injection.util'
-
-const deferred = () => {
-    let resolve!: () => void
-    const promise = new Promise<void>(done => (resolve = done))
-    return { promise, resolve }
-}
 
 describe('DiContainer singleton initialization', () => {
     class Resource {}
@@ -196,11 +191,39 @@ describe('DiContainer singleton initialization', () => {
         expect(dependency[PROVIDER_DESTROY]).toHaveBeenCalledTimes(1)
     })
 
+    it('reports a failed destroy hook and still releases dependencies and runs global cleanup', async () => {
+        class Dependency {}
+        const failure = new Error('failed to stop resource')
+        const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        const release = jest.fn()
+        const cleanup = jest.fn()
+        const container = new DiContainer({
+            providers: [
+                { provide: Dependency, useValue: { [PROVIDER_DESTROY]: release } },
+                { provide: Resource, useValue: { [PROVIDER_DESTROY]: jest.fn().mockRejectedValue(failure) } },
+            ],
+        })
+        container.registerOnDestroy(cleanup)
+        await container.get(Dependency)
+        await container.get(Resource)
+
+        try {
+            await container.destroyAll()
+            expect(report).toHaveBeenCalledWith(expect.stringContaining('Resource'), failure)
+            expect(release).toHaveBeenCalledTimes(1)
+            expect(cleanup).toHaveBeenCalledTimes(1)
+        } finally {
+            report.mockRestore()
+        }
+    })
+
     it('runs global cleanup when a provider requested during shutdown fails to initialize', async () => {
+        class Pending {}
         const ready = deferred()
         const error = new Error('Late initialization failed')
         const container = new DiContainer({
             providers: [
+                { provide: Pending, useFactory: () => ready.promise.then(() => new Pending()) },
                 {
                     provide: Resource,
                     useFactory: async () => {
@@ -213,15 +236,45 @@ describe('DiContainer singleton initialization', () => {
         const cleanup = jest.fn()
         container.registerOnDestroy(cleanup)
 
+        const pending = container.get(Pending)
         const shutdown = container.destroyAll()
         const requested = container.get(Resource)
         const outcomes = Promise.allSettled([requested, shutdown])
         ready.resolve()
+        await pending
 
         expect(await outcomes).toEqual([
             { status: 'rejected', reason: error },
             { status: 'fulfilled', value: undefined },
         ])
         expect(cleanup).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not open a new resource once teardown has started', async () => {
+        class Unused {}
+        const started = deferred()
+        const finish = deferred()
+        const useFactory = jest.fn(() => new Unused())
+        const container = new DiContainer({
+            providers: [
+                { provide: Unused, useFactory },
+                {
+                    provide: Resource,
+                    useValue: {
+                        [PROVIDER_DESTROY]() {
+                            started.resolve()
+                            return finish.promise
+                        },
+                    },
+                },
+            ],
+        })
+        await container.get(Resource)
+        const shutdown = container.destroyAll()
+        await started.promise
+        await expect(container.get(Unused)).rejects.toThrow(/Unused.*teardown/)
+        finish.resolve()
+        await shutdown
+        expect(useFactory).not.toHaveBeenCalled()
     })
 })

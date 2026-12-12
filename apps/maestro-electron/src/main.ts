@@ -27,8 +27,8 @@ if (!App.isDevelopmentMode()) {
     UpdateEvents.initAutoUpdateService()
 }
 
-// Main-process services outlive windows. Electron does not await event handlers, so hold the first
-// quit until the running import drains before destroyAll closes its database and other dependencies.
+// Main-process services outlive windows. Electron does not await event handlers, so hold
+// the first quit until the provider hooks have finished.
 let quitCleanup: Promise<void> | null = null
 let cleanupComplete = false
 app.on('before-quit', event => {

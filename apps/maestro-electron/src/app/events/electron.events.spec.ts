@@ -1,18 +1,16 @@
 import { EventEmitter } from 'node:events'
+import { deferred } from '../../test/fixtures/deferred.fixture'
 
 const mockIpcMain = Object.assign(new EventEmitter(), { handle: jest.fn() })
 const mockExit = jest.fn<void, [number]>()
-const mockStop = jest.fn<Promise<void>, []>()
 const mockDestroyAll = jest.fn<Promise<void>, []>()
-const mockGet = jest.fn(async () => ({ stop: mockStop }))
 
 jest.mock('electron', () => ({
     app: { exit: mockExit },
     BrowserWindow: {},
     ipcMain: mockIpcMain,
 }))
-jest.mock('../di', () => ({ diContainer: { get: mockGet, destroyAll: mockDestroyAll } }))
-jest.mock('../services/feed/email-import.service', () => ({ EmailImportService: class {} }))
+jest.mock('../di', () => ({ diContainer: { destroyAll: mockDestroyAll } }))
 jest.mock('../../environments/environment', () => ({ environment: { version: 'test' } }))
 
 describe('quit IPC', () => {
@@ -20,50 +18,33 @@ describe('quit IPC', () => {
         jest.resetModules()
         jest.resetAllMocks()
         mockIpcMain.removeAllListeners()
-        mockGet.mockResolvedValue({ stop: mockStop })
-        mockStop.mockResolvedValue(undefined)
         mockDestroyAll.mockResolvedValue(undefined)
     })
 
     afterEach(() => jest.restoreAllMocks())
 
-    it('drains the import and destroys services before exiting with the requested code', async () => {
+    const holdTeardown = () => {
+        const started = deferred()
+        const finish = deferred()
+        mockDestroyAll.mockImplementation(() => {
+            started.resolve()
+            return finish.promise
+        })
+        return { started: started.promise, finish: finish.resolve }
+    }
+
+    it('waits for teardown before exiting with the requested code', async () => {
         await import('./electron.events')
-        let finishStop: () => void = () => undefined
-        const draining = new Promise<void>(resolve => {
-            finishStop = resolve
-        })
-        const stopStarted = new Promise<void>(resolve => {
-            mockStop.mockImplementation(() => {
-                resolve()
-                return draining
-            })
-        })
-        let finishDestroy: () => void = () => undefined
-        const destroying = new Promise<void>(resolve => {
-            finishDestroy = resolve
-        })
-        const destroyStarted = new Promise<void>(resolve => {
-            mockDestroyAll.mockImplementation(() => {
-                resolve()
-                return destroying
-            })
-        })
-        const exited = new Promise<void>(resolve => {
-            mockExit.mockImplementation(() => resolve())
-        })
+        const teardown = holdTeardown()
+        const exited = deferred()
+        mockExit.mockImplementation(exited.resolve)
 
         mockIpcMain.emit('quit', {}, 17)
-        expect(mockExit).not.toHaveBeenCalled()
-        await stopStarted
-        expect(mockDestroyAll).not.toHaveBeenCalled()
-
-        finishStop()
-        await destroyStarted
+        await teardown.started
         expect(mockExit).not.toHaveBeenCalled()
 
-        finishDestroy()
-        await exited
+        teardown.finish()
+        await exited.promise
         expect(mockExit).toHaveBeenCalledWith(17)
         expect(mockExit).toHaveBeenCalledTimes(1)
     })
@@ -73,12 +54,11 @@ describe('quit IPC', () => {
         const failure = new Error('database cleanup failed')
         mockDestroyAll.mockRejectedValue(failure)
         const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-        const exited = new Promise<void>(resolve => {
-            mockExit.mockImplementation(() => resolve())
-        })
+        const exited = deferred()
+        mockExit.mockImplementation(exited.resolve)
 
         mockIpcMain.emit('quit', {}, 23)
-        await exited
+        await exited.promise
 
         expect(consoleError).toHaveBeenCalledWith('Error during cleanup:', failure)
         expect(consoleError).toHaveBeenCalledTimes(1)
@@ -88,31 +68,19 @@ describe('quit IPC', () => {
     it('joins cleanup already requested by an ordinary quit', async () => {
         await import('./electron.events')
         const { cleanupApplication } = await import('../app-shutdown')
-        let finishStop: () => void = () => undefined
-        const draining = new Promise<void>(resolve => {
-            finishStop = resolve
-        })
-        const stopStarted = new Promise<void>(resolve => {
-            mockStop.mockImplementation(() => {
-                resolve()
-                return draining
-            })
-        })
-        const exited = new Promise<void>(resolve => {
-            mockExit.mockImplementation(() => resolve())
-        })
+        const teardown = holdTeardown()
+        const exited = deferred()
+        mockExit.mockImplementation(exited.resolve)
 
         const firstCleanup = cleanupApplication()
         expect(cleanupApplication()).toBe(firstCleanup)
         mockIpcMain.emit('quit', {}, 31)
-        await stopStarted
-        expect(mockStop).toHaveBeenCalledTimes(1)
+        await teardown.started
         expect(mockExit).not.toHaveBeenCalled()
 
-        finishStop()
-        await Promise.all([firstCleanup, exited])
+        teardown.finish()
+        await Promise.all([firstCleanup, exited.promise])
 
-        expect(mockGet).toHaveBeenCalledTimes(1)
         expect(mockDestroyAll).toHaveBeenCalledTimes(1)
         expect(mockExit).toHaveBeenCalledWith(31)
     })

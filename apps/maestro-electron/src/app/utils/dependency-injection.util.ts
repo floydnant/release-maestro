@@ -63,7 +63,8 @@ export class DiContainer {
     }
 
     private instances = new Map<InjectionToken<object>, Promise<object>>()
-    private instanceOnDestroyFns = new Map<InjectionToken<object>, OnDestroyFn>()
+    private readonly initializationOrder = new Set<InjectionToken<object>>()
+    private teardownStarted = false
     private globalOnDestroyFns: OnDestroyFn[] = []
 
     /**
@@ -85,6 +86,11 @@ export class DiContainer {
             return cachedValue
         }
 
+        if (this.teardownStarted) {
+            if (this.config.debugLogs) console.groupEnd()
+            throw new Error(`Cannot initialize '${injectionToken.name}' during teardown`)
+        }
+
         // check current scope's providers
         const provider = this.getProvider(injectionToken)
         if (provider) {
@@ -93,7 +99,9 @@ export class DiContainer {
             this.instances.set(injectionToken, initialization)
 
             try {
-                return await initialization
+                const instance = await initialization
+                this.initializationOrder.add(injectionToken)
+                return instance
             } finally {
                 if (this.config.debugLogs) console.groupEnd()
             }
@@ -139,7 +147,7 @@ export class DiContainer {
                 }
                 return value
             } finally {
-                if (timedOut) await this.destroyInstance(value)
+                if (timedOut) await this.destroyInstance(token, value)
             }
         }
 
@@ -151,9 +159,7 @@ export class DiContainer {
                 // A timeout cannot cancel the factory. Keep retries from creating a second instance
                 // until the abandoned attempt settles and any late resource has been released.
                 void work
-                    .catch(error =>
-                        console.error(`Late initialization or cleanup of '${token.name}' failed:`, error),
-                    )
+                    .catch(error => console.error(`Late initialization of '${token.name}' failed:`, error))
                     .finally(() => this.instances.delete(token))
             } else {
                 this.instances.delete(token)
@@ -220,26 +226,34 @@ export class DiContainer {
         } catch {
             return
         }
-        if (instance) await this.destroyInstance(instance)
+        if (!instance) return
 
-        const externalDestroyFn = this.instanceOnDestroyFns.get(injectionToken)
-        await externalDestroyFn?.()
-
+        await this.destroyInstance(injectionToken, instance)
         this.instances.delete(injectionToken)
-        this.instanceOnDestroyFns.delete(injectionToken)
+        this.initializationOrder.delete(injectionToken)
     }
 
-    private async destroyInstance(instance: object): Promise<void> {
-        if (PROVIDER_DESTROY in instance && typeof instance[PROVIDER_DESTROY] == 'function') {
-            await instance[PROVIDER_DESTROY]()
+    private async destroyInstance(token: InjectionToken<object>, instance: object): Promise<void> {
+        try {
+            if (PROVIDER_DESTROY in instance && typeof instance[PROVIDER_DESTROY] == 'function') {
+                await instance[PROVIDER_DESTROY]()
+            }
+        } catch (error) {
+            console.error(`Failed to destroy '${token.name}':`, error)
         }
     }
 
     async destroyAll(): Promise<void> {
         if (this.config.debugLogs) console.group('Destroying all instances')
 
-        await Promise.allSettled(this.instances.values())
-        await Promise.all(Array.from(this.instances.keys()).map(token => this.destroy(token)))
+        // The live iterator also visits dependencies requested while a factory is still running.
+        for (const initialization of this.instances.values()) {
+            await initialization.catch(() => undefined)
+        }
+        this.teardownStarted = true
+
+        // A service finishes initializing after its dependencies. Drain it before closing them.
+        for (const token of [...this.initializationOrder].reverse()) await this.destroy(token)
         await Promise.all(this.globalOnDestroyFns.map(fn => fn()))
 
         if (this.config.debugLogs) console.groupEnd()

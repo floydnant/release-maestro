@@ -6,6 +6,7 @@ import {
 } from '@release-maestro/core'
 import { BrowserWindow } from 'electron'
 import { lastValueFrom, tap } from 'rxjs'
+import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { PersistentStore } from '../../utils/persistent-store.util'
 import { EmailBackendRepository } from '../email/email.backend.repository'
 import { FeedBackendService } from './feed.backend.service'
@@ -71,6 +72,10 @@ export class EmailImportService {
         private readonly now: () => number = () => Date.now(),
         private readonly platform: NodeJS.Platform = process.platform,
     ) {}
+
+    [PROVIDER_DESTROY](): Promise<void> {
+        return this.stop()
+    }
 
     /** Starts an import, or joins the one running. Resolves when it settles, and never rejects. */
     start(trigger: EmailImportTrigger): Promise<void> {
