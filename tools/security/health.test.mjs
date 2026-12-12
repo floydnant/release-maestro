@@ -7,6 +7,7 @@ import { describe, test } from '@jest/globals'
 import { checkWorkflow, workflowHealth } from './health.mjs'
 
 const repository = 'owner/repo'
+/** @param {...import('./health.mjs').WorkflowRun} workflow_runs */
 const runs = (...workflow_runs) => ({ workflow_runs })
 const mainSuccess = {
     head_branch: 'main',
@@ -73,6 +74,7 @@ describe('checkWorkflow', () => {
         try {
             writeFileSync(responsePath, response)
             // Exercise real subprocess buffering with the options used for gh, without network access.
+            /** @type {import('./health.mjs').RunCommand} */
             const printResponse = (_command, _args, options) =>
                 execFileSync(
                     process.execPath,
@@ -90,7 +92,9 @@ describe('checkWorkflow', () => {
     })
 
     test('reports an API failure without preventing checks of the remaining workflows', () => {
+        /** @type {string[]} */
         const checked = []
+        /** @type {import('./health.mjs').RunCommand} */
         const failSecurityWorkflow = (_command, args) => {
             checked.push(args[1])
             if (args[1].includes('/security.yml/')) throw new Error('HTTP 502')

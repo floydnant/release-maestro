@@ -3,6 +3,7 @@ import { test } from '@jest/globals'
 import { nodeRuntimeFixture } from './fixtures/node-runtime.mjs'
 import { nodeRuntimeErrors, planNodeSecurityUpdate } from './node-runtime.mjs'
 
+/** @param {ReturnType<typeof nodeRuntimeFixture>} fixture */
 const plan = fixture =>
     planNodeSecurityUpdate(fixture.range, fixture.pin, fixture.releases, fixture.schedule, fixture.now)
 
@@ -55,8 +56,11 @@ test('invalid or incomplete upstream metadata fails closed', () => {
     fixture.releases = [{ version: 'v22.24.0', date: '2026-02-30', lts: 'Jod', security: true }]
     assert.throws(() => plan(fixture), /Invalid date/)
     fixture.releases[0].date = '2026-11-01'
-    fixture.releases[0].security = 'true'
-    assert.throws(() => plan(fixture), /Invalid Node security release metadata/)
+    const malformed = [{ ...fixture.releases[0], security: 'true' }]
+    assert.throws(
+        () => planNodeSecurityUpdate(fixture.range, fixture.pin, malformed, fixture.schedule, fixture.now),
+        /Invalid Node security release metadata/,
+    )
 })
 
 test('policy accepts future raised floors but rejects mismatched or unsupported pins', () => {

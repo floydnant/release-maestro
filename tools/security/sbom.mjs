@@ -1,12 +1,23 @@
+/** @import { Lockfile, CargoMetadata, Bom } from './package-graphs.mjs' */
+
 import { randomUUID } from 'node:crypto'
 
 // Scope comes from the package managers' graphs. CycloneDX generation stays with Syft.
+/**
+ * @param {Lockfile[]} documents
+ * @param {string[]} additionalRoots
+ */
 export const npmRuntimePackages = (documents, additionalRoots = []) => {
+    /** @type {Set<string>} */
     const runtime = new Set()
     for (const lock of documents) {
         if (!lock.importers?.['.']?.dependencies) continue
         const importer = lock.importers['.']
         const visited = new Set()
+        /**
+         * @param {string} name
+         * @param {string} version
+         */
         const visit = (name, version) => {
             const key = `${name}@${version}`
             if (visited.has(key)) return
@@ -37,9 +48,11 @@ export const npmRuntimePackages = (documents, additionalRoots = []) => {
     return runtime
 }
 
+/** @param {CargoMetadata} metadata */
 export const cargoRuntimePackages = metadata => {
     const nodes = new Map(metadata.resolve.nodes.map(node => [node.id, node]))
     const visited = new Set()
+    /** @param {string} id */
     const visit = id => {
         if (visited.has(id)) return
         visited.add(id)
@@ -55,6 +68,12 @@ export const cargoRuntimePackages = metadata => {
     )
 }
 
+/**
+ * @param {Bom} bom
+ * @param {Set<string>} npmRuntime
+ * @param {Set<string>} cargoRuntime
+ * @param {string} electronVersion
+ */
 export const scopeSbom = (bom, npmRuntime, cargoRuntime, electronVersion) => {
     const components = bom.components.map(component => {
         const key = `${component.name}@${component.version}`
@@ -70,7 +89,7 @@ export const scopeSbom = (bom, npmRuntime, cargoRuntime, electronVersion) => {
         }
     })
     const repository = { ...bom, components }
-    const runtimeComponents = components.filter(component => component.properties.at(-1).value === 'runtime')
+    const runtimeComponents = components.filter(component => component.properties.at(-1)?.value === 'runtime')
     const refs = new Set([
         bom.metadata.component['bom-ref'],
         ...runtimeComponents.map(component => component['bom-ref']),

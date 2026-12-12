@@ -1,3 +1,6 @@
+/** @import { Exception } from './scan-types.mjs' */
+/** @import { Lockfile } from './package-graphs.mjs' */
+
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseAllDocuments } from 'yaml'
@@ -8,14 +11,25 @@ export const patchTestDirectory = 'tools/security-patches'
 
 // A local patch allowance is valid only for the reviewed bytes and their locked application.
 // Frozen installs and CI regression tests verify that pnpm applies those bytes correctly.
+/**
+ * @param {Exception[]} exceptions
+ * @param {string} root
+ */
 export const verifyPatchExceptions = (exceptions, root) => {
+    /**
+     * @param {string} file
+     * @returns {Lockfile[]}
+     */
     const readYaml = file =>
         parseAllDocuments(readFileSync(join(root, file), 'utf8')).map(document => {
             if (document.errors.length) throw document.errors[0]
             return document.toJS()
         })
     const workspace = readYaml('pnpm-workspace.yaml')[0] ?? {}
-    const patched = exceptions.filter(exception => exception.patch)
+    const patched = exceptions.flatMap(exception =>
+        exception.patch ? [{ ...exception, patch: exception.patch }] : [],
+    )
+    /** @param {string} directory */
     const listed = directory =>
         existsSync(join(root, directory))
             ? readdirSync(join(root, directory)).map(file => `${directory}/${file}`)
