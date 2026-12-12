@@ -140,6 +140,16 @@ describe('parseBandcampEmail', () => {
         expect(parsed).toMatchObject({ releaseUrl })
     })
 
+    it('takes an announced release linked only through its custom domain', () => {
+        const releaseUrl = 'https://music.artist.example/album/first'
+        const parsed = parseBandcampEmail({
+            ...newReleaseEmail,
+            htmlBody: `<a href="${releaseUrl}?from=email">check it out here</a>`,
+        })
+
+        expect(parsed).toMatchObject({ releaseUrl, releaseType: 'album' })
+    })
+
     it('ignores unrelated email', () => {
         expect(parseBandcampEmail({ ...fansBoughtMusicEmail, subject: 'Your receipt' })).toBeNull()
     })

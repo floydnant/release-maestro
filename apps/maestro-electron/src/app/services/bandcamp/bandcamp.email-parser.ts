@@ -18,13 +18,20 @@ const fanProfileUrl = (href: string | undefined): string | null => {
     return removeUrlTracking(url.href).replace(/\/$/, '')
 }
 
-const canonicalBandcampReleaseUrl = (href: string | undefined): string | null => {
+/**
+ * The normalized release URL of a Bandcamp album or track page, or null for any other link. An
+ * announcement may link the artist's custom domain, which serves the same page paths.
+ */
+const canonicalBandcampReleaseUrl = (
+    href: string | undefined,
+    { allowCustomDomain = false } = {},
+): string | null => {
     if (!href) return null
     try {
         const url = new URL(href)
         if (
             (url.protocol !== 'http:' && url.protocol !== 'https:') ||
-            !/^[\w-]+\.bandcamp\.com$/.test(url.hostname) ||
+            (!allowCustomDomain && !/^[\w-]+\.bandcamp\.com$/.test(url.hostname)) ||
             !/^\/(album|track)\//.test(url.pathname)
         ) {
             return null
@@ -47,11 +54,12 @@ export const parseBandcampEmail = (email: Email): BandcampEmailFeedSourceItem | 
             ?.match(/href="([^"]+)"/)?.[1]
         if (checkItOutLink) musicLinks.unshift(checkItOutLink)
         // Only release pages count, so a click-tracking "check it out here" link cannot become the
-        // release: with its query stripped, unrelated announcements would share it.
+        // release: with its query stripped, unrelated announcements would share it. A release page on
+        // the artist's custom domain counts.
         musicLinks = [
             ...new Set(
                 musicLinks
-                    .map(link => canonicalBandcampReleaseUrl(link))
+                    .map(link => canonicalBandcampReleaseUrl(link, { allowCustomDomain: true }))
                     .filter((link): link is string => link !== null),
             ),
         ]
