@@ -92,8 +92,8 @@
         "lint": {
             "executor": "@nx/eslint:lint",
             "dependsOn": ["design-tokens-check"],
-            "//": "`^default` puts the plugin's sources in the cache key. The workspace `lint` inputs cover only this project, so editing a rule would otherwise replay a stale cached result.",
-            "inputs": ["default", "^default", "{workspaceRoot}/eslint.config.mjs"],
+            "//": "`lintConfig` covers the workspace rules and project tags. `^default` also tracks the design system plugin's source.",
+            "inputs": ["default", "^default", "lintConfig"],
             "options": {
                 "lintFilePatterns": [
                     "apps/maestro-renderer/src/**/*.ts",

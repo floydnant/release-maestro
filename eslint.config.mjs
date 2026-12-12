@@ -12,6 +12,22 @@ const tailwindRules = {}
 for (const config of [recommended].flat()) Object.assign(tailwindRules, config.rules)
 
 export const moduleBoundarySeverity = 'error'
+/** @param {string} pattern A module path pattern escaped for an esquery regex. */
+export const fixedTemplateImports = pattern => [
+    `ImportExpression[source.expressions.length=0][source.quasis.0.value.cooked=/${pattern}/]`,
+    `CallExpression[callee.name="require"][arguments.0.expressions.length=0][arguments.0.quasis.0.value.cooked=/${pattern}/]`,
+]
+
+// Nx checks string literals, but skips template literals and TS import-equals declarations.
+const parentPath = String.raw`^(\.\u002F)*\.\.\u002F`
+export const moduleBoundarySyntax = {
+    selector: [
+        ...fixedTemplateImports(parentPath),
+        `TSExternalModuleReference[expression.value=/${parentPath}/]`,
+    ].join(', '),
+    message: 'Use a quoted path with import, import() or require() so Nx can check project imports.',
+}
+
 export const moduleBoundaryOptions = {
     enforceBuildableLibDependency: true,
     allow: ['^.*/eslint(\\.base)?\\.config\\.[cm]?[jt]s$'],
@@ -72,6 +88,7 @@ const config = [
         files: ['**/*.ts', '**/*.tsx', '**/*.cts', '**/*.mts', '**/*.js', '**/*.jsx', '**/*.cjs', '**/*.mjs'],
         rules: {
             '@nx/enforce-module-boundaries': [moduleBoundarySeverity, moduleBoundaryOptions],
+            'no-restricted-syntax': [moduleBoundarySeverity, moduleBoundarySyntax],
             '@typescript-eslint/no-empty-function': 'warn',
             '@typescript-eslint/no-explicit-any': 'error',
             '@typescript-eslint/no-unsafe-assignment': 'off',

@@ -170,13 +170,15 @@ Note that the project layout is not the product layout: both product contexts (m
 feed) cut across `maestro-electron`, `maestro-renderer`, and `maestro-core`. See
 [CONTEXT-MAP.md](CONTEXT-MAP.md).
 
-Project `runtime:*` tags enforce import rules through ESLint. The renderer, main process, shared
-contracts, and tests can depend only on shared libraries. Tooling can depend only on tooling libraries;
-the sidecar can depend only on sidecar libraries. An untagged project cannot import another workspace
-project. The renderer and main process share contracts through `maestro-core`; neither imports the
-other's implementation. Shared contracts cannot load Node or Electron modules at runtime, though
-explicit `import type` declarations are allowed. Renderer-local Spartan aliases remain supported.
-Violations fail lint.
+ESLint uses `runtime:*` tags to check imports between workspace projects. The renderer, main process,
+shared contracts and tests can import only shared libraries. Tooling can import only tooling libraries.
+An untagged project cannot import another workspace project. The sidecar tag limits imports to other
+sidecars in ESLint, but the Rust project's lint target runs Clippy alone.
+
+The renderer and main process share contracts through `maestro-core`. Neither imports the other's
+implementation. Shared contracts can use `import type` for Node and Electron but cannot load them
+at runtime. Use quoted paths with standard imports, `import()` or `require()` for parent directories
+so Nx can check the target. Renderer-local Spartan aliases remain supported. Violations fail ESLint.
 Project declarations are lint cache inputs, so changing a runtime tag invalidates cached checks.
 
 ## Building for Distribution
