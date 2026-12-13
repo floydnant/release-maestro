@@ -101,8 +101,8 @@ export const albumIdentityKey = (metadata: SongMetadata): string =>
     })
 
 /**
- * A digest of the tag as it was read. Written to `songs.metadata_hash` and, today,
- * never read back — nothing branches on it.
+ * A digest of the tag as it was read, including the resolved artwork location.
+ * Move matching uses content hashes or persisted tag fields instead.
  *
  * In particular it is **not** what decides whether a file is re-read. That is the file
  * fingerprint, plus {@link NORMALIZER_VERSION} and the Rust extractor revision for
@@ -179,6 +179,16 @@ export const mergeExternalRefs = (refsList: (ExternalRefs | undefined)[]): Exter
         }
     }
     return merged
+}
+
+// Refresh file tags without losing stored-only references, even when both share a key.
+export const storedExternalRefs = (refs: ExternalRefs, tags: ExternalRefs): ExternalRefs => {
+    const stored: ExternalRefs = {}
+    for (const key of Object.values(ExternalRefKeys)) {
+        const values = refs[key]?.filter(value => !tags[key]?.includes(value))
+        if (values?.length) stored[key] = values
+    }
+    return stored
 }
 
 export const relevantExternalRefsMap = {
