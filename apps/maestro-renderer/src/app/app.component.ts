@@ -38,6 +38,7 @@ type ScanIndicatorView =
           readTotal: number
           refreshTotal: number
           failedFiles: number
+          coverFailureCount: number
       }
     | {
           phase: 'completed'
@@ -53,6 +54,7 @@ type ScanIndicatorView =
           readableFiles: number
           missingSongs: number
           failedFiles: number
+          coverFailureCount: number
       }
 
 /**
@@ -282,13 +284,17 @@ export class AppComponent {
                     // A resumed deep read can update an unchanged file's metadata.
                     changedSongs: Math.max(
                         status.terminal.changed,
-                        status.terminal.imported - status.terminal.new - status.refreshTotal,
+                        status.terminal.imported -
+                            status.terminal.new -
+                            status.refreshTotal -
+                            (status.terminal.artworkOnly ?? 0),
                     ),
                     refreshedMetadata: status.refreshTotal > 0,
                     missingSongs: status.terminal.missing,
                     successfulReads: status.terminal.imported,
                     readableFiles: status.terminal.discovered - status.terminal.readFailureCount,
                     failedFiles: status.terminal.discoveryFailureCount + status.terminal.readFailureCount,
+                    coverFailureCount: status.coverFailureCount,
                 },
                 minDwellMs: 0,
             }
@@ -303,6 +309,7 @@ export class AppComponent {
             readTotal: status.readTotal,
             refreshTotal: status.refreshTotal,
             failedFiles: status.failedFiles,
+            coverFailureCount: status.coverFailureCount,
         }
         return {
             key: `${status.scanId}:${status.phase}`,

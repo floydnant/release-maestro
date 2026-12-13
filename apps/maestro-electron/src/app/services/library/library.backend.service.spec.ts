@@ -32,6 +32,8 @@ const newRepositoryMock = () => ({
         missing: 2,
         normalizationIssues: null,
     })),
+    listSeenSongCovers: jest.fn(() => []),
+    queueSongsWithMissingCovers: jest.fn(),
     countSongsNeedingMetadata: jest.fn(() => 1),
     countSongsNeedingVersionRefresh: jest.fn(() => 0),
     listSongsNeedingMetadata: jest.fn().mockReturnValueOnce([fact]).mockReturnValueOnce([]),
@@ -102,6 +104,7 @@ describe('LibraryBackendService', () => {
             {
                 phase: 'completed',
                 count: 1,
+                artworkOnly: 0,
                 total: 1,
                 unchanged: 0,
                 changed: 0,

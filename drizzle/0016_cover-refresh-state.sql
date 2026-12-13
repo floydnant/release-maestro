@@ -1,0 +1,1 @@
+ALTER TABLE `songs` ADD `cover_retry_pending` integer DEFAULT false NOT NULL;

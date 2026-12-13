@@ -203,10 +203,18 @@ export class LibraryScanService {
                             break
                         case 'item':
                             status.imported += 1
-                            this.collectAlbumPreview(update.metadata)
+                            if (update.metadata.coverPath !== update.metadata.coverError?.path) {
+                                this.collectAlbumPreview(update.metadata)
+                            }
                             break
                         case 'normalization':
                             status.normalizationIssues = update.normalizationIssues
+                            break
+                        case 'coverError':
+                            status.coverFailureCount += 1
+                            if (failures.length < FAILURE_DETAIL_LIMIT) {
+                                failures.push({ stage: 'cover', path: update.path, message: update.error })
+                            }
                             break
                         case 'itemError':
                             if (failureStage === 'discovery') discoveryFailureCount += 1
@@ -231,10 +239,12 @@ export class LibraryScanService {
                                 discoveryFailureCount,
                                 readFailureCount,
                                 missing: update.missing ?? 0,
+                                artworkOnly: update.artworkOnly,
                                 error: null,
                             })
                             this.stateStore.set('lastScan', {
                                 refreshTotal: status.refreshTotal,
+                                coverFailureCount: status.coverFailureCount,
                                 count: update.count,
                                 total: update.total,
                                 unchanged: update.unchanged,
@@ -327,6 +337,7 @@ export class LibraryScanService {
             refreshTotal: 0,
             imported: 0,
             failedFiles: 0,
+            coverFailureCount: 0,
             normalizationIssues: 0,
             terminal: null,
         }
@@ -340,6 +351,7 @@ export class LibraryScanService {
             discoveryFailureCount: number
             readFailureCount: number
             missing: number
+            artworkOnly?: number
             error: LibraryScanTerminalError | null
         },
     ): void {
@@ -362,11 +374,14 @@ export class LibraryScanService {
             readsAttempted: status.readDone,
             refreshTotal: status.refreshTotal,
             imported: status.imported,
+            artworkOnly: details.artworkOnly,
             discoveryFailureCount: details.discoveryFailureCount,
             readFailureCount: details.readFailureCount,
+            coverFailureCount: status.coverFailureCount,
             failures: details.failures,
             failuresTruncated:
-                details.discoveryFailureCount + details.readFailureCount > details.failures.length,
+                details.discoveryFailureCount + details.readFailureCount + status.coverFailureCount >
+                details.failures.length,
             normalizationIssues: status.normalizationIssues,
             error: details.error,
         }
@@ -386,7 +401,7 @@ export class LibraryScanService {
         coverPath: string | null
     }): void {
         if (!metadata.coverPath) return
-        // The cover-art cache is content-addressed, so the path dedupes identical artwork.
+        // Use the display path for both cached embedded artwork and folder images.
         if (this.seenCoverPaths.has(metadata.coverPath)) return
         this.seenCoverPaths.add(metadata.coverPath)
         const preview: LibraryAlbumPreview = {

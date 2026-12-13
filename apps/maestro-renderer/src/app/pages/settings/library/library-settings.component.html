@@ -72,7 +72,7 @@
                 </div>
             }
         } @else if (terminalSummaryText(); as summaryText) {
-            <p class="mt-2 type-body-sm text-content-secondary" aria-label="Latest scan result">
+            <p class="mt-2 type-body-sm text-pretty text-content-secondary" aria-label="Latest scan result">
                 {{ summaryText }}
             </p>
             @if (terminal()?.error; as terminalError) {
@@ -84,12 +84,14 @@
                 </p>
             }
         } @else if (lastScanText(); as lastScan) {
-            <p class="mt-2 type-body-sm text-content-secondary">Last scan: {{ lastScan }}</p>
+            <p class="mt-2 type-body-sm text-pretty text-content-secondary">Last scan: {{ lastScan }}</p>
         } @else {
             <p class="mt-2 type-body-sm text-content-muted">No scan has completed yet.</p>
         }
         @if (terminalSummaryText() && lastScanText(); as lastScan) {
-            <p class="mt-1 type-body-sm text-content-muted">Last completed scan: {{ lastScan }}</p>
+            <p class="mt-1 type-body-sm text-pretty text-content-muted">
+                Last completed scan: {{ lastScan }}
+            </p>
         }
     </section>
 
@@ -100,18 +102,27 @@
                 aria-labelledby="library-failed-files"
             >
                 <h3 id="library-failed-files" class="type-section-title text-content-primary">
-                    Failed files
+                    {{ terminalResult.coverFailureCount > 0 ? 'Scan failures' : 'Failed files' }}
                 </h3>
-                <p class="mt-1 type-body-sm text-content-muted">
-                    {{ terminalResult.discoveryFailureCount + terminalResult.readFailureCount }} file{{
-                        terminalResult.discoveryFailureCount + terminalResult.readFailureCount === 1
-                            ? ''
-                            : 's'
-                    }}
-                    could not be imported.
-                </p>
+                @if (terminalResult.discoveryFailureCount + terminalResult.readFailureCount > 0) {
+                    <p class="mt-1 type-body-sm text-content-muted">
+                        {{ terminalResult.discoveryFailureCount + terminalResult.readFailureCount }} file{{
+                            terminalResult.discoveryFailureCount + terminalResult.readFailureCount === 1
+                                ? ''
+                                : 's'
+                        }}
+                        could not be imported.
+                    </p>
+                }
+                @if (terminalResult.coverFailureCount > 0) {
+                    <p class="artwork-failures | mt-1 type-body-sm text-pretty text-content-warning">
+                        {{ terminalResult.coverFailureCount }} artwork cache failure{{
+                            terminalResult.coverFailureCount === 1 ? '' : 's'
+                        }}. Imported tracks are still available. We’ll retry on the next scan.
+                    </p>
+                }
                 <div hlmCard class="failed-files | mt-3 p-2">
-                    @for (failure of terminalResult.failures; track failure.path) {
+                    @for (failure of terminalResult.failures; track failure.stage + failure.path) {
                         <div class="group flex items-center gap-3 px-3 py-2">
                             <div class="min-w-0 grow select-text">
                                 <p class="mt-0.5 type-body-sm text-content-danger">
