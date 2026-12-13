@@ -18,7 +18,8 @@
         role="row"
         aria-rowindex="1"
     >
-        @if (shown().has('trackNumber')) {
+        @let numbered = shown().has('trackNumber');
+        @if (numbered) {
             <!-- `sortLabel` because `#` is a symbol, and "Sort by #" is not a sentence. -->
             <app-song-table-heading
                 class="shrink-0"
@@ -26,7 +27,7 @@
                 field="trackNumber"
                 label="#"
                 sortLabel="track number"
-                [numeric]="true"
+                [inset]="true"
                 [sort]="sort()"
                 (sortChange)="sortChange.emit($event)"
             ></app-song-table-heading>
@@ -35,7 +36,7 @@
             <span
                 class="shrink-0 border-b border-border-subtle"
                 role="columnheader"
-                [style.width.px]="widths.cover"
+                [style.width.px]="numbered ? widths.cover.afterTrackNumber : widths.cover.leading"
             >
                 <span class="sr-only">Cover art</span>
             </span>
@@ -87,7 +88,7 @@
                 [style.width.px]="widths.bpm"
                 field="bpm"
                 label="BPM"
-                [numeric]="true"
+                align="end"
                 [sort]="sort()"
                 (sortChange)="sortChange.emit($event)"
             ></app-song-table-heading>
@@ -108,7 +109,7 @@
                 [style.width.px]="widths.duration"
                 field="duration"
                 label="Time"
-                [numeric]="true"
+                align="end"
                 [sort]="sort()"
                 (sortChange)="sortChange.emit($event)"
             ></app-song-table-heading>
@@ -119,7 +120,7 @@
                 [style.width.px]="widths.year"
                 field="year"
                 label="Year"
-                [numeric]="true"
+                align="end"
                 [sort]="sort()"
                 (sortChange)="sortChange.emit($event)"
             ></app-song-table-heading>
@@ -174,26 +175,49 @@
                 @let selected = isRowSelected(row, index);
 
                 <div
-                    class="song-table__row | flex items-center"
+                    class="song-table__row | flex flex-col"
                     role="row"
                     [id]="rowElementId(index)"
                     [ngClass]="{
-                        'row-selected | bg-background-elevated': selected,
-                        'row-hover | hover:bg-background-surface': !selected,
-                        'row-missing | opacity-70': !row.present,
+                        'justify-center': !groupAt().has(index),
+                        'justify-end': groupAt().has(index),
                     }"
-                    [style.height.px]="rowHeight"
+                    [style.height.px]="rowHeightAt(index)"
                     [attr.aria-rowindex]="index + 2"
                     [attr.aria-selected]="selected"
-                    [attr.aria-label]="rowLabel(row)"
-                    (mousedown)="onRowPointerDown($event, index, row)"
+                    [attr.aria-label]="rowLabel(row, groupLabelAt(index))"
                 >
-                    <app-song-table-row
-                        [row]="row"
-                        [selected]="selected"
-                        [columns]="columns()"
-                        (filterMissing)="filterMissing.emit()"
-                    ></app-song-table-row>
+                    @if (groupAt().get(index); as group) {
+                        <!-- The label sits at the bottom of its band, so the space opens above
+                             a disc and the heading reads with the tracks it names. -->
+                        <div
+                            class="song-table__group | flex h-10 w-full items-end px-4 pb-1"
+                            role="presentation"
+                        >
+                            <span class="flex items-baseline gap-2 type-body-sm text-content-muted">
+                                <span class="type-label-md text-content-primary">{{ group.label }}</span>
+                                <span aria-hidden="true">•</span>
+                                <span>{{ group.summary }}</span>
+                            </span>
+                        </div>
+                    }
+                    <div
+                        class="song-table__cells | flex h-10 w-full items-center"
+                        role="presentation"
+                        [ngClass]="{
+                            'row-missing | opacity-70': !row.present,
+                            'row-selected | bg-background-elevated': selected,
+                            'row-hover | hover:bg-background-surface': !selected,
+                        }"
+                        (mousedown)="onRowPointerDown($event, index, row)"
+                    >
+                        <app-song-table-row
+                            [row]="row"
+                            [selected]="selected"
+                            [columns]="columns()"
+                            (filterMissing)="filterMissing.emit()"
+                        ></app-song-table-row>
+                    </div>
                 </div>
             }
         </div>

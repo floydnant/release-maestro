@@ -140,6 +140,7 @@ describe('LibraryBrowseRepository at library scale', () => {
                 artistText: `Artist ${index % 2_000}`,
                 albumTitle: `Album ${index % 5_000}`,
                 albumId: `genre-album-${Math.floor(index / 50)}`,
+                discNumber: index < 50 ? (index % 2) + 1 : null,
                 // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
                 genreText: GENRES[index % GENRES.length]!,
                 // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
@@ -355,6 +356,16 @@ describe('LibraryBrowseRepository at library scale', () => {
         expect(plan).toMatch(/USING (COVERING )?INDEX songs_/)
     })
 
+    it.each(['genre-album-0', 'genre-album-1'])('uses indexed track order for %s', albumId => {
+        const plan = queryPlan({
+            ...emptySongQuery(),
+            filter: { albumIds: [albumId] },
+            sort: { field: SongSortField.trackNumber, direction: 'asc' },
+        })
+        expect(plan).not.toMatch(/TEMP B-TREE/i)
+        expect(plan).toMatch(/USING (COVERING )?INDEX songs_album_/)
+    })
+
     it('still sorts from an index when a filter narrows the window', () => {
         // The predicate is what a chip click sends, and it rides on the same statement
         // as the ordering. An `EXISTS` subquery that SQLite chose to drive the outer
@@ -533,7 +544,7 @@ describe('LibraryBrowseRepository albums at library scale', () => {
 
         // Either album_id-leading index will do; which one SQLite picks is its business
         // and it has changed with the seed. What is being asserted is the seek.
-        expect(plan).toMatch(/SEARCH songs USING (COVERING )?INDEX songs_album_id\w* \(album_id=\?\)/)
+        expect(plan).toMatch(/SEARCH songs USING (COVERING )?INDEX songs_album_\w+ \(album_id=\?\)/)
         expect(plan).not.toMatch(/SCAN songs/)
         // The outer scan of `albums` is the accepted `LIKE '%…%'` cost (ADR 0004); what
         // must not join it is the ordering falling back to a sort of every match.

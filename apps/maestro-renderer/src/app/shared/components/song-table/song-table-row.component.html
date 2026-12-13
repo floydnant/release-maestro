@@ -1,4 +1,5 @@
-@if (shown().has('trackNumber')) {
+@let numbered = shown().has('trackNumber');
+@if (numbered) {
     <!-- The number as the file was tagged, and nothing when the file was not.
 
          **Never a position.** This column is only ever shown on a list of one album,
@@ -12,7 +13,7 @@
          a role to hang one on, so assistive tech reads "No track number" where a sighted
          reader sees the dash, and the cell's text stays the one glyph. -->
     <span
-        class="song-table__track-number | shrink-0 truncate py-0.5 pr-2 pl-4 text-right text-content-secondary tabular-nums"
+        class="song-table__track-number | shrink-0 truncate py-0.5 pl-4 text-content-secondary tabular-nums"
         role="gridcell"
         [attr.aria-label]="row().trackNumber == null ? 'No track number' : null"
         [style.width.px]="widths.trackNumber"
@@ -26,13 +27,11 @@
 }
 
 @if (shown().has('cover')) {
-    <!-- The artwork runs the full height of the row, inset by a couple of pixels, and is
-         held off the left edge so it is not cramped against it. Its own square shape comes
-         from the row height. -->
     <span
-        class="song-table__cover | shrink-0 self-stretch py-0.5 pl-6"
+        class="song-table__cover | shrink-0 self-stretch py-0.5"
+        [class.pl-4]="!numbered"
         role="gridcell"
-        [style.width.px]="widths.cover"
+        [style.width.px]="numbered ? widths.cover.afterTrackNumber : widths.cover.leading"
     >
         @if (row().coverPath) {
             <img
