@@ -13,11 +13,10 @@ import {
     desktopSubscriptions,
     FeedLoadError,
     HydratedFeedItem,
-    MainIpcContract,
+    type IpcOperationOfKind,
     mergeSettingsPatch,
     QueryAlbumsRequest,
     QuerySongsRequest,
-    RendererIpcContract,
     SongFilterDescription,
     SongRow,
     SongWindowResult,
@@ -32,8 +31,8 @@ import {
 } from '../fixtures/cover-art.fixture'
 import { createScenarioRuntime } from './scenario-runtime'
 
-type MainIpcChannel = keyof MainIpcContract & string
-type RendererIpcChannel = keyof RendererIpcContract & string
+type MainIpcChannel = IpcOperationOfKind<'request' | 'command'>['channel']
+type RendererIpcChannel = IpcOperationOfKind<'event'>['channel']
 
 type IpcPayload = unknown
 type ScenarioSerializedValue = string

@@ -1,4 +1,4 @@
-import { mainOperations } from '@release-maestro/core'
+import { ipcOperations } from '@release-maestro/core'
 import { rendererAppPort } from '../constants'
 import { DiContainer } from '../utils/dependency-injection.util'
 import { EmailImportService } from '../services/feed/email-import.service'
@@ -40,8 +40,8 @@ jest.mock('../services/settings.backend.service', () => ({}))
 import './app.events'
 
 describe.each([
-    [mainOperations.cancelEmailImport.channel, EmailImportService],
-    [mainOperations.cancelScan.channel, LibraryScanService],
+    [ipcOperations.cancelEmailImport.channel, EmailImportService],
+    [ipcOperations.cancelScan.channel, LibraryScanService],
 ] as const)('%s', (channel, provide) => {
     const handler = on.mock.calls.find(([name]) => name === channel)?.[1]
     if (!handler) throw new Error(`${channel} IPC handler was not registered`)
@@ -119,7 +119,7 @@ describe('open-url IPC boundary', () => {
 
 it.each([false, true])('registers the declared operations with packaged=%s', packaged => {
     const firstRequest = handle.mock.calls.length
-    const firstEvent = on.mock.calls.length
+    const firstCommand = on.mock.calls.length
     mockApp.isPackaged = packaged
     try {
         jest.isolateModules(() => {
@@ -130,7 +130,7 @@ it.each([false, true])('registers the declared operations with packaged=%s', pac
         mockApp.isPackaged = false
     }
 
-    const expected = Object.values(mainOperations).filter(
+    const expected = Object.values(ipcOperations).filter(
         operation => !packaged || !('developmentOnly' in operation && operation.developmentOnly),
     )
     expect(
@@ -146,12 +146,12 @@ it.each([false, true])('registers the declared operations with packaged=%s', pac
     )
     expect(
         on.mock.calls
-            .slice(firstEvent)
+            .slice(firstCommand)
             .map(([channel]) => channel)
             .sort(),
     ).toEqual(
         expected
-            .filter(operation => operation.kind === 'event')
+            .filter(operation => operation.kind === 'command')
             .map(operation => operation.channel)
             .sort(),
     )

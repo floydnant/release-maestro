@@ -41,9 +41,10 @@ import {
 import { loadLinkPreviewsRequestSchema, type ScrapedLinkMetadata } from '../schemas/web-scraping.schema'
 import { songMetadataUpdateSchema, type PingResult, type SongMetadata } from '../schemas/metadata.schema'
 import {
+    defineIpcCommand,
     defineIpcEvent,
     defineIpcRequest,
-    type ByChannel,
+    type IpcOperation,
     type IpcOperations,
     type PayloadOf,
 } from './ipc-contract'
@@ -63,8 +64,8 @@ const nameWindow = z.object({ query: nameSortedQuerySchema, window: browseWindow
 const artistId = z.object({ artistId: text })
 const recordLabelId = z.object({ recordLabelId: text })
 
-/** Named operations the main process accepts from preload. */
-export const mainOperations = {
+/** Requests and commands go to main. Events go to renderer subscribers. */
+export const ipcOperations = {
     // Window and application lifecycle
     minimizeWindow: defineIpcRequest()({ channel: 'window-minimize' }),
     toggleMaximizeWindow: defineIpcRequest<boolean>()({ channel: 'window-toggle-maximize' }),
@@ -97,7 +98,7 @@ export const mainOperations = {
         channel: 'trigger-email-import',
         input: z.object({ trigger: emailImportTriggerSchema }),
     }),
-    cancelEmailImport: defineIpcEvent()({ channel: 'email-import-abort' }),
+    cancelEmailImport: defineIpcCommand({ channel: 'email-import-abort' }),
     loadFeed: defineIpcRequest<HydratedFeedItem[] | FeedLoadError>()({
         channel: 'load-feed',
         input: z.object({
@@ -134,7 +135,7 @@ export const mainOperations = {
             paths: paths.optional(),
         }),
     }),
-    cancelScan: defineIpcEvent()({ channel: 'library:cancel-scan' }),
+    cancelScan: defineIpcCommand({ channel: 'library:cancel-scan' }),
     getScanStatus: defineIpcRequest<LibraryScanSnapshot>()({ channel: 'library:get-scan-status' }),
 
     // Windowed library browsing (ADR 0004)
@@ -223,33 +224,30 @@ export const mainOperations = {
         }),
         developmentOnly: true,
     }),
-} satisfies IpcOperations
 
-/** Named subscriptions for messages sent by the main process. */
-export const rendererOperations = {
+    // Notifications published by main
     onEmailImportProgress: defineIpcEvent<EmailImportProgressUpdate>()({ channel: 'email-import-progress' }),
     onScanStatus: defineIpcEvent<LibraryScanStatusEvent>()({ channel: 'library:scan-status' }),
 } satisfies IpcOperations
 
-export type StartLibraryScanRequest = PayloadOf<typeof mainOperations.startScan>
-export type QueryArtistsRequest = PayloadOf<typeof mainOperations.queryArtists>
-export type QueryGenresRequest = PayloadOf<typeof mainOperations.queryGenres>
-export type QueryGenreRelatedRequest = PayloadOf<typeof mainOperations.queryGenreRelated>
-export type QueryRecordLabelsRequest = PayloadOf<typeof mainOperations.queryRecordLabels>
-export type QueryRecordLabelArtistsRequest = PayloadOf<typeof mainOperations.queryRecordLabelArtists>
-export type QuerySongsRequest = PayloadOf<typeof mainOperations.querySongs>
-export type QueryAlbumsRequest = PayloadOf<typeof mainOperations.queryAlbums>
+export type StartLibraryScanRequest = PayloadOf<typeof ipcOperations.startScan>
+export type QueryArtistsRequest = PayloadOf<typeof ipcOperations.queryArtists>
+export type QueryGenresRequest = PayloadOf<typeof ipcOperations.queryGenres>
+export type QueryGenreRelatedRequest = PayloadOf<typeof ipcOperations.queryGenreRelated>
+export type QueryRecordLabelsRequest = PayloadOf<typeof ipcOperations.queryRecordLabels>
+export type QueryRecordLabelArtistsRequest = PayloadOf<typeof ipcOperations.queryRecordLabelArtists>
+export type QuerySongsRequest = PayloadOf<typeof ipcOperations.querySongs>
+export type QueryAlbumsRequest = PayloadOf<typeof ipcOperations.queryAlbums>
 
-export type MainIpcContract = ByChannel<typeof mainOperations>
-export type RendererIpcContract = ByChannel<typeof rendererOperations>
+export type IpcOperationOfKind<Kind extends IpcOperation['kind']> = Extract<
+    (typeof ipcOperations)[keyof typeof ipcOperations],
+    { kind: Kind }
+>
 
 /** Sends a renderer event using its declared payload type. */
 export function toRendererEmitter(webContents: WebContents) {
     return {
-        send<T extends (typeof rendererOperations)[keyof typeof rendererOperations]>(
-            operation: T,
-            payload: PayloadOf<T>,
-        ) {
+        send<T extends IpcOperationOfKind<'event'>>(operation: T, payload: PayloadOf<T>) {
             webContents.send(operation.channel, payload)
         },
     }

@@ -87,8 +87,8 @@ test.each([
 })
 
 test.each([
-    [rendererFile, "import { mainOperations } from '@release-maestro/core'"],
-    [mainFile, "import { mainOperations } from '@release-maestro/core'"],
+    [rendererFile, "import { ipcOperations } from '@release-maestro/core'"],
+    [mainFile, "import { ipcOperations } from '@release-maestro/core'"],
     [rendererFile, "import { HlmButton } from '@spartan-ng/helm/button'"],
     [sharedFile, "import type { IpcMainEvent } from 'electron'"],
     [sharedFile, "import type { Stats } from 'node:fs'"],

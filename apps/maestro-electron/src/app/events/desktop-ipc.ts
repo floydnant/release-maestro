@@ -1,11 +1,13 @@
 import { app, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
-import type { IpcRequestDef, mainOperations, PayloadArgs, PayloadOf, ResponseOf } from '@release-maestro/core'
+import type {
+    IpcOperationOfKind,
+    IpcRequestDef,
+    PayloadArgs,
+    PayloadOf,
+    ResponseOf,
+} from '@release-maestro/core'
 import App from '../app'
 import { isRendererFrame } from '../renderer-protocol'
-
-type MainOperation = (typeof mainOperations)[keyof typeof mainOperations]
-type MainRequest = Extract<MainOperation, { kind: 'request' }>
-type MainEvent = Extract<MainOperation, { kind: 'event' }>
 
 function parseArgs<T extends IpcRequestDef>(operation: T, args: unknown[]): PayloadArgs<PayloadOf<T>> {
     const { channel, input } = operation
@@ -30,7 +32,7 @@ function isTrustedSender(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
     )
 }
 
-export function handle<T extends MainRequest>(
+export function handle<T extends IpcOperationOfKind<'request'>>(
     operation: T,
     listener: (
         event: IpcMainInvokeEvent,
@@ -44,7 +46,7 @@ export function handle<T extends MainRequest>(
     })
 }
 
-export function on(operation: MainEvent, listener: (event: IpcMainEvent) => void): void {
+export function on(operation: IpcOperationOfKind<'command'>, listener: (event: IpcMainEvent) => void): void {
     ipcMain.on(operation.channel, (event, ...args: unknown[]) => {
         if (!isTrustedSender(event)) return
         if (args.length !== 0) {

@@ -18,12 +18,16 @@ export interface IpcRequestDef<TResponse = unknown> extends RequestOptions {
     readonly __response?: TResponse
 }
 
+export interface IpcCommandDef extends ChannelOptions {
+    readonly kind: 'command'
+}
+
 export interface IpcEventDef<TPayload = unknown> extends EventOptions {
     readonly kind: 'event'
     readonly __payload?: TPayload
 }
 
-export type IpcOperation = IpcRequestDef | IpcEventDef
+export type IpcOperation = IpcRequestDef | IpcCommandDef | IpcEventDef
 export type IpcOperations = Record<string, IpcOperation>
 
 /**
@@ -42,7 +46,14 @@ export const defineIpcRequest =
         kind: 'request',
     })
 
-/** A fire-and-forget channel. Only main-to-renderer events carry a payload. */
+/**
+ * A payload-free instruction sent from renderer to main without waiting for a reply.
+ */
+export function defineIpcCommand<const Channel extends string>({ channel }: { channel: Channel }) {
+    return { kind: 'command', channel } as const
+}
+
+/** A notification sent by main to listeners in the renderer. */
 export const defineIpcEvent =
     <TPayload = void>() =>
     <const Options extends EventOptions>(
@@ -61,7 +72,3 @@ export type PayloadOf<T> = T extends { readonly input: infer Schema extends z.Zo
 export type ResponseOf<T> = T extends IpcRequestDef<infer Response> ? Response : never
 
 export type PayloadArgs<T> = [T] extends [void] ? [] : [payload: T]
-
-export type ByChannel<T extends IpcOperations> = {
-    [Operation in T[keyof T] as Operation['channel']]: Operation
-}

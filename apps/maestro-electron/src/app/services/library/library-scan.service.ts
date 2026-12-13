@@ -10,7 +10,7 @@ import {
     LibraryScanTerminalError,
     LibraryScanTerminalResult,
     LibraryScanTrigger,
-    rendererOperations,
+    ipcOperations,
     toRendererEmitter,
 } from '@release-maestro/core'
 import { BrowserWindow } from 'electron'
@@ -436,7 +436,7 @@ export class LibraryScanService {
         }
         for (const win of BrowserWindow.getAllWindows()) {
             if (!win.isDestroyed()) {
-                toRendererEmitter(win.webContents).send(rendererOperations.onScanStatus, event)
+                toRendererEmitter(win.webContents).send(ipcOperations.onScanStatus, event)
             }
         }
     }

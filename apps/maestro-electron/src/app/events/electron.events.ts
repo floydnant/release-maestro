@@ -3,7 +3,7 @@
  * between the frontend to the electron backend.
  */
 
-import { mainOperations } from '@release-maestro/core'
+import { ipcOperations } from '@release-maestro/core'
 import { BrowserWindow, ipcMain } from 'electron'
 import { environment } from '../../environments/environment'
 import { handle } from './desktop-ipc'
@@ -15,17 +15,17 @@ export default class ElectronEvents {
 }
 
 // Retrieve app version
-handle(mainOperations.getAppVersion, () => {
+handle(ipcOperations.getAppVersion, () => {
     console.log(`Fetching application version... [v${environment.version}]`)
 
     return environment.version
 })
 
-handle(mainOperations.minimizeWindow, event => {
+handle(ipcOperations.minimizeWindow, event => {
     BrowserWindow.fromWebContents(event.sender)?.minimize()
 })
 
-handle(mainOperations.toggleMaximizeWindow, event => {
+handle(ipcOperations.toggleMaximizeWindow, event => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window) return false
 
@@ -38,6 +38,6 @@ handle(mainOperations.toggleMaximizeWindow, event => {
     return true
 })
 
-handle(mainOperations.closeWindow, event => {
+handle(ipcOperations.closeWindow, event => {
     BrowserWindow.fromWebContents(event.sender)?.close()
 })
