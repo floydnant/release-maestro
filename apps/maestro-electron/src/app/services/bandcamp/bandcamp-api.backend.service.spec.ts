@@ -345,7 +345,7 @@ describe('BandcampApiBackendService band bio', () => {
         )
 
         expect(bio).toBe(
-            'Enquiries: <a href="https://shorelines.bandcamp.com/contact" rel="noopener noreferrer" referrerpolicy="strict-origin-when-cross-origin" target="_blank">write to us</a>',
+            'Enquiries: <a href="https://shorelines.bandcamp.com/contact" rel="noopener noreferrer" target="_blank">write to us</a>',
         )
     })
 })

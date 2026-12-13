@@ -51,7 +51,6 @@ import { FeedService } from '../../core/services/feed.service'
 import { IconComponent } from '../../shared/components/icon/icon.component'
 import { ProgressRingComponent } from '../../shared/components/progress-ring/progress-ring.component'
 import { IntersectionDirective } from '../../shared/directives/intersection.directive'
-import { SafePipe } from '../../shared/pipes/safe.pipe'
 import {
     formatCalendarDateRelative,
     formatDuration,
@@ -95,7 +94,6 @@ const getUserFacingErrorMessage = (error: unknown) => {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         CommonModule,
-        SafePipe,
         IntersectionDirective,
         ProgressRingComponent,
         IconComponent,

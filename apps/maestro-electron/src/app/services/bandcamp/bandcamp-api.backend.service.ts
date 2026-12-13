@@ -105,6 +105,8 @@ export class BandcampApiBackendService {
                 if (resolved) cheerioLink.attr('href', resolved.href)
                 cheerioLink.attr('target', '_blank')
                 cheerioLink.attr('rel', 'noopener noreferrer')
+                // `noreferrer` already withholds the referrer. The renderer's sanitizer would drop this with a warning.
+                cheerioLink.removeAttr('referrerpolicy')
             })
         const bandData = parseBandData($)
 

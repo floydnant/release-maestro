@@ -27,7 +27,7 @@ import { HlmButton } from '@spartan-ng/helm/button'
         <p
             #text
             class="band-bio | rounded-sm text-content-secondary outline-none select-text focus-visible:ring-2 focus-visible:ring-border-focus focus-visible:ring-inset"
-            [class.line-clamp-4]="!expanded()"
+            [class.line-clamp-5]="!expanded()"
             [attr.tabindex]="expanded() ? -1 : null"
             [innerHTML]="bio()"
             (focusin)="revealFocus($event)"
