@@ -26,7 +26,13 @@ export interface IpcEventDef<TPayload = unknown> extends EventOptions {
 export type IpcOperation = IpcRequestDef | IpcEventDef
 export type IpcOperations = Record<string, IpcOperation>
 
-/** A request/response channel. The input schema also supplies the payload type. */
+/**
+ * A renderer request handled by main. The input schema also supplies the payload type.
+ *
+ * The name omits `ToMain` because Electron's `ipcRenderer.invoke` and `ipcMain.handle`
+ * already fix the direction. Revisit directional names if a feature needs main to ask
+ * a renderer for a result. That flow requires an explicit reply from the renderer.
+ */
 export const defineIpcRequest =
     <TResponse = void>() =>
     <const Options extends RequestOptions>(
