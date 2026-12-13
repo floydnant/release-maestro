@@ -1,7 +1,6 @@
 import { EmailVendor, type ExternalRefs } from '@release-maestro/core'
 import { sql } from 'drizzle-orm'
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-import { sql } from 'drizzle-orm'
 
 export type { ExternalRefs } from '@release-maestro/core'
 

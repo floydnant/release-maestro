@@ -22,7 +22,45 @@ const viewOf = (item: FeedItemWithPurchases, isSnoozed = false) => ({
     isSnoozed,
 })
 
+const purchaseBy = (name: string, imageUrl: string | null, eventDate: Date): FeedItemWithPurchases => ({
+    ...fansBoughtMusicFeedItem,
+    id: crypto.randomUUID(),
+    eventDate,
+    purchases: [
+        {
+            tralbumUrl: fansBoughtMusicFeedItem.data.tralbumUrl,
+            title: null,
+            fans: [{ ...mayaFan, name, imageUrl }],
+        },
+    ],
+})
+
 describe('FeedBackendRepository album purchases', () => {
+    it.each([
+        [1, 3, 2],
+        [3, 1, 2],
+        [1, 2, 3],
+    ])('keeps the newest available photo in mail order %i, %i, %i', async (...days) => {
+        const database = createMigratedTestDatabase()
+        try {
+            const repository = new FeedBackendRepository(database.client)
+            const items = days.map(day =>
+                purchaseBy(
+                    `Name ${day}`,
+                    day === 3 ? null : `https://example.com/${day}.jpg`,
+                    new Date(Date.UTC(2026, 9, day)),
+                ),
+            )
+            await repository.ingestFeedItems(items)
+            const [album] = await repository.getFeedItems([items[0]!.id])
+            expect(album?.purchases[0]?.fans).toEqual([
+                { ...mayaFan, name: 'Name 3', imageUrl: 'https://example.com/2.jpg' },
+            ])
+        } finally {
+            database.sqlite.close()
+        }
+    })
+
     it.each([false, true])(
         'keeps an album and its history when a reimport falls back to its track URL: snoozed=%s',
         async isSnoozed => {
