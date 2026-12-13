@@ -58,17 +58,28 @@ bookkeeping.
 `library.service.ts` adapt `ipcRenderer.on` into a stream. Prefer it over a hand-rolled `Subject` when
 the source is already an add/remove listener pair.
 
-**Batching a fast producer.** `feed.backend.service.ts` uses `bufferCount(50)` followed by
-`concatMap` — collect 50, then process batches strictly in order. That pairing is the idiom for a
-producer faster than its consumer where order still matters; `bufferCount` with `mergeMap` would
-silently interleave.
+**Sharing one source between branches.** Use `connect`, which subscribes the source only after the
+selector's result is subscribed. Branches that result subscribes at once, as `merge` does, see every
+value; `concat` subscribes its later branches only after the earlier ones complete, so with a cold or
+synchronous source they miss what has already gone by. Subscribing to a cold source twice runs it twice, and `share()` does not help
+with a synchronous one: it completes before the second branch subscribes. `feed/email-import-pass.ts`
+shares its export this way.
 
-**Carrying errors across a boundary.** The same file uses `materialize()` so completion and error
-become ordinary values that survive the IPC hop, then reconstitutes them on the far side. A raw error
-thrown inside a stream does not cross `ipcRenderer` intact.
+**Parallel preparation, ordered persistence.** Prepare items concurrently with a bounded `mergeMap`,
+hold them in a plain queue that releases them in source order, and persist with `concatMap` so writes
+keep that order. Wrap the `concatMap` in `materialize`/`dematerialize` when an error or completion
+must wait behind the writes already queued. The email import pass is the worked example.
 
-**Combining independent progress sources.** `merge()` of several materialized branches into one
-progress stream, so the renderer subscribes once.
+**Batching a fast producer.** Write batches with `concatMap`, so they land in order. When items
+already arrive in order, `bufferCount(n)` then `concatMap` is the idiom; when readiness depends on
+earlier items, let the ordering queue cut the batches, as the import pass does.
+
+**Carrying errors across a boundary.** The import pass turns a failure into state and an ordinary
+terminal progress update (`completed`, `cancelled` or `error`), so the outcome survives the IPC hop.
+A raw error thrown inside a stream does not cross `ipcRenderer` intact.
+
+**Combining independent progress sources.** The pass `merge()`s its export and save progress into
+one stream, then `concat`s the terminal update after both, so the renderer subscribes once.
 
 ## Cancellation
 

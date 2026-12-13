@@ -1,8 +1,32 @@
-import { Exception } from '@release-maestro/core'
+import { Exception, USE_SAME_MESSAGE } from '@release-maestro/core'
 
 export class BandcampApiException extends Exception {}
 
+export class BandcampApiRedirectException extends BandcampApiException {
+    constructor(
+        public url: string,
+        message: string,
+    ) {
+        super(message, 'This page could not be opened because of a redirect problem.')
+    }
+}
+
+export class BandcampApiRateLimitedException extends BandcampApiException {
+    constructor(
+        public url: string,
+        public retryAt: Date,
+    ) {
+        super('Bandcamp is limiting requests. Please try again later.', USE_SAME_MESSAGE)
+    }
+}
+
 export class BandcampApiFailedToFetchTralbumException extends BandcampApiException {
+    /**
+     * Bandcamp refused the page: it is gone, forbidden or unavailable here, so asking again will not
+     * help. A timeout is not a refusal, and neither is a rate limit.
+     */
+    readonly isPermanent: boolean
+
     constructor(
         public url: string,
         public status: number,
@@ -13,6 +37,7 @@ export class BandcampApiFailedToFetchTralbumException extends BandcampApiExcepti
                 ? 'The Bandcamp track or album could not be found'
                 : 'An error occurred while fetching the Bandcamp track or album',
         )
+        this.isPermanent = status >= 400 && status < 500 && status !== 408 && status !== 429
     }
 }
 

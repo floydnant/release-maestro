@@ -53,6 +53,8 @@ export const feedItemsTable = sqliteTable(
         id: text('id').primaryKey(),
         ingestedAt: integer('ingested_at', { mode: 'timestamp' }).notNull(),
         eventDate: integer('event_date', { mode: 'timestamp' }).notNull(),
+        /** The newest event covered by a merge may be later than the email the item still shows. */
+        latestMergedEventAt: integer('latest_merged_event_at', { mode: 'timestamp' }),
         isSnoozed: integer('is_snoozed', { mode: 'boolean' }).notNull(),
         lastViewedAt: integer('last_viewed_at', { mode: 'timestamp' }),
         type: text('type').notNull(),
@@ -61,6 +63,61 @@ export const feedItemsTable = sqliteTable(
         source: text('source', { mode: 'json' }).notNull(),
     },
     table => [uniqueIndex('feed_item_type_dedupe_identifier_key').on(table.type, table.dedupeIdentifier)],
+)
+
+/**
+ * The normalized release URLs each feed item answers to: its own release, its announcement, and
+ * every URL bought through it. Each URL belongs to one item. Import finds an existing item through
+ * these rows, and purchases reach their item through them.
+ */
+export const feedReleaseUrlsTable = sqliteTable(
+    'feed_release_urls',
+    {
+        url: text('url').primaryKey(),
+        /** The Bandcamp page a custom address redirected to, which may have a different track slug. */
+        bandcampUrl: text('bandcamp_url'),
+        feedItemId: text('feed_item_id')
+            .notNull()
+            .references(() => feedItemsTable.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+    },
+    table => [index('feed_release_urls_feed_item_id_idx').on(table.feedItemId)],
+)
+
+/** A Bandcamp listener named in a purchase notification, identified by their profile URL. */
+export const feedFansTable = sqliteTable(
+    'feed_fans',
+    {
+        id: text('id').primaryKey(),
+        profileUrl: text('profile_url').notNull(),
+        name: text('name').notNull(),
+        imageUrl: text('image_url'),
+        /** Photos can be absent, so the latest photo and name may come from different emails. */
+        imageReportedAt: integer('image_reported_at', { mode: 'timestamp' }),
+        reportedAt: integer('reported_at', { mode: 'timestamp' })
+            .notNull()
+            .default(sql`0`),
+    },
+    table => [uniqueIndex('feed_fans_profile_url_key').on(table.profileUrl)],
+)
+
+/** A fan bought an album or a track. Each pair is stored once, however many notifications report it. */
+export const feedPurchasesTable = sqliteTable(
+    'feed_purchases',
+    {
+        fanId: text('fan_id')
+            .notNull()
+            .references(() => feedFansTable.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+        /** The normalized URL that was bought; `feed_release_urls` names its feed item. */
+        boughtUrl: text('bought_url').notNull(),
+        /** The title the notification gave the purchase, kept for listings without the release page. */
+        boughtTitle: text('bought_title'),
+        /** When the first notification reporting this purchase was received. */
+        firstReportedAt: integer('first_reported_at', { mode: 'timestamp' }).notNull(),
+    },
+    table => [
+        primaryKey({ columns: [table.fanId, table.boughtUrl] }),
+        index('feed_purchases_bought_url_idx').on(table.boughtUrl),
+    ],
 )
 
 export const feedItemHistoryEntriesTable = sqliteTable('feed_item_history_entries', {
