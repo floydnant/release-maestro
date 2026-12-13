@@ -102,13 +102,12 @@
                 <div>
                     @if (status.coverFailureCount > 0) {
                         <p
-                            class="artwork-failures | mt-4 type-body-sm text-content-warning"
+                            class="artwork-failures | mt-4 type-body-sm text-pretty text-content-warning"
                             aria-label="Artwork cache failures"
                         >
                             {{ status.coverFailureCount }} artwork cache failure{{
                                 status.coverFailureCount === 1 ? '' : 's'
-                            }}. Successful audio imports remain intact; pending artwork retries on the next
-                            scan.
+                            }}. Imported tracks are still available. We’ll retry on the next scan.
                         </p>
                     }
                     @if (step() === 'done') {

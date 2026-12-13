@@ -18,7 +18,11 @@ import { LibraryService } from '../../../core/services/library.service'
 import { FolderListComponent } from '../../../shared/components/folder-list/folder-list.component'
 import { IconComponent } from '../../../shared/components/icon/icon.component'
 import { ProgressRingComponent } from '../../../shared/components/progress-ring/progress-ring.component'
-import { formatDateRelative, splitPathBaseName } from '../../../shared/utils/formatting.utils'
+import {
+    formatDateRelative,
+    formatTrackCount,
+    splitPathBaseName,
+} from '../../../shared/utils/formatting.utils'
 
 const OUTCOME_LABELS: Record<LibraryScanTerminalResult['outcome'], string> = {
     completed: 'Completed',
@@ -86,7 +90,10 @@ export class LibrarySettingsComponent {
         const terminal = this.terminal()
         if (!terminal) return null
         const failed = terminal.discoveryFailureCount + terminal.readFailureCount
-        const parts = [`${terminal.discovered} files discovered`, `${terminal.imported} imported`]
+        const parts = [
+            `${terminal.discovered} file${terminal.discovered === 1 ? '' : 's'} found`,
+            `${terminal.imported} imported`,
+        ]
         if (terminal.refreshTotal) parts.push(`${terminal.refreshTotal} selected for metadata refresh`)
         if (terminal.missing) parts.push(`${terminal.missing} missing`)
         if (failed) parts.push(`${failed} failed`)
@@ -95,7 +102,7 @@ export class LibrarySettingsComponent {
                 `${terminal.coverFailureCount} artwork cache failure${terminal.coverFailureCount === 1 ? '' : 's'}`,
             )
         if (terminal.normalizationIssues) {
-            parts.push(`${terminal.normalizationIssues} with tag issues`)
+            parts.push(`${formatTrackCount(terminal.normalizationIssues, null)} with tag issues`)
         }
         return `${OUTCOME_LABELS[terminal.outcome]} ${formatDateRelative(
             new Date(terminal.finishedAt),
@@ -107,7 +114,7 @@ export class LibrarySettingsComponent {
         if (!lastScan) return null
         // `total` is the number of files seen by the scan; `count` would only be
         // the tracks (re-)ingested, which is 0 on a no-op rescan.
-        const parts = [`${lastScan.total} tracks`]
+        const parts = [formatTrackCount(lastScan.total, null)]
         if (lastScan.refreshTotal) parts.push(`${lastScan.refreshTotal} selected for metadata refresh`)
         if (lastScan.new) parts.push(`${lastScan.new} new`)
         if (lastScan.changed) parts.push(`${lastScan.changed} changed`)
@@ -117,7 +124,9 @@ export class LibrarySettingsComponent {
             parts.push(
                 `${lastScan.coverFailureCount} artwork cache failure${lastScan.coverFailureCount === 1 ? '' : 's'}`,
             )
-        if (lastScan.normalizationIssues) parts.push(`${lastScan.normalizationIssues} tag issues`)
+        if (lastScan.normalizationIssues) {
+            parts.push(`${formatTrackCount(lastScan.normalizationIssues, null)} with tag issues`)
+        }
         return `${formatDateRelative(new Date(lastScan.finishedAt))} · ${parts.join(', ')}`
     })
 

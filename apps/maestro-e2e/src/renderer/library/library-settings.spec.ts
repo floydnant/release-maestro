@@ -92,6 +92,7 @@ test.describe('library settings scenarios', () => {
                         count: 2,
                         total: 10,
                         coverFailureCount: 1,
+                        normalizationIssues: 1,
                         errors: 0,
                         finishedAt: terminal.finishedAt,
                         scannedFolders: ['/music'],
@@ -102,13 +103,16 @@ test.describe('library settings scenarios', () => {
         await createRendererScenario(page, scenario, '/settings/library')
         await expect(page.getByLabel('Latest scan result')).toContainText('2 imported')
         await expect(page.getByLabel('Latest scan result')).toContainText('1 artwork cache failure')
+        await expect(page.getByLabel('Latest scan result')).toContainText('1 track with tag issues')
         await expect(
             page.getByText(
-                '1 artwork cache failure. Successful audio imports remain intact; pending artwork retries on the next scan.',
+                '1 artwork cache failure. Imported tracks are still available. We’ll retry on the next scan.',
             ),
         ).toBeVisible()
         await expect(page.getByText('could not be imported.', { exact: false })).toBeHidden()
-        await expect(page.getByText(/Last completed scan: .*1 artwork cache failure/)).toBeVisible()
+        await expect(page.getByText(/Last completed scan: .*1 artwork cache failure/)).toContainText(
+            '1 track with tag issues',
+        )
     })
 
     test('retains the metadata refresh count in terminal and saved summaries', async ({ page }) => {

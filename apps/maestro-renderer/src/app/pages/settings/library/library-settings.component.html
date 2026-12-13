@@ -72,7 +72,7 @@
                 </div>
             }
         } @else if (terminalSummaryText(); as summaryText) {
-            <p class="mt-2 type-body-sm text-content-secondary" aria-label="Latest scan result">
+            <p class="mt-2 type-body-sm text-pretty text-content-secondary" aria-label="Latest scan result">
                 {{ summaryText }}
             </p>
             @if (terminal()?.error; as terminalError) {
@@ -84,12 +84,14 @@
                 </p>
             }
         } @else if (lastScanText(); as lastScan) {
-            <p class="mt-2 type-body-sm text-content-secondary">Last scan: {{ lastScan }}</p>
+            <p class="mt-2 type-body-sm text-pretty text-content-secondary">Last scan: {{ lastScan }}</p>
         } @else {
             <p class="mt-2 type-body-sm text-content-muted">No scan has completed yet.</p>
         }
         @if (terminalSummaryText() && lastScanText(); as lastScan) {
-            <p class="mt-1 type-body-sm text-content-muted">Last completed scan: {{ lastScan }}</p>
+            <p class="mt-1 type-body-sm text-pretty text-content-muted">
+                Last completed scan: {{ lastScan }}
+            </p>
         }
     </section>
 
@@ -113,10 +115,10 @@
                     </p>
                 }
                 @if (terminalResult.coverFailureCount > 0) {
-                    <p class="artwork-failures | mt-1 type-body-sm text-content-warning">
+                    <p class="artwork-failures | mt-1 type-body-sm text-pretty text-content-warning">
                         {{ terminalResult.coverFailureCount }} artwork cache failure{{
                             terminalResult.coverFailureCount === 1 ? '' : 's'
-                        }}. Successful audio imports remain intact; pending artwork retries on the next scan.
+                        }}. Imported tracks are still available. We’ll retry on the next scan.
                     </p>
                 }
                 <div hlmCard class="failed-files | mt-3 p-2">

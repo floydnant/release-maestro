@@ -237,7 +237,7 @@ test('artwork failures do not turn successful audio imports into failed files', 
     await page.getByRole('button', { name: 'Continue' }).click()
     await expect(page.getByRole('heading', { name: 'Your library is ready' })).toBeVisible()
     await expect(page.getByLabel('Artwork cache failures')).toContainText(
-        'Successful audio imports remain intact',
+        'Imported tracks are still available. We’ll retry on the next scan.',
     )
     await expect(page.getByRole('link', { name: 'View scan failures' })).toBeVisible()
 })
