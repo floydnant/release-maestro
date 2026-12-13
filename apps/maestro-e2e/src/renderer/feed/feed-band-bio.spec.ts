@@ -54,6 +54,14 @@ const bioLink = (page: Page) => page.getByRole('link', { name: 'our harbour offi
 const height = (locator: Locator) => async () => (await locator.boundingBox())?.height
 const feedItem = (page: Page, release: HydratedFeedItem) =>
     page.getByRole('article', { name: release.data.releaseName })
+/** How much taller one feed item is than another; `undefined` until both have a box. */
+const heightDifference = (page: Page, release: HydratedFeedItem, other: HydratedFeedItem) => async () => {
+    const [releaseHeight, otherHeight] = await Promise.all([
+        height(feedItem(page, release))(),
+        height(feedItem(page, other))(),
+    ])
+    return releaseHeight === undefined || otherHeight === undefined ? undefined : releaseHeight - otherHeight
+}
 
 test.describe('release feed band bio', () => {
     test('cuts a long bio to a few lines and shows the rest on "more"', async ({ page }) => {
@@ -94,10 +102,8 @@ test.describe('release feed band bio', () => {
         const release = releaseWithBio(longBio)
         const twin = withoutBand(release)
         await openFeed(page, [release, twin])
-        await expect.poll(height(feedItem(page, twin))).toBeGreaterThan(0)
-        const twinHeight = await height(feedItem(page, twin))()
 
-        await expect.poll(height(feedItem(page, release))).toBe(twinHeight)
+        await expect.poll(heightDifference(page, release, twin)).toBe(0)
 
         await moreButton(page).click()
         const lastLabelLink = page.getByRole('link', { name: 'SoundCloud' })
@@ -106,6 +112,6 @@ test.describe('release feed band bio', () => {
         await lastLabelLink.scrollIntoViewIfNeeded()
 
         await expect(lastLabelLink).toBeInViewport()
-        await expect.poll(height(feedItem(page, release))).toBe(twinHeight)
+        await expect.poll(heightDifference(page, release, twin)).toBe(0)
     })
 })
