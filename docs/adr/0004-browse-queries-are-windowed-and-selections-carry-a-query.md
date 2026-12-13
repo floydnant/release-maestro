@@ -69,8 +69,8 @@ anything enforces a limit — nothing in the types bounds `included`, `excluded`
   array as long as the result set to size its scrollbar, which is the one thing this decision exists
   to prevent — a 500k-entry array in the renderer costs the same whether the entries are rows or
   placeholders. Instead a spacer gives the scrollbar its range and the loaded window is translated into place.
-  Songs have a fixed 40px height. Grouped album lists add a fixed 24px heading only at each disc
-  boundary, so the spacer is `total × 40 + groupCount × 24`. Row positions include the preceding
+  Songs have a fixed 40px height. Grouped album lists add a fixed 40px heading only at each disc
+  boundary, so the spacer is `total × 40 + groupCount × 40`. Row positions include the preceding
   headings. Group boundaries remain separate from song indexes. When the number
   of sections exceeds the window limit, each response carries a bounded slice of headings, its
   offset and the total heading count. Scrolling uses those counts to place the loaded rows.

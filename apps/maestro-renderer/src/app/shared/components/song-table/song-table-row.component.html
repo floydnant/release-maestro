@@ -13,7 +13,7 @@
          a role to hang one on, so assistive tech reads "No track number" where a sighted
          reader sees the dash, and the cell's text stays the one glyph. -->
     <span
-        class="song-table__track-number | shrink-0 truncate py-0.5 text-center text-content-secondary tabular-nums"
+        class="song-table__track-number | shrink-0 truncate py-0.5 pl-4 text-content-secondary tabular-nums"
         role="gridcell"
         [attr.aria-label]="row().trackNumber == null ? 'No track number' : null"
         [style.width.px]="widths.trackNumber"
@@ -29,7 +29,7 @@
 @if (shown().has('cover')) {
     <span
         class="song-table__cover | shrink-0 self-stretch py-0.5"
-        [class.pl-6]="!numbered"
+        [class.pl-4]="!numbered"
         role="gridcell"
         [style.width.px]="numbered ? widths.cover.afterTrackNumber : widths.cover.leading"
     >

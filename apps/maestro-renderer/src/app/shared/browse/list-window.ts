@@ -2,7 +2,7 @@ import type { BrowseWindow } from '@release-maestro/core'
 
 /** Geometry shared by windowed lists. Group starts are sorted song indexes, not extra rows. */
 export const LIST_ROW_HEIGHT = 40
-export const LIST_GROUP_HEADER_HEIGHT = 24
+export const LIST_GROUP_HEADER_HEIGHT = 40
 const OVERSCAN_ROWS = 20
 
 /** A group header consumes space only at its boundary. Memory stays proportional to groups. */

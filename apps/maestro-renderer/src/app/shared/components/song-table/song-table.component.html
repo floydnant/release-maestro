@@ -27,7 +27,7 @@
                 field="trackNumber"
                 label="#"
                 sortLabel="track number"
-                align="center"
+                [inset]="true"
                 [sort]="sort()"
                 (sortChange)="sortChange.emit($event)"
             ></app-song-table-heading>
@@ -188,13 +188,17 @@
                     [attr.aria-label]="rowLabel(row, groupLabelAt(index))"
                 >
                     @if (groupAt().get(index); as group) {
+                        <!-- The label sits at the bottom of its band, so the space opens above
+                             a disc and the heading reads with the tracks it names. -->
                         <div
-                            class="song-table__group | flex h-6 w-full items-center gap-2 px-4 type-body-sm text-content-muted"
+                            class="song-table__group | flex h-10 w-full items-end px-4 pb-1"
                             role="presentation"
                         >
-                            <span class="type-label-md text-content-primary">{{ group.label }}</span>
-                            <span aria-hidden="true">•</span>
-                            <span>{{ group.summary }}</span>
+                            <span class="flex items-baseline gap-2 type-body-sm text-content-muted">
+                                <span class="type-label-md text-content-primary">{{ group.label }}</span>
+                                <span aria-hidden="true">•</span>
+                                <span>{{ group.summary }}</span>
+                            </span>
                         </div>
                     }
                     <div

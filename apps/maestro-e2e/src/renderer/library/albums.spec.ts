@@ -840,7 +840,19 @@ test.describe('the album detail page', () => {
         await expect(page.getByText('Disc 1')).toBeVisible()
         await expect(page.getByText('Disc 2')).toBeVisible()
         await expect(page.getByText('1/3 tracks')).toBeVisible()
-        await expect(page.getByRole('row', { name: 'Disc 2, 1/3 tracks, Third' })).toBeVisible()
+        const third = page.getByRole('row', { name: 'Disc 2, 1/3 tracks, Third' })
+        await expect(third).toBeVisible()
+
+        // Measure the text itself. The sort arrow can move the # within an otherwise aligned cell.
+        const textLeft = (element: Element) => {
+            const range = document.createRange()
+            range.selectNodeContents(element)
+            return Math.round(range.getBoundingClientRect().left)
+        }
+        const discLeft = await page.getByText('Disc 2', { exact: true }).evaluate(textLeft)
+        expect(await page.getByText('#', { exact: true }).evaluate(textLeft)).toBe(discLeft)
+        expect(await third.getByRole('gridcell').first().evaluate(textLeft)).toBe(discLeft)
+
         await page.getByText('Disc 2', { exact: true }).click()
         await expect(page.getByRole('status', { name: 'Selection', exact: true })).toHaveText(
             '0 of 3 tracks selected',
@@ -855,7 +867,7 @@ test.describe('the album detail page', () => {
                     }),
                 ),
             )
-            .toEqual([64, 40, 64])
+            .toEqual([80, 40, 80])
     })
 
     for (const firstResponse of ['detail', 'window']) {
@@ -1122,8 +1134,8 @@ test.describe('the album detail page', () => {
         )
         const table = page.getByRole('grid', { name: 'Tracks' })
         await expect(table).toBeVisible()
-        // Two 24px disc headings precede song 350.
-        const scrollTop = 350 * 40 + 48
+        // Two 40px disc headings precede song 350.
+        const scrollTop = 350 * 40 + 80
         await table.evaluate((element, top) => element.scrollTo({ top }), scrollTop)
         await expect(page.getByRole('row', { name: /Disc 2, Song 351/ })).toBeVisible()
         await expect(page.getByText('Disc 2', { exact: true })).toHaveCount(0)
