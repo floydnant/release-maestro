@@ -1,0 +1,112 @@
+// Covers the band bio beside a release: cut to a few lines with "more", and a label column that
+// scrolls instead of growing the feed item.
+import { expect, type Page, test } from '@playwright/test'
+import { HydratedFeedItem } from '@release-maestro/core'
+import { createHydratedRelease, createRendererScenario, scenarioBuilder } from '../scenario-harness'
+
+const longBio =
+    'Shore Lines is a small label for tape loops, field recordings and slow ambient music.<br><br>' +
+    'Since 2014, we have released patient, hand-dubbed tapes from coastal towns, recorded in ' +
+    'kitchens, boathouses and empty churches.<br><br>' +
+    'Every edition is limited, and every sleeve is printed by hand on recycled card.<br><br>' +
+    'Letters reach us at <a href="https://shorelines.example/contact" target="_blank" ' +
+    'rel="noopener noreferrer">our harbour office</a>.'
+
+const releaseWithBio = (bio: string): HydratedFeedItem => {
+    const base = createHydratedRelease()
+    if (!base.data.band) throw new Error('The release fixture has no band')
+    return createHydratedRelease({
+        id: 'release-with-bio',
+        data: {
+            ...base.data,
+            releaseName: 'Tidepool',
+            unsubscribeUrl: 'https://shorelines.example/unfollow',
+            band: {
+                ...base.data.band,
+                name: 'Shore Lines',
+                bio,
+                links: ['Website', 'Instagram', 'SoundCloud'].map(text => ({
+                    url: `https://shorelines.example/${text.toLowerCase()}`,
+                    text,
+                })),
+            },
+        },
+    })
+}
+
+/** The same release without band information: no label column to size the feed item. */
+const withoutBand = (release: HydratedFeedItem): HydratedFeedItem =>
+    createHydratedRelease({
+        id: 'release-without-band',
+        data: { ...release.data, releaseName: 'Driftwood', band: null },
+    })
+
+const openFeed = async (page: Page, releases: HydratedFeedItem[]) => {
+    await createRendererScenario(page, scenarioBuilder().feed(releases).build())
+    await expect(page.getByRole('link', { name: releases[0]?.data.releaseName })).toBeVisible()
+}
+
+const moreButton = (page: Page) => page.getByRole('button', { name: 'Read more about Shore Lines' })
+const bioParagraph = (page: Page) => page.getByText(/^Shore Lines is a small label/)
+const bioLink = (page: Page) => page.getByRole('link', { name: 'our harbour office' })
+
+const feedItemHeight = async (page: Page, releaseName: string) =>
+    (await page.getByRole('article', { name: releaseName }).boundingBox())?.height
+
+test.describe('release feed band bio', () => {
+    test('cuts a long bio to a few lines and shows the rest on "more"', async ({ page }) => {
+        await openFeed(page, [releaseWithBio(longBio)])
+        const cutHeight = (await bioParagraph(page).boundingBox())?.height ?? 0
+
+        await expect(moreButton(page)).toHaveText('more')
+        await expect(bioLink(page)).not.toBeInViewport()
+
+        await moreButton(page).click()
+
+        await expect(moreButton(page)).toHaveCount(0)
+        // "more" is gone, so focus continues in the text it revealed.
+        await expect(bioParagraph(page)).toBeFocused()
+        await expect
+            .poll(async () => (await bioParagraph(page).boundingBox())?.height)
+            .toBeGreaterThan(cutHeight)
+        await bioLink(page).scrollIntoViewIfNeeded()
+        await expect(bioLink(page)).toBeInViewport()
+    })
+
+    test('shows the whole bio when Tab reaches a link the cut hides', async ({ page }) => {
+        await openFeed(page, [releaseWithBio(longBio)])
+        await page.getByRole('link', { name: 'Following Shore Lines – unfollow' }).focus()
+
+        await page.keyboard.press('Tab')
+
+        await expect(bioLink(page)).toBeFocused()
+        await expect(moreButton(page)).toHaveCount(0)
+        await expect(bioLink(page)).toBeInViewport()
+    })
+
+    test('shows a short bio whole, without "more"', async ({ page }) => {
+        await openFeed(page, [releaseWithBio('Tapes from the coast.')])
+
+        await expect(page.getByText('Tapes from the coast.')).toBeVisible()
+        await expect(moreButton(page)).toHaveCount(0)
+    })
+
+    test('scrolls the label column instead of growing the feed item', async ({ page }) => {
+        const release = releaseWithBio(longBio)
+        const twin = withoutBand(release)
+        await openFeed(page, [release, twin])
+        const twinHeight = await feedItemHeight(page, twin.data.releaseName)
+        expect(twinHeight).toBeGreaterThan(0)
+
+        expect(await feedItemHeight(page, release.data.releaseName)).toBe(twinHeight)
+
+        await moreButton(page).click()
+        const lastLabelLink = page.getByRole('link', { name: 'SoundCloud' })
+        await expect(lastLabelLink).not.toBeInViewport()
+
+        await lastLabelLink.scrollIntoViewIfNeeded()
+
+        await expect(lastLabelLink).toBeInViewport()
+        expect(await feedItemHeight(page, release.data.releaseName)).toBe(twinHeight)
+    })
+})

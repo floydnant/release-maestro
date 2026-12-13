@@ -58,6 +58,7 @@ import {
     formatReleaseDate,
 } from '../../shared/utils/formatting.utils'
 import { settingsLink } from '../settings/settings-link'
+import { BandBioComponent } from './band-bio.component'
 import { FanAvatarStackComponent } from './fan-avatar-stack.component'
 import {
     FeedAction,
@@ -100,6 +101,7 @@ const getUserFacingErrorMessage = (error: unknown) => {
         IconComponent,
         RouterModule,
         HlmButtonImports,
+        BandBioComponent,
         FanAvatarStackComponent,
         ReleaseLoadStatusComponent,
         ReleaseLinksComponent,

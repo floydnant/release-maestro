@@ -302,3 +302,50 @@ describe('Bandcamp request pacing', () => {
         expect(fetchMock).toHaveBeenCalledTimes(3)
     })
 })
+
+describe('BandcampApiBackendService band bio', () => {
+    const tralbum = { current: { title: 'Tidepool', type: 'album', id: 7 }, trackinfo: [] }
+    const scrapeBio = async (bioMarkup: string, url: string) => {
+        jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+            new Response(`
+                <div data-tralbum='${JSON.stringify(tralbum)}'></div>
+                <div id="bio-container">
+                    <div id="band-name-location"><span class="title">Shore Lines</span></div>
+                    <p id="bio-text">${bioMarkup}</p>
+                </div>
+            `),
+        )
+        const release = await new BandcampApiBackendService(new BandcampHttpClient()).scrapeTralbumInfo(url)
+        return release.band?.bio
+    }
+
+    afterEach(() => jest.restoreAllMocks())
+
+    it('keeps the whole bio that Bandcamp hides behind its own "more"', async () => {
+        // Bandcamp's markup: the visible lead, the hidden rest, then the ellipsis and "more" control.
+        const bio = await scrapeBio(
+            `
+                Shore Lines is a small label for tape loops, field recordings and slow
+                <span class="peekaboo-text">ambient.<br><span class="lightweightBreak"></span><br>Since 2014, we have released patient music.</span>
+                <span class="peekaboo-link"><span class="peekaboo-ellipsis">...</span>&nbsp;<a>more</a></span>
+            `,
+            'https://shorelines.bandcamp.com/album/tidepool-long-bio',
+        )
+
+        expect(bio).toBe(
+            'Shore Lines is a small label for tape loops, field recordings and slow ambient.<br><br>' +
+                'Since 2014, we have released patient music.',
+        )
+    })
+
+    it('opens bio links outside the app at their full address', async () => {
+        const bio = await scrapeBio(
+            `Enquiries: <a href="/contact" rel="nofollow ugc" referrerpolicy="strict-origin-when-cross-origin">write to us</a>`,
+            'https://shorelines.bandcamp.com/album/tidepool-bio-link',
+        )
+
+        expect(bio).toBe(
+            'Enquiries: <a href="https://shorelines.bandcamp.com/contact" rel="noopener noreferrer" target="_blank">write to us</a>',
+        )
+    })
+})

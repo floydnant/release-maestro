@@ -353,9 +353,8 @@
                         </div>
 
                         @if (feedItem.data.band) {
-                            <div
-                                class="label-column | max-h-[calc(var(--max-feed-item-height)-var(--feed-item-padding-y))] wrap-nicely overflow-y-auto"
-                            >
+                            <!-- Sized out of the row: the other columns set the feed item's height and this one scrolls within it. -->
+                            <div class="label-column | wrap-nicely overflow-y-auto contain-size">
                                 @if (feedItem.data.band.imageUrl; as imageUrl) {
                                     <img
                                         class="label-image | shrink-0 rounded-md shadow-md"
@@ -395,11 +394,13 @@
                                         >
                                     </a>
                                 }
-                                <p
-                                    class="mt-2.5 type-body-sm leading-snug text-content-secondary select-text"
-                                >
-                                    {{ feedItem.data.band.bio }}
-                                </p>
+                                @if (feedItem.data.band.bio; as bio) {
+                                    <app-band-bio
+                                        class="mt-2.5"
+                                        [bio]="bio"
+                                        [bandName]="feedItem.data.band.name"
+                                    />
+                                }
 
                                 <ul class="label-links | mt-2.5 type-body-sm">
                                     @for (link of feedItem.data.band.links; track $index) {
