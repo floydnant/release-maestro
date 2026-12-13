@@ -1,6 +1,6 @@
 // Covers the band bio beside a release: cut to a few lines with "more", and a label column that
 // scrolls instead of growing the feed item.
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 import { HydratedFeedItem } from '@release-maestro/core'
 import { createHydratedRelease, createRendererScenario, scenarioBuilder } from '../scenario-harness'
 
@@ -50,15 +50,18 @@ const moreButton = (page: Page) => page.getByRole('button', { name: 'Read more a
 const bioParagraph = (page: Page) => page.getByText(/^Shore Lines is a small label/)
 const bioLink = (page: Page) => page.getByRole('link', { name: 'our harbour office' })
 
-const feedItemHeight = async (page: Page, releaseName: string) =>
-    (await page.getByRole('article', { name: releaseName }).boundingBox())?.height
+/** Polls a laid-out height; `undefined` until the element has a box. */
+const height = (locator: Locator) => async () => (await locator.boundingBox())?.height
+const feedItem = (page: Page, release: HydratedFeedItem) =>
+    page.getByRole('article', { name: release.data.releaseName })
 
 test.describe('release feed band bio', () => {
     test('cuts a long bio to a few lines and shows the rest on "more"', async ({ page }) => {
         await openFeed(page, [releaseWithBio(longBio)])
-        const cutHeight = (await bioParagraph(page).boundingBox())?.height ?? 0
-
         await expect(moreButton(page)).toHaveText('more')
+        const cutHeight = await height(bioParagraph(page))()
+        expect(cutHeight).toBeGreaterThan(0)
+
         await expect(bioLink(page)).not.toBeInViewport()
 
         await moreButton(page).click()
@@ -66,18 +69,14 @@ test.describe('release feed band bio', () => {
         await expect(moreButton(page)).toHaveCount(0)
         // "more" is gone, so focus continues in the text it revealed.
         await expect(bioParagraph(page)).toBeFocused()
-        await expect
-            .poll(async () => (await bioParagraph(page).boundingBox())?.height)
-            .toBeGreaterThan(cutHeight)
+        await expect.poll(height(bioParagraph(page))).toBeGreaterThan(cutHeight ?? Infinity)
         await bioLink(page).scrollIntoViewIfNeeded()
         await expect(bioLink(page)).toBeInViewport()
     })
 
     test('shows the whole bio when Tab reaches a link the cut hides', async ({ page }) => {
         await openFeed(page, [releaseWithBio(longBio)])
-        await page.getByRole('link', { name: 'Following Shore Lines – unfollow' }).focus()
-
-        await page.keyboard.press('Tab')
+        await page.getByRole('link', { name: 'Following Shore Lines – unfollow' }).press('Tab')
 
         await expect(bioLink(page)).toBeFocused()
         await expect(moreButton(page)).toHaveCount(0)
@@ -95,10 +94,10 @@ test.describe('release feed band bio', () => {
         const release = releaseWithBio(longBio)
         const twin = withoutBand(release)
         await openFeed(page, [release, twin])
-        const twinHeight = await feedItemHeight(page, twin.data.releaseName)
-        expect(twinHeight).toBeGreaterThan(0)
+        await expect.poll(height(feedItem(page, twin))).toBeGreaterThan(0)
+        const twinHeight = await height(feedItem(page, twin))()
 
-        expect(await feedItemHeight(page, release.data.releaseName)).toBe(twinHeight)
+        await expect.poll(height(feedItem(page, release))).toBe(twinHeight)
 
         await moreButton(page).click()
         const lastLabelLink = page.getByRole('link', { name: 'SoundCloud' })
@@ -107,6 +106,6 @@ test.describe('release feed band bio', () => {
         await lastLabelLink.scrollIntoViewIfNeeded()
 
         await expect(lastLabelLink).toBeInViewport()
-        expect(await feedItemHeight(page, release.data.releaseName)).toBe(twinHeight)
+        await expect.poll(height(feedItem(page, release))).toBe(twinHeight)
     })
 })

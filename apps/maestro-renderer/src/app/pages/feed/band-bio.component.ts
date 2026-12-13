@@ -26,7 +26,7 @@ import { HlmButton } from '@spartan-ng/helm/button'
              to a link it hides shows the whole bio. -->
         <p
             #text
-            class="band-bio | text-content-secondary outline-none select-text"
+            class="band-bio | rounded-sm text-content-secondary outline-none select-text focus-visible:ring-2 focus-visible:ring-border-focus"
             [class.line-clamp-4]="!expanded()"
             [attr.tabindex]="expanded() ? -1 : null"
             [innerHTML]="bio()"
