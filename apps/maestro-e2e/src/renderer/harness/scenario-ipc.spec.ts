@@ -108,7 +108,8 @@ test.describe('renderer scenario preload API', () => {
         const seen: (string[] | undefined)[] = []
         const release = createHydratedRelease()
         release.data.links = new Array<HydratedFeedItem['data']['links'][number]>(4)
-        release.data.links[3] = { title: 'Artist', url: 'https://example.test/artist', favicon: undefined }
+        release.data.links[3] = 'https://example.test/artist'
+        release.data.imageUrl = undefined
         const scenario = scenarioBuilder()
             .handler(
                 'load-feed',
@@ -130,8 +131,8 @@ test.describe('renderer scenario preload API', () => {
                 emailDate: data.emailReceivedAt instanceof Date ? data.emailReceivedAt.toISOString() : null,
                 linksLength: data.links.length,
                 linkKeys: Object.keys(data.links),
-                ownsFavicon: Object.hasOwn(data.links[3] ?? {}, 'favicon'),
-                faviconIsUndefined: data.links[3]?.favicon === undefined,
+                ownsImageUrl: Object.hasOwn(data, 'imageUrl'),
+                imageUrlIsUndefined: data.imageUrl === undefined,
             }
         })
 
@@ -142,8 +143,8 @@ test.describe('renderer scenario preload API', () => {
             emailDate: release.data.emailReceivedAt.toISOString(),
             linksLength: 4,
             linkKeys: ['3'],
-            ownsFavicon: true,
-            faviconIsUndefined: true,
+            ownsImageUrl: true,
+            imageUrlIsUndefined: true,
         })
     })
 
