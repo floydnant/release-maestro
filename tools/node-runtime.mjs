@@ -1,13 +1,13 @@
 import { errorMessage } from './security/errors.mjs'
 import { compareVersions, isStableVersion } from './security/remediation.mjs'
 
-const minimumFloors = ['22.23.4', '24.22.1']
-const rangeError =
-    'engines.node must require Node 22.23.4–22.x or Node 24.22.1–24.x, allowing newer floors within these majors'
+const minimumFloors = ['22.23.4', '24.22.1', '26.15.0']
 
 /** @param {string[]} floors */
 export const formatNodeRange = floors =>
     floors.map(version => `>= ${version} < ${Number(version.split('.')[0]) + 1}`).join(' || ')
+
+const rangeError = `engines.node must use ${formatNodeRange(minimumFloors)}, allowing newer floors within these majors`
 
 // Keep the major-line policy, but let the security bot raise its patch/minor floors without editing code.
 /** @param {unknown} range */
