@@ -112,8 +112,8 @@ when changing or removing an override.
   API and preserves the extraction filter and checksum verification. Remove the patch when upstream
   node-gyp supports the installed tar API and the [download test](../tools/node-gyp-tar.test.mjs)
   passes without the patch. The test checks header extraction and rejection of bad checksums.
-- **css-what.** The overrides address GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff.
-  They cross a major version boundary for Cheerio's selector engine. Check both Cheerio and
+- **css-what.** The override addresses GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff.
+  It crosses a major version boundary for Cheerio's selector engine. Check both Cheerio and
   Beasties when changing them.
 
 ### Exceptions and patch-bound allowances
