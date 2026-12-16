@@ -1,3 +1,4 @@
+import undici, { Response } from 'undici'
 import { BandcampHttpClient } from '../bandcamp/bandcamp-http.client'
 import { WebScrapingService } from './web-scraping.service'
 
@@ -7,7 +8,7 @@ describe('WebScrapingService Bandcamp previews', () => {
     it.each(['https://artist.bandcamp.com/album/release', 'https://artist.example/album/release'])(
         'loads the title and favicon for an uncached link: %s',
         async url => {
-            const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+            const fetchMock = jest.spyOn(undici, 'fetch').mockResolvedValue(
                 new Response(`
                 <title>Release | Artist</title>
                 <link rel="icon" href="https://f4.bcbits.com/img/favicon/favicon-32x32.png">
@@ -32,7 +33,7 @@ describe('WebScrapingService Bandcamp previews', () => {
         ['javascript:alert(1)', 'https://artist.bandcamp.com/favicon.ico'],
     ])('resolves a favicon URL against the fetched page: %s', async (favicon, expected) => {
         const url = 'https://artist.bandcamp.com/album/release'
-        jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+        jest.spyOn(undici, 'fetch').mockResolvedValue(
             new Response(`<title>Release</title><link rel="icon" href="${favicon}">`),
         )
         const http = new BandcampHttpClient()
@@ -46,9 +47,7 @@ describe('WebScrapingService Bandcamp previews', () => {
 
     it('shares simultaneous lookups and reuses parsed metadata until it expires', async () => {
         const now = jest.spyOn(Date, 'now').mockReturnValue(0)
-        const fetchMock = jest
-            .spyOn(globalThis, 'fetch')
-            .mockResolvedValue(new Response('<title>Artist</title>'))
+        const fetchMock = jest.spyOn(undici, 'fetch').mockResolvedValue(new Response('<title>Artist</title>'))
         const service = new WebScrapingService(new BandcampHttpClient())
         const url = 'https://artist.example/music'
         const first = service.getLinkMetaData(url)
@@ -68,7 +67,7 @@ describe('WebScrapingService Bandcamp previews', () => {
 
     it('does not cache failed lookups', async () => {
         const fetchMock = jest
-            .spyOn(globalThis, 'fetch')
+            .spyOn(undici, 'fetch')
             .mockRejectedValueOnce(new Error('Offline'))
             .mockResolvedValueOnce(new Response('<title>Recovered</title>'))
         const service = new WebScrapingService(new BandcampHttpClient())
@@ -81,7 +80,7 @@ describe('WebScrapingService Bandcamp previews', () => {
 
     it('evicts old metadata while retaining recently used previews', async () => {
         const fetchMock = jest
-            .spyOn(globalThis, 'fetch')
+            .spyOn(undici, 'fetch')
             .mockImplementation(async () => new Response('<title>Artist</title>'))
         const service = new WebScrapingService(new BandcampHttpClient())
         const urls = Array.from({ length: 501 }, (_, index) => `https://artist.example/${index}`)

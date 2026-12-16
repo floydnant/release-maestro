@@ -1,3 +1,4 @@
+import undici, { Response } from 'undici'
 import { defer, lastValueFrom, of, Subject, tap, toArray } from 'rxjs'
 import { fromPartial } from '@total-typescript/shoehorn'
 import {
@@ -117,7 +118,7 @@ describe('FeedBackendService email import', () => {
             const albumUrl = 'https://test.bandcamp.com/album/first'
             const trackUrl = 'https://test.bandcamp.com/track/first-track'
             const customOrigin = 'https://label.example.com'
-            const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+            const fetchMock = jest.spyOn(undici, 'fetch').mockImplementation(async input => {
                 const url = new URL(String(input))
                 if (url.hostname === 'test.bandcamp.com')
                     return new Response(null, {
@@ -197,7 +198,7 @@ describe('FeedBackendService email import', () => {
             const album = 'https://test.bandcamp.com/album/first'
             const track = 'https://test.bandcamp.com/track/second'
             const target = expectedIndex === null ? album : track
-            const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+            const fetchMock = jest.spyOn(undici, 'fetch').mockImplementation(async input => {
                 if (String(input) === custom)
                     return new Response(null, { status: 302, headers: { Location: target } })
                 const data = {
@@ -250,7 +251,7 @@ describe('FeedBackendService email import', () => {
         const custom = 'https://label.example/album/alias'
         const target = fansBoughtMusicFeedItem.data.tralbumUrl
         const fetchMock = jest
-            .spyOn(globalThis, 'fetch')
+            .spyOn(undici, 'fetch')
             .mockImplementation(async input =>
                 String(input) === custom
                     ? new Response(null, { status: 302, headers: { Location: target } })
@@ -286,7 +287,7 @@ describe('FeedBackendService email import', () => {
     })
 
     it('counts a viewed release that a newer announcement brings back as newly imported', async () => {
-        jest.useFakeTimers({ now: new Date('2026-10-02T10:00:00Z') })
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask'], now: new Date('2026-10-02T10:00:00Z') })
         try {
             const albumUrl = 'https://test.bandcamp.com/album/resurfaced'
             const importEmails = async (...emails: EmailImportStreamPacket[]) => {
@@ -1056,7 +1057,7 @@ describe('FeedBackendService email import', () => {
     })
 
     it('deduplicates fan purchases on reimport and against new-release notifications', async () => {
-        jest.useFakeTimers({ now: new Date('2026-10-02T10:00:00Z') })
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask'], now: new Date('2026-10-02T10:00:00Z') })
         try {
             const { updates } = await runImport()
             emails$.next({ current: 1, total: 2, email: newReleaseEmail })
@@ -1155,8 +1156,8 @@ describe('FeedBackendService email import', () => {
     })
 
     it('reserves foreground capacity before the database read and releases it after an empty page', async () => {
-        jest.useFakeTimers()
-        const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('OK'))
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask'] })
+        const fetchMock = jest.spyOn(undici, 'fetch').mockImplementation(async () => new Response('OK'))
         let finishRead: (items: []) => void = () => {}
         jest.spyOn(feedRepository, 'listFeedItems').mockImplementationOnce(
             () => new Promise(resolve => (finishRead = resolve)),
@@ -1187,13 +1188,13 @@ describe('FeedBackendService email import', () => {
     })
 
     it('hydrates a cold feed page concurrently without waiting for link previews', async () => {
-        jest.useFakeTimers()
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask'] })
         const html = `<title>Preview</title><div data-tralbum='${JSON.stringify({
             current: { title: 'Album', type: 'album', id: 1 },
             trackinfo: [],
         })}'></div>`
         const fetchMock = jest
-            .spyOn(globalThis, 'fetch')
+            .spyOn(undici, 'fetch')
             .mockImplementation(
                 () => new Promise(resolve => setTimeout(() => resolve(new Response(html)), 100)),
             )

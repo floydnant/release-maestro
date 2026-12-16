@@ -1,3 +1,4 @@
+import { Response } from 'undici'
 import { BandcampRequestGate } from './bandcamp-request-gate'
 import { BandcampRequestJournal } from './bandcamp-request-journal'
 
