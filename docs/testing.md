@@ -30,6 +30,11 @@ executable, prepared by its packaging dependency. Renderer E2E needs no Electron
 Both application E2E layers live in `apps/maestro-e2e/`. Do not use renderer E2E for routing smoke tests or happy
 paths that need real IPC, files, database state, or the sidecar.
 
+For live UI inspection, screenshots, or manual reproduction, use
+[`inspect-running-app`](../.agents/skills/inspect-running-app/SKILL.md) to attach to the
+Electron window before writing a throwaway spec. A browser opened directly on the renderer
+URL lacks both Electron IPC and the test harness's mock.
+
 ### Renderer scenario harness
 
 `apps/maestro-e2e/src/renderer/scenario-harness.ts` installs a browser-side Electron IPC fake before
@@ -133,11 +138,6 @@ Windows, and Linux, and CI runs the production suite on all three. E2E windows r
 unfocused by default, so a screenshot of a test run never steals focus; set
 `RELEASE_MAESTRO_E2E_BACKGROUND=0` to activate the window while debugging.
 
-To inspect the development app rather than a test run, attach to the worktree-specific debug ports
-that `make dev` opens. `make dev-status` prints them.
-The [`inspect-running-app`](../.agents/skills/inspect-running-app/SKILL.md) skill owns that
-workflow. Reach for it before you write a throwaway spec to look at something.
-
 Electron creates its browser context outside Playwright Test's managed browser fixtures, so
 `launch-release-maestro.ts` starts context tracing explicitly and attaches the archive when the app
 closes. The trace includes timeline screenshots, DOM snapshots, network activity, and sources. A test
@@ -223,12 +223,11 @@ Electron E2E must isolate filesystem inputs and app state:
   cannot leak between tests.
 - Keep full-app tests broad but few.
 
-The Electron and renderer suites obtain transient port bundles from the same instance manager as
-development. They release those bundles after Playwright exits and the transient renderer port is
-free, including in CI. Electron E2E
-and renderer E2E claim different mutable resources and can still run together. Electron E2E conflicts
-with a live development stack because both rebuild the Electron development output. If a run is
-rejected, `make dev-list` names the workflow holder and `make dev-log` shows the orchestration event.
+The development Electron and renderer suites obtain transient port bundles from the same instance
+manager as development. They release those bundles after Playwright exits and the transient renderer
+port is free, including in CI. Both suites can run alongside each other and `make dev` in the same
+worktree. See [lifecycle and claims](dev-instances.md#lifecycle-and-claims) for conflicts.
+If a run is rejected, `make dev-list` names the workflow holder and `make dev-log` shows the event.
 Use `make dev-status` for this worktree's development allocation. Set `JSON=1` on
 `make dev-log` for JSONL output.
 
