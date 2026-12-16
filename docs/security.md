@@ -14,6 +14,16 @@ Electron bundles its own Node.js runtime. Updating the development pin leaves th
 unchanged. Check the [bundled runtime inventory](#bundled-runtimes-and-advisory-coverage)
 and verify which code Electron built before deciding whether an advisory applies.
 
+Bandcamp hydration and link previews import `fetch` and create their connection dispatcher from the
+exact Undici dependency in [`package.json`](../package.json), rather than Electron's built-in client
+or a shared dispatcher that it initialized. Electron's
+[Node source pin](https://github.com/electron/electron/blob/v45.7.0/DEPS) includes Undici 7.30.2,
+which is affected by [CVE-2026-141997](https://github.com/nodejs/undici/security/advisories/GHSA-h5rf-4xrf-76mc):
+a server can terminate the client process by closing a connection while the response parser is
+paused. The installed client includes the upstream fix. This protects these HTTP requests; it
+does not patch Electron's embedded Node, other Node APIs, or Chromium. Reconsider the direct
+dependency when Electron includes the fixes and the HTTP integration tests pass with its client.
+
 For example, consider the [Brotli decoder vulnerability CVE-2026-111497](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases).
 Electron 45.0.0 reports Node 24.22.0, but its
 [Node build patch](https://github.com/electron/electron/blob/v45.0.0/patches/node/build_add_gn_build_files.patch)
