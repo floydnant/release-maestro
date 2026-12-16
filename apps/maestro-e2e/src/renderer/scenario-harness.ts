@@ -6,12 +6,17 @@ import {
     AlbumWindowResult,
     AppSettings,
     BandcampFan,
+    type DesktopApi,
+    desktopRequests,
+    desktopDebugRequests,
+    desktopCommands,
+    desktopSubscriptions,
     FeedLoadError,
     HydratedFeedItem,
-    MainIpcContract,
+    type IpcOperationOfKind,
+    mergeSettingsPatch,
     QueryAlbumsRequest,
     QuerySongsRequest,
-    RendererIpcContract,
     SongFilterDescription,
     SongRow,
     SongWindowResult,
@@ -21,13 +26,13 @@ import {
     coverArtDataUrl,
     coverArtSvg,
     FIXTURE_COVER_ROOT,
-    fixtureCoverPath,
+    fixtureCoverUrl,
     installFixtureCoverArt,
 } from '../fixtures/cover-art.fixture'
 import { createScenarioRuntime } from './scenario-runtime'
 
-type MainIpcChannel = keyof MainIpcContract & string
-type RendererIpcChannel = keyof RendererIpcContract & string
+type MainIpcChannel = IpcOperationOfKind<'request' | 'command'>['channel']
+type RendererIpcChannel = IpcOperationOfKind<'event'>['channel']
 
 type IpcPayload = unknown
 type ScenarioSerializedValue = string
@@ -93,11 +98,7 @@ type ScenarioState = {
 
 declare global {
     interface Window {
-        process?: {
-            type?: string
-            platform?: string
-        }
-        require?: (moduleName: string) => unknown
+        maestro: DesktopApi
         /**
          * Bridge to a responder running in Node. Installed by `respond()` via
          * `page.exposeFunction`, which is what lets a scenario answer with real code
@@ -396,9 +397,8 @@ export const createSongRow = (overrides: Partial<SongRow> = {}): SongRow => {
         path: '/scenario/music/dawn.mp3',
         present: true,
         title: 'Dawn',
-        // No cover path by default: a `file://` src would 404 in a browser scenario,
-        // and the fallback placeholder is what most rows render anyway.
-        coverPath: null,
+        // Rows without artwork use the renderer placeholder.
+        coverUrl: null,
         artistText,
         artistCredit: artistText ? [{ artistId: 'artist-1', creditedAs: artistText, joinPhrase: '' }] : [],
         albumId: 'album-1',
@@ -420,10 +420,10 @@ export const createSongRow = (overrides: Partial<SongRow> = {}): SongRow => {
 
 /** A handful of rows that disagree on every sortable column. */
 export const createSongRows = (): SongRow[] => [
-    createSongRow({ coverPath: fixtureCoverPath('daybreak') }),
+    createSongRow({ coverUrl: fixtureCoverUrl('daybreak') }),
     createSongRow({
         id: 'song-2',
-        coverPath: fixtureCoverPath('afterglow'),
+        coverUrl: fixtureCoverUrl('afterglow'),
         path: '/scenario/music/dusk.mp3',
         title: 'Dusk',
         artistText: 'Night Cartel',
@@ -464,13 +464,13 @@ export const createSongRows = (): SongRow[] => [
 ]
 
 /**
- * One album tile, with stand-in cover art (see `cover-art.fixture`). Pass `coverPath: null`
+ * One album tile, with stand-in cover art (see `cover-art.fixture`). Pass `coverUrl: null`
  * for the placeholder tile.
  */
 export const createAlbumRow = (overrides: Partial<AlbumRow> = {}): AlbumRow => ({
     id: 'album-1',
     title: 'Daybreak',
-    coverPath: fixtureCoverPath('daybreak'),
+    coverUrl: fixtureCoverUrl('daybreak'),
     albumArtistText: 'Aurora Fields',
     albumArtists: [{ id: 'artist-1', name: 'Aurora Fields' }],
     year: 2019,
@@ -492,13 +492,13 @@ export const createAlbumRows = (): AlbumRow[] => [
         recordLabelId: 'label-2',
         recordLabelText: 'Hardwire',
         songCount: 12,
-        coverPath: fixtureCoverPath('afterglow'),
+        coverUrl: fixtureCoverUrl('afterglow'),
     }),
     createAlbumRow({
         id: 'album-3',
         // Everything absent that can be, which is the row the tile's fallbacks are for.
         title: 'Untitled Tape',
-        coverPath: null,
+        coverUrl: null,
         albumArtistText: null,
         albumArtists: [],
         year: null,
@@ -511,7 +511,7 @@ export const createAlbumRows = (): AlbumRow[] => [
 export const createAlbumDetail = (overrides: Partial<AlbumDetail> = {}): AlbumDetail => ({
     id: 'album-1',
     title: 'Daybreak',
-    coverPath: fixtureCoverPath('daybreak'),
+    coverUrl: fixtureCoverUrl('daybreak'),
     albumArtistText: 'Aurora Fields',
     albumArtists: [{ id: 'artist-1', name: 'Aurora Fields' }],
     year: 2019,
@@ -796,8 +796,18 @@ export const createRendererScenario = async (
     scenario: RendererScenario,
     path = '/feed',
 ): Promise<RendererScenarioController> => {
-    const initializeScenario = (createRuntime: typeof createScenarioRuntime, scenario: string) => {
-        type Listener = (event: unknown, payload?: unknown) => void
+    const initializeScenario = (
+        createRuntime: typeof createScenarioRuntime,
+        mergePatch: typeof mergeSettingsPatch,
+        scenario: string,
+        channels: {
+            requests: typeof desktopRequests
+            debugRequests: typeof desktopDebugRequests
+            commands: typeof desktopCommands
+            subscriptions: typeof desktopSubscriptions
+        },
+    ) => {
+        type Listener = (payload: unknown) => void
         const {
             serializeScenarioValue,
             parseScenarioValue,
@@ -830,71 +840,83 @@ export const createRendererScenario = async (
             settle(pending)
         }
 
-        const ipcRenderer = {
-            invoke(channel: string, payload?: unknown) {
-                const call = { id: state.nextCallId++, channel, payload }
-                state.calls.push(call)
+        const invoke = (channel: string, payload?: unknown): Promise<unknown> => {
+            const call = { id: state.nextCallId++, channel, payload }
+            state.calls.push(call)
 
-                const behavior = nextBehavior(state.handlers, channel)
-                if (behavior.kind === 'resolve') {
-                    return Promise.resolve(behavior.value)
+            const behavior = nextBehavior(state.handlers, channel)
+            if (behavior.kind === 'resolve') {
+                return Promise.resolve(behavior.value)
+            }
+            if (behavior.kind === 'set-settings') {
+                state.settings = payload as AppSettings
+                return Promise.resolve(state.settings)
+            }
+            if (behavior.kind === 'patch-settings') {
+                state.settings = mergePatch(state.settings, payload as Partial<AppSettings>)
+                return Promise.resolve(state.settings)
+            }
+            if (behavior.kind === 'reject') {
+                const error = new Error(behavior.message)
+                if (behavior.userFacingMessage) {
+                    Object.assign(error, { userFacingMessage: behavior.userFacingMessage })
                 }
-                if (behavior.kind === 'set-settings') {
-                    state.settings = payload as AppSettings
-                    return Promise.resolve(state.settings)
-                }
-                if (behavior.kind === 'patch-settings') {
-                    state.settings = { ...state.settings, ...(payload as Partial<AppSettings>) }
-                    return Promise.resolve(state.settings)
-                }
-                if (behavior.kind === 'reject') {
-                    const error = new Error(behavior.message)
-                    if (behavior.userFacingMessage) {
-                        Object.assign(error, { userFacingMessage: behavior.userFacingMessage })
-                    }
-                    return Promise.reject(error)
-                }
-                if (behavior.kind === 'respond') {
-                    return window
-                        .__maestroRespond(behavior.responder, serializeScenarioValue(payload))
-                        .then(parseScenarioValue)
-                }
+                return Promise.reject(error)
+            }
+            if (behavior.kind === 'respond') {
+                return window
+                    .__maestroRespond(behavior.responder, serializeScenarioValue(payload))
+                    .then(parseScenarioValue)
+            }
 
-                return new Promise((resolve, reject) => {
-                    const pendingCall = { callId: call.id, channel, resolve, reject }
-                    state.pending[channel] = [...(state.pending[channel] ?? []), pendingCall]
-                })
-            },
-            send(channel: string, payload?: unknown) {
-                state.calls.push({ id: state.nextCallId++, channel, payload })
-            },
-            on(channel: string, listener: Listener) {
-                listeners.set(channel, listeners.get(channel) ?? new Set())
-                listeners.get(channel)?.add(listener)
-                return ipcRenderer
-            },
-            off(channel: string, listener: Listener) {
-                listeners.get(channel)?.delete(listener)
-                return ipcRenderer
-            },
-            once(channel: string, listener: Listener) {
-                const onceListener: Listener = (event, payload) => {
-                    ipcRenderer.off(channel, onceListener)
-                    listener(event, payload)
-                }
-                return ipcRenderer.on(channel, onceListener)
-            },
+            return new Promise((resolve, reject) => {
+                const pendingCall = { callId: call.id, channel, resolve, reject }
+                state.pending[channel] = [...(state.pending[channel] ?? []), pendingCall]
+            })
         }
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ;(window as any).process = { type: 'renderer', platform: 'darwin' }
-        const originalRequire = window.require
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ;(window as any).require = (moduleName: string) => {
-            if (moduleName === 'electron') return { ipcRenderer }
-            if (originalRequire) return originalRequire(moduleName)
-            throw new Error(`Renderer scenario did not mock window.require("${moduleName}")`)
+        const subscribe = (channel: string, listener: Listener) => {
+            const subscribers = listeners.get(channel) ?? new Set<Listener>()
+            const handler: Listener = payload => listener(payload)
+            listeners.set(channel, subscribers)
+            subscribers.add(handler)
+            return () => {
+                subscribers.delete(handler)
+            }
         }
+
+        Object.assign(window, {
+            maestro: {
+                ...Object.fromEntries(
+                    Object.entries(channels.requests).map(([name, channel]) => [
+                        name,
+                        (payload?: unknown) => invoke(channel, payload),
+                    ]),
+                ),
+                ...Object.fromEntries(
+                    Object.entries(channels.commands).map(([name, channel]) => [
+                        name,
+                        () => {
+                            state.calls.push({ id: state.nextCallId++, channel, payload: undefined })
+                        },
+                    ]),
+                ),
+                ...Object.fromEntries(
+                    Object.entries(channels.subscriptions).map(([name, channel]) => [
+                        name,
+                        (listener: Listener) => subscribe(channel, listener),
+                    ]),
+                ),
+                platform: 'darwin',
+                getPathForFile: () => null,
+                debug: Object.fromEntries(
+                    Object.entries(channels.debugRequests).map(([name, channel]) => [
+                        name,
+                        (payload?: unknown) => invoke(channel, payload),
+                    ]),
+                ),
+            },
+        })
         window.__maestroScenario = {
             calls: channel => state.calls.filter(call => !channel || call.channel === channel),
             lastCall: channel => state.calls.filter(call => call.channel === channel).at(-1),
@@ -915,7 +937,7 @@ export const createRendererScenario = async (
             },
             emit: (channel, payload) => {
                 for (const listener of listeners.get(channel) ?? []) {
-                    listener({}, payload)
+                    listener(payload)
                 }
             },
             deserialize: parseScenarioValue,
@@ -926,8 +948,14 @@ export const createRendererScenario = async (
 
     // Init scripts cannot capture module imports. Pass the self-contained factory's
     // source alongside the installer so the browser uses the helpers Jest exercises.
+    const channels = {
+        requests: desktopRequests,
+        debugRequests: desktopDebugRequests,
+        commands: desktopCommands,
+        subscriptions: desktopSubscriptions,
+    }
     await page.addInitScript({
-        content: `(${initializeScenario.toString()})(${createScenarioRuntime.toString()}, ${JSON.stringify(serializeScenarioValue(scenario))})`,
+        content: `(${initializeScenario.toString()})(${createScenarioRuntime.toString()}, ${mergeSettingsPatch.toString()}, ${JSON.stringify(serializeScenarioValue(scenario))}, ${JSON.stringify(channels)})`,
     })
     await page.addInitScript({
         content: `(${installFixtureCoverArt.toString()})(${coverArtSvg.toString()}, ${JSON.stringify(FIXTURE_COVER_ROOT)})`,

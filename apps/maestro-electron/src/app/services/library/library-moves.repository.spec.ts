@@ -1,3 +1,4 @@
+import { coverArtUrl } from '../../cover-art-url'
 import { newPrescanFactFixture } from '../../../test/fixtures/prescan-fact.fixture'
 import { LibraryBrowseRepository } from './library-browse.repository'
 import { PrescanFileFact, SongMetadata } from '@release-maestro/core'
@@ -790,14 +791,14 @@ describe('moved songs', () => {
         expect(
             new LibraryBrowseRepository(database.client).getAlbumDetail(
                 database.db.select().from(albumsTable).get()?.id ?? '',
-            )?.coverPath,
-        ).toBe('/aaa.jpg')
+            )?.coverUrl,
+        ).toBe(coverArtUrl('/aaa.jpg'))
         await finish(next)
         expect(
             new LibraryBrowseRepository(database.client).getAlbumDetail(
                 database.db.select().from(albumsTable).get()?.id ?? '',
-            )?.coverPath,
-        ).toBe('/zzz.jpg')
+            )?.coverUrl,
+        ).toBe(coverArtUrl('/zzz.jpg'))
     })
 
     it('removes an empty old album when a moved file gets a new album from the extractor', async () => {

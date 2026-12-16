@@ -6,7 +6,6 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 import { RouterLink } from '@angular/router'
 import type { AlbumDetail } from '@release-maestro/core'
 import { IconComponent } from '../../shared/components/icon/icon.component'
-import { fileUrl } from '../../shared/utils/file-url.util'
 import { formatTotalDuration, formatTrackCount } from '../../shared/utils/formatting.utils'
 
 /**
@@ -41,8 +40,6 @@ export class AlbumDetailHeaderComponent {
      */
     songCount = input.required<number>()
     protected songCountText = computed(() => formatTrackCount(this.songCount(), this.album().trackTotal))
-
-    protected readonly fileUrl = fileUrl
 
     /**
      * The album's running time, in words rather than as a timecode — this is a sum, and

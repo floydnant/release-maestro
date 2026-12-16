@@ -7,7 +7,6 @@ const mainWindow = {
     once: jest.fn(),
     setMenu: jest.fn(),
     webContents: {
-        getURL: jest.fn(() => 'http://localhost:4200'),
         on: onWebContents,
         setWindowOpenHandler,
     },
@@ -15,6 +14,7 @@ const mainWindow = {
 const BrowserWindow = jest.fn(() => mainWindow)
 
 jest.mock('electron', () => ({
+    app: { isPackaged: false },
     BrowserWindow,
     screen: {
         getPrimaryDisplay: () => ({ workAreaSize: { height: 800, width: 1200 } }),
@@ -27,6 +27,7 @@ jest.mock('../environments/environment', () => ({
 }))
 
 import App from './app'
+import { rendererAppPort } from './constants'
 
 describe('App main window', () => {
     beforeEach(() => {
@@ -75,7 +76,7 @@ describe('App main window', () => {
             ([eventName]) => eventName === 'will-navigate',
         )![1]
         const event = { preventDefault: jest.fn() }
-        handleNavigation(event, 'http://localhost:4200/feed')
+        handleNavigation(event, `http://localhost:${rendererAppPort}/feed`)
 
         expect(event.preventDefault).not.toHaveBeenCalled()
         expect(openExternal).not.toHaveBeenCalled()

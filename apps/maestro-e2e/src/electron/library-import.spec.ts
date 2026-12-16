@@ -3,6 +3,7 @@ import { ElectronApplication, Page } from 'playwright'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { buildTaggedLibrary, cleanupTaggedLibraries } from '../fixtures/tagged-library.fixture'
+import { coverArtSvg } from '../fixtures/cover-art.fixture'
 import { launchReleaseMaestro } from './launch-release-maestro'
 
 /** Replace the native folder picker with a stub returning the given directory. */
@@ -34,6 +35,21 @@ test('first run gates into onboarding, imports a library, and shows the cover mo
 
     electronApp = await launchReleaseMaestro(appDataDir, testInfo)
     page = await electronApp.firstWindow()
+
+    const desktopAccess = await page.evaluate(() => {
+        const desktop: unknown = Reflect.get(window, 'maestro')
+        const hasDesktop = typeof desktop === 'object' && desktop !== null
+        return {
+            settings: hasDesktop ? typeof Reflect.get(desktop, 'getSettings') : 'undefined',
+            debug: hasDesktop ? typeof Reflect.get(desktop, 'debug') : 'undefined',
+            node: typeof Reflect.get(window, 'require'),
+        }
+    })
+    expect(desktopAccess).toEqual({
+        settings: 'function',
+        debug: process.env['MAESTRO_E2E_PACKAGED'] === '1' ? 'undefined' : 'object',
+        node: 'undefined',
+    })
 
     // With no configured folders, the guard routes straight into onboarding.
     await expect(page.getByRole('heading', { name: 'Set up your music library' })).toBeVisible()
@@ -107,10 +123,7 @@ test('first run gates into onboarding, imports a library, and shows the cover mo
     await expect(covers).toHaveCount(0)
     await rm(cacheDir)
     // Keep the grid mounted while the normal scan pipeline repairs the cache.
-    await page.evaluate(async () => {
-        const { ipcRenderer }: typeof import('electron') = require('electron')
-        await ipcRenderer.invoke('library:start-scan', { trigger: 'manual' })
-    })
+    await page.evaluate(() => window.maestro.startScan({ trigger: 'manual' }))
     await expect.poll(async () => (await readdir(cacheDir).catch(() => [])).sort()).toEqual(coverNames)
     expect(await Promise.all(coverNames.map(name => readFile(join(cacheDir, name))))).toEqual(originalCovers)
     await expect(covers).toHaveCount(4)
@@ -121,6 +134,31 @@ test('first run gates into onboarding, imports a library, and shows the cover mo
             ),
         )
         .toBe(true)
+})
+
+test('shows folder artwork for a track without embedded art', async ({}, testInfo) => {
+    const appDataDir = testInfo.outputPath('app-data')
+    await mkdir(appDataDir, { recursive: true })
+    const libraryDir = await buildTaggedLibrary(testInfo, [
+        {
+            fileName: 'track.mp3',
+            title: 'Folder artwork',
+            artist: 'Test artist',
+            album: 'Test album',
+        },
+    ])
+    await writeFile(join(libraryDir, 'Cover #1.svg'), coverArtSvg('folder-artwork'))
+
+    electronApp = await launchReleaseMaestro(appDataDir, testInfo)
+    page = await electronApp.firstWindow()
+    await stubFolderPicker(electronApp, libraryDir)
+    await page.getByRole('button', { name: 'Add folders' }).click()
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByRole('heading', { name: 'Your library is ready' })).toBeVisible()
+
+    const cover = page.getByTestId('import-mosaic').locator('img')
+    await expect(cover).toHaveAttribute('src', /^release-maestro:\/\/cover-art\//)
+    await expect.poll(() => cover.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(300)
 })
 
 test('failed files surface in Library Settings, linked from onboarding', async ({}, testInfo) => {
@@ -188,6 +226,7 @@ test('library routes are available after onboarding is skipped', async ({}, test
 
     await page.getByRole('link', { name: 'Tracks' }).click()
     await expect(page).toHaveURL(/\/tracks$/)
+    await page.reload()
     await expect(page.getByRole('heading', { name: 'Tracks' })).toBeVisible()
 
     await page.getByRole('link', { name: 'Library settings' }).click()

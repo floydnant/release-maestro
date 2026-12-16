@@ -1,3 +1,4 @@
+import { coverArtUrl } from '../../cover-art-url'
 import { emptySongQuery, SongMetadata } from '@release-maestro/core'
 import Database from 'better-sqlite3'
 import { fromPartial } from '@total-typescript/shoehorn'
@@ -504,7 +505,7 @@ describe('LibraryBackendRepository', () => {
         expect(albums).toHaveLength(1)
         expect(albums[0]?.id).not.toBe(originalAlbum.id)
         expect(songs.every(song => song.albumId == albums[0]?.id)).toBe(true)
-        expect(browse.getAlbumDetail(albums[0]?.id ?? '')?.coverPath).toBe(first.coverPath)
+        expect(browse.getAlbumDetail(albums[0]?.id ?? '')?.coverUrl).toBe(coverArtUrl(first.coverPath))
         expect(albums[0]).toMatchObject({
             dateAdded: new Date(secondFact.createdAt),
         })
@@ -538,19 +539,19 @@ describe('LibraryBackendRepository', () => {
         repository.ingestMetadata(second, secondFact, scannedAt, EXTRACTOR_VERSION)
         repository.ingestMetadata(first, fact, scannedAt, EXTRACTOR_VERSION)
         repository.ingestMetadata(second, secondFact, scannedAt, EXTRACTOR_VERSION)
-        expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverPath).toBe(
-            '/cache/a.jpg',
+        expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverUrl).toBe(
+            coverArtUrl('/cache/a.jpg'),
         )
         db.update(songsTable).set({ present: false }).where(eq(songsTable.path, first.path)).run()
-        expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverPath).toBe(
-            '/cache/b.jpg',
+        expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverUrl).toBe(
+            coverArtUrl('/cache/b.jpg'),
         )
         repository.ingestMetadata({ ...second, coverPath: null }, secondFact, scannedAt, EXTRACTOR_VERSION)
-        expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverPath).toBe(
-            '/cache/a.jpg',
+        expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverUrl).toBe(
+            coverArtUrl('/cache/a.jpg'),
         )
         repository.ingestMetadata({ ...first, coverPath: null }, fact, scannedAt, EXTRACTOR_VERSION)
-        expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverPath).toBeNull()
+        expect(browse.getAlbumDetail(db.select().from(albumsTable).get()?.id ?? '')?.coverUrl).toBeNull()
     })
 
     it('keeps both album links when two tracks swap albums in a single scan', () => {

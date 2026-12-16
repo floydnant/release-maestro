@@ -1,3 +1,4 @@
+import { coverArtUrl } from '../../cover-art-url'
 import type {
     QueryArtistsRequest,
     ArtistWindowResult,
@@ -714,9 +715,10 @@ export class LibraryBrowseRepository {
                     present: row.present,
                     title: row.title,
                     // A track without embedded art still belongs to an album that has some.
-                    coverPath:
+                    coverUrl: coverArtUrl(
                         row.coverPath ??
-                        (row.albumId == null ? null : (coversByAlbum.get(row.albumId) ?? null)),
+                            (row.albumId == null ? null : (coversByAlbum.get(row.albumId) ?? null)),
+                    ),
                     artistText: row.artistText,
                     artistCredit: creditsBySong.get(row.id) ?? [],
                     albumId: row.albumId,
@@ -1044,7 +1046,7 @@ export class LibraryBrowseRepository {
             rows: rows.map(row => ({
                 id: row.id,
                 title: row.title,
-                coverPath: coversByAlbum.get(row.id) ?? null,
+                coverUrl: coverArtUrl(coversByAlbum.get(row.id) ?? null),
                 albumArtistText: row.artistText,
                 albumArtists: artistsByAlbum.get(row.id) ?? [],
                 year: row.year,
@@ -1285,7 +1287,7 @@ export class LibraryBrowseRepository {
         return {
             id: album.id,
             title: album.title,
-            coverPath: this.albumCovers([albumId]).get(albumId) ?? null,
+            coverUrl: coverArtUrl(this.albumCovers([albumId]).get(albumId) ?? null),
             albumArtistText: album.artistText,
             albumArtists: this.albumArtists([albumId]).get(albumId) ?? [],
             year: album.year,

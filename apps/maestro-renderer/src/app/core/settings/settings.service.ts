@@ -10,11 +10,11 @@ export class SettingsService {
 
     private async getSettings(): Promise<AppSettings> {
         // @TODO: error handling
-        return await this.electronService.ipcRenderer.invoke('get-settings')
+        return await this.electronService.api.getSettings()
     }
 
     async setSettings(settings: AppSettings): Promise<void> {
-        const authoritative = await this.electronService.ipcRenderer.invoke('set-settings', settings)
+        const authoritative = await this.electronService.api.setSettings(settings)
         this.settings.set(authoritative)
     }
 
@@ -24,7 +24,7 @@ export class SettingsService {
      * replace local state so the renderer can never diverge.
      */
     async patchSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
-        const authoritative = await this.electronService.ipcRenderer.invoke('patch-settings', patch)
+        const authoritative = await this.electronService.api.patchSettings(patch)
         this.settings.set(authoritative)
         return authoritative
     }

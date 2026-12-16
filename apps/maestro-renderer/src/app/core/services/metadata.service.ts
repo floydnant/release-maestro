@@ -1,10 +1,10 @@
 import { inject, Injectable } from '@angular/core'
-import { MetadataIpcChannel, PingResult, SongMetadata, SongMetadataUpdate } from '@release-maestro/core'
+import type { PingResult, SongMetadata, SongMetadataUpdate } from '@release-maestro/core'
 import { ElectronService } from './electron/electron.service'
 
 /**
  * Typed renderer-side bridge to the music-metadata engine running in the Electron
- * main process. Wraps the {@link MetadataIpcChannel} IPC contract.
+ * main process, for the development console.
  * Library scans live in LibraryService (see LibraryScanService in the main process).
  */
 @Injectable({
@@ -13,15 +13,21 @@ import { ElectronService } from './electron/electron.service'
 export class MetadataService {
     private electronService = inject(ElectronService)
 
+    private get debugApi() {
+        const debug = this.electronService.api.debug
+        if (!debug) throw new Error('Desktop metadata tools are available only in development')
+        return debug
+    }
+
     ping(): Promise<PingResult> {
-        return this.electronService.ipcRenderer.invoke(MetadataIpcChannel.ping)
+        return this.debugApi.pingMetadata()
     }
 
     readFile(path: string): Promise<SongMetadata | null> {
-        return this.electronService.ipcRenderer.invoke(MetadataIpcChannel.read, { path })
+        return this.debugApi.readMetadata({ path })
     }
 
     writeTags(path: string, update: SongMetadataUpdate): Promise<SongMetadata> {
-        return this.electronService.ipcRenderer.invoke(MetadataIpcChannel.write, { path, update })
+        return this.debugApi.writeMetadata({ path, update })
     }
 }

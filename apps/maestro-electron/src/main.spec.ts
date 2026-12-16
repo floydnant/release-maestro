@@ -9,7 +9,11 @@ const mockApp = Object.assign(new EventEmitter(), {
 const mockDestroyAll = jest.fn<Promise<void>, []>()
 
 jest.mock('dotenv/config', () => ({}))
-jest.mock('electron', () => ({ app: mockApp, BrowserWindow: {} }))
+jest.mock('electron', () => ({
+    app: mockApp,
+    BrowserWindow: {},
+    protocol: { registerSchemesAsPrivileged: jest.fn() },
+}))
 jest.mock('./app/app', () => ({
     __esModule: true,
     default: { main: jest.fn(), isDevelopmentMode: () => true },

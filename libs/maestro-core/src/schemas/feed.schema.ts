@@ -8,6 +8,9 @@ import {
 } from './feed-source.schema'
 import { BandData, ScrapedTralbumInfo } from './bandcamp-api.schema'
 
+// Main hydrates the releases in each page concurrently.
+export const MAX_FEED_PAGE_SIZE = 10
+
 /** Most releases one reload request may ask for. */
 export const MAX_RELOAD_FEED_ITEMS = 20
 export const reloadFeedItemsRequestSchema = z.object({
@@ -16,11 +19,12 @@ export const reloadFeedItemsRequestSchema = z.object({
 export type ReloadFeedItemsRequest = z.infer<typeof reloadFeedItemsRequestSchema>
 
 // A view belongs to the notification displayed in the window, even if a later import reused its ID.
-export type FeedItemView = {
-    id: string
-    emailId: string
-    isSnoozed: boolean
-}
+export const feedItemViewSchema = z.object({
+    id: z.string(),
+    emailId: z.string(),
+    isSnoozed: z.boolean(),
+})
+export type FeedItemView = z.infer<typeof feedItemViewSchema>
 
 const feedItemBaseSchema = z.object({
     id: z.string(),

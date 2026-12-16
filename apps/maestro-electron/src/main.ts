@@ -3,10 +3,18 @@ import SquirrelEvents from './app/events/squirrel.events'
 import ElectronEvents from './app/events/electron.events'
 import UpdateEvents from './app/events/update.events'
 import AppEvents from './app/events/app.events'
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, protocol } from 'electron'
 import App from './app/app'
 import { developmentAppName } from './app/constants'
 import { cleanupApplication } from './app/app-shutdown'
+import { rendererScheme } from './app/renderer-scheme'
+
+protocol.registerSchemesAsPrivileged([
+    {
+        scheme: rendererScheme,
+        privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+    },
+])
 
 if (developmentAppName) app.setName(developmentAppName)
 

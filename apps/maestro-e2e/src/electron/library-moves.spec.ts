@@ -18,13 +18,12 @@ test.afterEach(async ({}, testInfo) => {
 })
 
 const songs = async (page: Page) => {
-    const result: unknown = await page.evaluate(async () => {
-        const { ipcRenderer }: typeof import('electron') = require('electron')
-        return ipcRenderer.invoke('library:query-songs', {
+    const result: unknown = await page.evaluate(() =>
+        window.maestro.querySongs({
             query: { filter: {}, search: '', sort: { field: 'title', direction: 'asc' } },
             window: { offset: 0, limit: 100 },
-        })
-    })
+        }),
+    )
     return z
         .object({
             rows: z.array(
@@ -41,10 +40,7 @@ const songs = async (page: Page) => {
 }
 
 const scanStatus = async (page: Page) => {
-    const result: unknown = await page.evaluate(async () => {
-        const { ipcRenderer }: typeof import('electron') = require('electron')
-        return ipcRenderer.invoke('library:get-scan-status')
-    })
+    const result: unknown = await page.evaluate(() => window.maestro.getScanStatus())
     return z
         .object({
             status: z.object({

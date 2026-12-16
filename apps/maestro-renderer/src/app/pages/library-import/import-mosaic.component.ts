@@ -11,7 +11,6 @@ import {
 } from '@angular/core'
 import { LibraryAlbumPreview } from '@release-maestro/core'
 import { HlmTooltip } from '@spartan-ng/helm/tooltip'
-import { fileUrl } from '../../shared/utils/file-url.util'
 
 interface MosaicCell {
     current: LibraryAlbumPreview
@@ -73,14 +72,14 @@ const RECENT_RESULT_WINDOW = MAX_PENDING * 4
                                 <img
                                     appRetryCoverAfterScan
                                     class="mosaic-tile--leave absolute inset-0 size-full object-cover"
-                                    [src]="fileUrl(previous.coverPath)"
+                                    [src]="previous.coverUrl"
                                     alt=""
                                 />
                             }
                             <img
                                 appRetryCoverAfterScan
                                 class="mosaic-tile--enter absolute inset-0 size-full object-cover"
-                                [src]="fileUrl(revisionCell.current.coverPath)"
+                                [src]="revisionCell.current.coverUrl"
                                 [hlmTooltip]="tileTitle(revisionCell.current)"
                                 alt=""
                             />
@@ -152,8 +151,6 @@ export class ImportMosaicComponent {
     private pending: LibraryAlbumPreview[] = []
     private consumedCount = 0
     private revisionCounter = 0
-
-    readonly fileUrl = fileUrl
 
     constructor() {
         // Sample newly arrived albums into a moving backlog near the scan cursor.

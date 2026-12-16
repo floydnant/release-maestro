@@ -2,7 +2,7 @@ const SHUTDOWN_TIMEOUT_MS = 10_000
 
 let cleanup: Promise<void> | null = null
 
-/** Ordinary quit and IPC quit share one teardown and one deadline. */
+/** Repeated quit requests share one teardown and one deadline. */
 export function cleanupApplication(): Promise<void> {
     cleanup ??= waitForCleanup()
     return cleanup

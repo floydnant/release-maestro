@@ -33,12 +33,12 @@
         role="gridcell"
         [style.width.px]="numbered ? widths.cover.afterTrackNumber : widths.cover.leading"
     >
-        @if (row().coverPath) {
+        @if (row().coverUrl) {
             <img
                 appRetryCoverAfterScan
                 class="aspect-square h-full rounded-sm object-cover"
                 alt=""
-                [src]="fileUrl(row().coverPath!)"
+                [src]="row().coverUrl!"
             />
         } @else {
             <span

@@ -1,60 +1,56 @@
 import { Injectable } from '@angular/core'
-import { AppIpcRenderer, asAppIpcRenderer } from '@release-maestro/core'
+import type { DesktopApi } from '@release-maestro/core'
+
+declare global {
+    interface Window {
+        maestro?: DesktopApi
+    }
+}
 
 @Injectable({
     providedIn: 'root',
 })
 export class ElectronService {
-    ipcRenderer!: AppIpcRenderer
-    private webUtils: { getPathForFile(file: File): string } | undefined
-
-    constructor() {
-        if (this.isElectron) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const electron = (window as any).require('electron')
-            this.ipcRenderer = asAppIpcRenderer(electron.ipcRenderer)
-            this.webUtils = electron.webUtils
-        }
+    get api(): DesktopApi {
+        if (!window.maestro) throw new Error('Desktop API is unavailable')
+        return window.maestro
     }
 
     /** Absolute filesystem path of a dragged-and-dropped file/folder, or null. */
     getPathForFile(file: File): string | null {
         try {
-            return this.webUtils?.getPathForFile(file) || null
+            return window.maestro?.getPathForFile(file) ?? null
         } catch {
             return null
         }
     }
 
     get isElectron(): boolean {
-        return !!(window && window.process && window.process.type)
+        return !!window.maestro
     }
 
     get platform(): string | undefined {
-        if (!this.isElectron) return undefined
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        return (window as any).process.platform
+        return window.maestro?.platform
     }
 
     async openUrl(url: string) {
-        await this.ipcRenderer.invoke('open-url', url)
+        await this.api.openUrl(url)
     }
 
     /** Show a file or folder in the OS file manager (Finder / Explorer), selected. */
     async revealInFileManager(path: string) {
-        await this.ipcRenderer.invoke('reveal-in-file-manager', path)
+        await this.api.revealInFileManager(path)
     }
 
     async minimizeWindow() {
-        await this.ipcRenderer.invoke('window-minimize')
+        await this.api.minimizeWindow()
     }
 
     async toggleMaximizeWindow() {
-        return await this.ipcRenderer.invoke('window-toggle-maximize')
+        return await this.api.toggleMaximizeWindow()
     }
 
     async closeWindow() {
-        await this.ipcRenderer.invoke('window-close')
+        await this.api.closeWindow()
     }
 }

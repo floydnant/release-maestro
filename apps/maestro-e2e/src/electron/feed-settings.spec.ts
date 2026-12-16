@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { ElectronApplication } from 'playwright'
+import { installAudioFixtureRoute } from '../fixtures/audio.fixture'
 import { launchReleaseMaestro } from './launch-release-maestro'
 
 let electronApp: ElectronApplication | undefined
@@ -8,6 +9,32 @@ let electronApp: ElectronApplication | undefined
 test.afterEach(async () => {
     await electronApp?.close()
     electronApp = undefined
+})
+
+test('the desktop policy permits playback and seeking on the Bandcamp CDN', async ({}, testInfo) => {
+    const appDataDir = testInfo.outputPath('app-data')
+    await mkdir(appDataDir, { recursive: true })
+    electronApp = await launchReleaseMaestro(appDataDir, testInfo)
+    const page = await electronApp.firstWindow()
+    await expect(page.getByRole('heading', { name: 'Set up your music library' })).toBeVisible()
+
+    const preview = 'https://t4.bcbits.com/maestro-preview-fixture.mp3'
+    await installAudioFixtureRoute(page, preview)
+    await page.context().setOffline(true)
+    const position = await page.evaluate(async url => {
+        const audio = new Audio(url)
+        audio.volume = 0
+        try {
+            await audio.play()
+            const seeked = new Promise(resolve => audio.addEventListener('seeked', resolve, { once: true }))
+            audio.currentTime = audio.duration * 0.75
+            await seeked
+            return audio.currentTime / audio.duration
+        } finally {
+            audio.pause()
+        }
+    }, preview)
+    expect(position).toBeGreaterThanOrEqual(0.75)
 })
 
 test('feed filter settings persist across app restarts', async ({}, testInfo) => {

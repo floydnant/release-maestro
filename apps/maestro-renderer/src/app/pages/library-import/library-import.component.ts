@@ -160,7 +160,7 @@ export class LibraryImportComponent {
     private async initialize(): Promise<void> {
         // The picker is usable while either request is pending. Keep folders added in the meantime.
         if (this.electronService.isElectron) {
-            const settings = await this.electronService.ipcRenderer.invoke('get-settings')
+            const settings = await this.electronService.api.getSettings()
             this.addPaths(settings.library?.folders ?? [])
         }
         await this.library.synced

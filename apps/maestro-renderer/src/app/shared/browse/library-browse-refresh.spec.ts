@@ -43,9 +43,9 @@ describe('libraryBrowseRefresh', () => {
             TestBed.configureTestingModule({
                 providers: [{ provide: LibraryService, useValue: { scanStatus } }],
             })
-            let coverPath: string | null = null
+            let coverUrl: string | null = null
             const fetchWindow = jest.fn(async () => ({
-                rows: [{ id: 'album', coverPath }],
+                rows: [{ id: 'album', coverUrl }],
                 offset: 0,
                 total: 1,
             }))
@@ -58,13 +58,13 @@ describe('libraryBrowseRefresh', () => {
                 }),
             )
             await settle()
-            expect(browse.result().rows).toEqual([{ id: 'album', coverPath: null }])
+            expect(browse.result().rows).toEqual([{ id: 'album', coverUrl: null }])
 
-            coverPath = '/cache/repaired.png'
+            coverUrl = 'release-maestro://cover-art/repaired'
             // A short scan can finish between broadcasts, with no active phase observed.
             scanStatus.set(terminalStatus(2, phase))
             await settle()
-            expect(browse.result().rows).toEqual([{ id: 'album', coverPath }])
+            expect(browse.result().rows).toEqual([{ id: 'album', coverUrl }])
 
             const requests = fetchWindow.mock.calls.length
             scanStatus.set({ ...terminalStatus(2, phase), revision: 11 })
