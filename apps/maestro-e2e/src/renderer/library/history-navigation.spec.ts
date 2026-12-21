@@ -170,6 +170,7 @@ test.describe('what counts as a history entry', () => {
 
     test('goes back past a search, to the previous page', async ({ page }) => {
         await createRendererScenario(page, browsableLibrary(page), '/albums')
+        await expect(albumGrid(page)).toBeVisible()
         await sidebarLink(page, 'Tracks').click()
         await expect(trackGrid(page)).toBeVisible()
 

@@ -1,6 +1,7 @@
 import undici, { getGlobalDispatcher, Headers, Response } from 'undici'
 import { load } from 'cheerio'
 import { createServer } from 'node:http'
+import tls from 'node:tls'
 import { BandcampApiBackendService } from './bandcamp-api.backend.service'
 import {
     BandcampApiMalformedTralbumDataException,
@@ -113,6 +114,22 @@ describe('BandcampApiBackendService HTTP hydration', () => {
         } finally {
             bundledFetch.mockRestore()
             sharedDispatch.mockRestore()
+        }
+    })
+
+    it('offers only HTTP/1.1 when connecting over TLS', async () => {
+        const client = new BandcampHttpClient()
+        const connect = jest.spyOn(tls, 'connect').mockImplementation(() => {
+            throw new Error('Stop before opening the TLS socket')
+        })
+        const url = new URL('/album/protocol-check', origin)
+        url.protocol = 'https:'
+
+        try {
+            await expect(client.get(url.href)).rejects.toThrow('Failed to fetch page')
+            expect(connect).toHaveBeenCalledWith(expect.objectContaining({ ALPNProtocols: ['http/1.1'] }))
+        } finally {
+            connect.mockRestore()
         }
     })
 
