@@ -15,14 +15,11 @@ unchanged. Check the [bundled runtime inventory](#bundled-runtimes-and-advisory-
 and verify which code Electron built before deciding whether an advisory applies.
 
 Bandcamp hydration and link previews import `fetch` and create their connection dispatcher from the
-exact Undici dependency in [`package.json`](../package.json), rather than Electron's built-in client
-or a shared dispatcher that it initialized. Electron's
-[Node source pin](https://github.com/electron/electron/blob/v45.7.0/DEPS) includes Undici 7.30.2,
-which is affected by [CVE-2026-141997](https://github.com/nodejs/undici/security/advisories/GHSA-h5rf-4xrf-76mc):
-a server can terminate the client process by closing a connection while the response parser is
-paused. The installed client includes the upstream fix. This protects these HTTP requests; it
-does not patch Electron's embedded Node, other Node APIs, or Chromium. Reconsider the direct
-dependency when Electron includes the fixes and the HTTP integration tests pass with its client.
+exact Undici dependency in [`package.json`](../package.json). Its dedicated dispatcher lets these
+requests use client fixes on the npm release schedule and keeps their existing HTTP/1.1 behavior.
+Electron's copy follows its [Node source pin](https://github.com/electron/electron/blob/v45.8.2/DEPS).
+Check that copy independently when assessing bundled runtime advisories such as
+[CVE-2026-141997](https://github.com/nodejs/undici/security/advisories/GHSA-h5rf-4xrf-76mc).
 
 For example, consider the [Brotli decoder vulnerability CVE-2026-111497](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases).
 Electron 45.0.0 reports Node 24.22.0, but its
@@ -50,8 +47,9 @@ make security-tools        # Download scanners only
 On first use, the commands download the tools listed in [`tools/security/tools.json`](../tools/security/tools.json)
 and verify their SHA-256 checksums.
 Tools support macOS, Linux, and Windows on x64 and arm64. Delete `.cache/security-tools` to
-replace a corrupt cache. The `update-dependencies` skill covers scanner versions, all platform
-assets and checksums, advisory rescans, and removal of resolved exceptions. Exception extensions
+replace a corrupt cache. For pin updates, verify OSV-Scanner's SLSA provenance against each binary
+and Syft's Sigstore bundle against its checksum file. The `update-dependencies` skill also covers
+advisory rescans and removal of resolved exceptions. Exception extensions
 remain explicit maintainer decisions, except the patch-bound renewals described below.
 
 ## Vulnerability gate
@@ -345,7 +343,10 @@ fixed versions. Keep these coverage gaps visible in investigations rather than i
 empty package advisory report as safety.
 
 Development MCP servers attach to Electron over CDP, so their browser declarations do not identify
-the connected runtime. Renderer E2E uses Playwright's default headless shell. When verifying binaries,
+the connected runtime. Chrome DevTools MCP bundles Puppeteer Core in its npm tarball. The
+`puppeteer-core` entry in `out/Default/gen/src/third_party/bundled-packages.json` records its version,
+which lockfile scans and runtime inventory cannot see. Renderer E2E uses Playwright's default headless
+shell. When verifying binaries,
 record the launched executable and its reported version; `chromium.executablePath()` names full
 Chromium, which can differ from the executable used by a headless launch.
 

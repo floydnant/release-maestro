@@ -19,8 +19,9 @@ const MAX_REDIRECTS = 10
 // that host and a custom domain which redirects back to Bandcamp.
 const BANDCAMP_USER_AGENT = 'ReleaseMaestroBot (+https://github.com/floydnant/release-maestro)'
 // Built-in fetch can seed the shared dispatcher with its older parser. Keep page requests
-// on an Agent from the patched package, sharing its connection pools across clients.
-const pageDispatcher = new Agent()
+// on an Agent from the installed package, sharing its connection pools across clients.
+// Undici 8 enables HTTP/2 by default. Keep the existing HTTP/1.1 behavior for these requests.
+const pageDispatcher = new Agent({ allowH2: false })
 
 type PageRequest = BandcampRequestDetails & { signal: AbortSignal }
 type PageResult = { kind: 'page'; page: Page } | { kind: 'redirect'; url: string }
