@@ -124,6 +124,13 @@ when changing or removing an override.
   It crosses a major version boundary for Cheerio's selector engine. Check both Cheerio and
   Beasties when changing them.
 
+- **Domutils.** The scoped override fixes GHSA-42h4-gpjh-8xhf, GHSA-5pwf-qwq7-cwxj,
+  GHSA-67qx-9g9r-35qr, GHSA-f3vc-4w2g-4762, GHSA-pvqx-4ghw-x6gp and GHSA-qx47-vpjg-465w.
+  The compatibility patch restores the Domhandler helper exports removed in Domutils 4, which
+  Cheerio’s selector engine still calls. Remove it when those consumers support Domutils 4 directly.
+  Bandcamp parsing and web-scraping tests exercise these consumers; the Electron Jest configuration
+  transforms their ESM dependencies.
+
 ### Exceptions and patch-bound allowances
 
 Each entry in [`tools/security/exceptions.json`](../tools/security/exceptions.json) specifies the
