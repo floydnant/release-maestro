@@ -53,7 +53,7 @@ overrides:
     # Remove these overrides when an eligible MCP release selects current browser packages.
     '@playwright/mcp@0.0.88>playwright': 1.66.1
     '@playwright/mcp@0.0.88>playwright-core': 1.66.1
-    axios@1.18.1: 1.20.0
+    axios@1.18.1: 1.22.0
     brace-expansion@5.0.8: 5.0.12
     smol-toml@1.6.1: 1.9.1
     follow-redirects@1.16.0: 1.16.2
@@ -69,9 +69,13 @@ overrides:
     tar@7.5.24: 8.0.2
     glob@7.2.3: 14.0.6
     css-what@6.2.2: 8.1.0
+    domutils@3.2.2: 4.1.2
+    domutils@4.0.2: 4.1.2
+    postcss-selector-parser@7.1.7: 7.2.1
 patchedDependencies:
     '@electron/asar@3.4.1': patches/@electron__asar@3.4.1.patch
     '@spartan-ng/brain@1.11.3': patches/@spartan-ng__brain@1.11.3.patch
+    domutils@4.1.2: patches/domutils@4.1.2.patch
     node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
     # Review the restart fix before changing nx-electron. Port this patch or remove it if upstream
     # fixes the behavior; tools/dev-instance/nx-electron-restart.test.mjs must still pass.
