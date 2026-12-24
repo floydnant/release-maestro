@@ -33,10 +33,10 @@ const requestedByteRange = (route: Route, size: number): { start: number; end: n
 }
 
 /** Serve the committed MP3 to Chromium without any network access. */
-export const installAudioFixtureRoute = async (page: Page): Promise<void> => {
+export const installAudioFixtureRoute = async (page: Page, url = audioFixtureUrl): Promise<void> => {
     const audio = await readFile(audioFixturePath)
 
-    await page.route(audioFixtureUrl, async route => {
+    await page.route(url, async route => {
         const range = requestedByteRange(route, audio.length)
         const body = range ? audio.subarray(range.start, range.end + 1) : audio
 

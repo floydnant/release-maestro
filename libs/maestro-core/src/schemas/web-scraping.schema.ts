@@ -10,5 +10,5 @@ export type ScrapedLinkMetadata = {
     title: string | null
     description: string | null
     image: string | null
-    favicon: string
+    favicon: string | null
 }

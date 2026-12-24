@@ -17,6 +17,7 @@ import { RouterModule } from '@angular/router'
 import {
     assertUnreachable,
     HydratedFeedItem,
+    MAX_FEED_PAGE_SIZE,
     resolveFeedSettings,
     ScrapedLinkMetadata,
 } from '@release-maestro/core'
@@ -283,7 +284,12 @@ export class FeedComponent {
     private async loadPage(state: FeedState, furthestScrolledIndex: number): Promise<FeedState> {
         const previousItems = state.items
         const lastLoadedItemIndex = previousItems.length - 1
-        const itemCountToFetch = furthestScrolledIndex + NUM_PREFETCH_ITEMS - Math.max(lastLoadedItemIndex, 0)
+        const itemCountToFetch = Math.min(
+            MAX_FEED_PAGE_SIZE,
+            furthestScrolledIndex + NUM_PREFETCH_ITEMS - Math.max(lastLoadedItemIndex, 0),
+        )
+        // A retry reads the latest scroll position and can fill the window of an older queued scroll.
+        if (itemCountToFetch <= 0) return state
 
         try {
             const items = await this.feedService.loadFeed(0, itemCountToFetch, [...this.loadedFeedItemIds])

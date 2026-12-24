@@ -38,8 +38,8 @@ curl -s "http://127.0.0.1:${cdp_port}/json/list"
 curl -s "http://127.0.0.1:${inspector_port}/json/list"
 ```
 
-Open `http://localhost:<renderer port>` using the port from `make dev-status`. If another program takes a persisted port,
-startup fails and tells you to run `make dev-reallocate`. It does not move an active MCP endpoint.
+On the CDP port, find the existing Electron page whose URL uses the renderer port from `make dev-status`.
+If another program takes a persisted port, startup fails and tells you to run `make dev-reallocate`.
 
 ## Drive the renderer through the MCP server
 
@@ -50,7 +50,7 @@ steadier handle on the UI than a DOM query.
 
 These constraints cost time when you meet them cold:
 
-- `pageId` is a number. `list_pages` reports it.
+- Use `list_pages` to find the Electron renderer and `select_page` with its numeric `pageId`.
 - Electron has no tabs, so `new_page` fails with `Target.createTarget: Not supported`. One page
   exists and it is already open.
 - `list_network_requests` reports traffic from the moment it attached. Attach first, then trigger
@@ -140,10 +140,9 @@ dialog.showOpenDialog = async () => ({ canceled: false, filePaths: ['/abs/path/t
 
 Then click the real browse button and continue through the flow.
 
-Invoking `library:start-scan` from the renderer looks faster and costs more. It skips
-`saveFolders`, so the folder never reaches settings and onboarding never finishes, leaving a state
-the app cannot reach on its own. Save direct IPC for reading state, such as
-`library:get-scan-status` and `get-settings`.
+Use the onboarding controls to save the folder and start the scan. Use the renderer's preload API
+for read-only inspection, such as `await window.maestro.getScanStatus()` or
+`await window.maestro.getSettings()`.
 
 ## Finish the session
 

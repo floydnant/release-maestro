@@ -1,3 +1,4 @@
+import { coverArtUrl } from '../../cover-art-url'
 import { Subject } from 'rxjs'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { LibraryFolderValidation, LibraryScanUpdate } from '@release-maestro/core'
@@ -249,7 +250,7 @@ describe('LibraryScanService', () => {
         updates$.next({ phase: 'coverError', path: '/cache/b.png', error: 'write blocked' })
         updates$.next({ phase: 'completed', count: 1, total: 1, errors: 0, artworkOnly: 1 })
         updates$.complete()
-        expect(service.getSnapshot().albums).toMatchObject([{ coverPath: '/music/front.jpg' }])
+        expect(service.getSnapshot().albums).toMatchObject([{ coverUrl: coverArtUrl('/music/front.jpg') }])
         expect(status.terminal).toMatchObject({ imported: 1, artworkOnly: 1, coverFailureCount: 1 })
     })
 

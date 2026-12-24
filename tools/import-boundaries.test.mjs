@@ -17,7 +17,7 @@ const eslint = new ESLint({
 })
 const rendererFile = 'apps/maestro-renderer/src/app/app.component.ts'
 const mainFile = 'apps/maestro-electron/src/app/di.ts'
-const sharedFile = 'libs/maestro-core/src/ipc/typed-ipc.ts'
+const sharedFile = 'libs/maestro-core/src/ipc/ipc-contract.ts'
 const boundaryRules = new Set([
     '@nx/enforce-module-boundaries',
     '@typescript-eslint/no-restricted-imports',
@@ -87,8 +87,8 @@ test.each([
 })
 
 test.each([
-    [rendererFile, "import { LibraryIpcChannel } from '@release-maestro/core'"],
-    [mainFile, "import { LibraryIpcChannel } from '@release-maestro/core'"],
+    [rendererFile, "import { ipcOperations } from '@release-maestro/core'"],
+    [mainFile, "import { ipcOperations } from '@release-maestro/core'"],
     [rendererFile, "import { HlmButton } from '@spartan-ng/helm/button'"],
     [sharedFile, "import type { IpcMainEvent } from 'electron'"],
     [sharedFile, "import type { Stats } from 'node:fs'"],

@@ -15,7 +15,6 @@ import type {
 } from '@release-maestro/core'
 import { inject, Injectable } from '@angular/core'
 import {
-    LibraryBrowseIpcChannel,
     type AlbumDetailResult,
     type AlbumFilter,
     type AlbumFilterDescription,
@@ -50,8 +49,7 @@ const EMPTY_ALBUM_FILTER_DESCRIPTION: AlbumFilterDescription = {
  * primitive's job (`shared/browse/browse-query.ts`), and a service that also cached
  * would put that decision in two places.
  *
- * Outside Electron — the renderer E2E harness aside, which mocks `ipcRenderer`
- * itself — there is no main process to ask, so these resolve to an empty catalog
+ * Outside Electron — the renderer E2E harness aside, which supplies a desktop API — there is no main process to ask, so these resolve to an empty catalog
  * rather than throwing.
  */
 @Injectable({ providedIn: 'root' })
@@ -61,7 +59,7 @@ export class LibraryBrowseService {
     queryArtists(query: ArtistQuery, window: BrowseWindow): Promise<ArtistWindowResult> {
         if (!this.electronService.isElectron)
             return Promise.resolve({ rows: [], offset: window.offset, total: 0 })
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.queryArtists, {
+        return this.electronService.api.queryArtists({
             query,
             window,
         })
@@ -69,13 +67,13 @@ export class LibraryBrowseService {
 
     getArtistDetail(artistId: string): Promise<ArtistDetailResult> {
         if (!this.electronService.isElectron) return Promise.resolve(null)
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.getArtistDetail, { artistId })
+        return this.electronService.api.getArtistDetail({ artistId })
     }
 
     queryArtistRecordLabels(artistId: string, window: BrowseWindow): Promise<ArtistRecordLabelWindowResult> {
         if (!this.electronService.isElectron)
             return Promise.resolve({ rows: [], offset: window.offset, total: 0 })
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.queryArtistRecordLabels, {
+        return this.electronService.api.queryArtistRecordLabels({
             artistId,
             window,
         })
@@ -84,7 +82,7 @@ export class LibraryBrowseService {
     queryRecordLabels(query: RecordLabelQuery, window: BrowseWindow): Promise<RecordLabelWindowResult> {
         if (!this.electronService.isElectron)
             return Promise.resolve({ rows: [], offset: window.offset, total: 0 })
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.queryRecordLabels, {
+        return this.electronService.api.queryRecordLabels({
             query,
             window,
         })
@@ -92,7 +90,7 @@ export class LibraryBrowseService {
 
     getRecordLabelDetail(recordLabelId: string): Promise<RecordLabelDetailResult> {
         if (!this.electronService.isElectron) return Promise.resolve(null)
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.getRecordLabelDetail, {
+        return this.electronService.api.getRecordLabelDetail({
             recordLabelId,
         })
     }
@@ -103,7 +101,7 @@ export class LibraryBrowseService {
     ): Promise<RecordLabelArtistsWindowResult> {
         if (!this.electronService.isElectron)
             return Promise.resolve({ rows: [], offset: window.offset, total: 0 })
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.queryRecordLabelArtists, {
+        return this.electronService.api.queryRecordLabelArtists({
             recordLabelId,
             window,
         })
@@ -112,18 +110,18 @@ export class LibraryBrowseService {
     queryGenres(query: GenreQuery, window: BrowseWindow): Promise<GenreWindowResult> {
         if (!this.electronService.isElectron)
             return Promise.resolve({ rows: [], offset: window.offset, total: 0 })
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.queryGenres, { query, window })
+        return this.electronService.api.queryGenres({ query, window })
     }
 
     getGenreDetail(genreId: string): Promise<GenreDetailResult> {
         if (!this.electronService.isElectron) return Promise.resolve(null)
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.getGenreDetail, { genreId })
+        return this.electronService.api.getGenreDetail({ genreId })
     }
 
     queryGenreRelated(query: GenreRelatedQuery, window: BrowseWindow): Promise<GenreRelatedWindowResult> {
         if (!this.electronService.isElectron)
             return Promise.resolve({ rows: [], offset: window.offset, total: 0 })
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.queryGenreRelated, {
+        return this.electronService.api.queryGenreRelated({
             query,
             window,
         })
@@ -139,7 +137,7 @@ export class LibraryBrowseService {
             })
         }
 
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.querySongs, {
+        return this.electronService.api.querySongs({
             query,
             window,
         })
@@ -148,7 +146,7 @@ export class LibraryBrowseService {
     describeSongFilter(filter: SongFilter): Promise<SongFilterDescription> {
         if (!this.electronService.isElectron) return Promise.resolve(EMPTY_FILTER_DESCRIPTION)
 
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.describeSongFilter, {
+        return this.electronService.api.describeSongFilter({
             filter,
         })
     }
@@ -158,7 +156,7 @@ export class LibraryBrowseService {
             return Promise.resolve({ rows: [], offset: window.offset, total: 0 })
         }
 
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.queryAlbums, {
+        return this.electronService.api.queryAlbums({
             query,
             window,
         })
@@ -167,7 +165,7 @@ export class LibraryBrowseService {
     describeAlbumFilter(filter: AlbumFilter): Promise<AlbumFilterDescription> {
         if (!this.electronService.isElectron) return Promise.resolve(EMPTY_ALBUM_FILTER_DESCRIPTION)
 
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.describeAlbumFilter, {
+        return this.electronService.api.describeAlbumFilter({
             filter,
         })
     }
@@ -176,6 +174,6 @@ export class LibraryBrowseService {
     getAlbumDetail(albumId: string): Promise<AlbumDetailResult> {
         if (!this.electronService.isElectron) return Promise.resolve(null)
 
-        return this.electronService.ipcRenderer.invoke(LibraryBrowseIpcChannel.getAlbumDetail, { albumId })
+        return this.electronService.api.getAlbumDetail({ albumId })
     }
 }

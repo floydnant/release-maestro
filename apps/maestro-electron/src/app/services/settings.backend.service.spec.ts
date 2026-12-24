@@ -27,6 +27,29 @@ describe('SettingsBackendService', () => {
         expect(service.getSettings()).toEqual(patched)
     })
 
+    it.each([{}, { APPLE_MAIL: {} }])(
+        'preserves the saved mailbox on an empty importer patch %j',
+        emailPluginConfig => {
+            service.setSettings({
+                library: {},
+                emailPluginConfig: { APPLE_MAIL: { mailboxName: 'Releases' } },
+            })
+
+            service.patchSettings({ emailPluginConfig })
+
+            expect(service.getSettings().emailPluginConfig.APPLE_MAIL?.mailboxName).toBe('Releases')
+        },
+    )
+
+    it('clears the importer settings when a patch explicitly supplies undefined', () => {
+        service.setSettings({ library: {}, emailPluginConfig: { APPLE_MAIL: { mailboxName: 'Releases' } } })
+
+        const patched = service.patchSettings({ emailPluginConfig: undefined })
+
+        expect(patched.emailPluginConfig).toEqual({})
+        expect(service.getSettings().emailPluginConfig).toEqual({})
+    })
+
     it('patches merge into a settings group instead of replacing it', () => {
         service.setSettings({ library: { folders: ['/music'] }, emailPluginConfig: {} })
 

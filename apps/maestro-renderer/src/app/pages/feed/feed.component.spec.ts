@@ -1,7 +1,12 @@
 import { ComponentFixture, TestBed, waitForAsync } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
 import { provideTranslateService } from '@ngx-translate/core'
-import { calendarDaySchema, HydratedFeedItem, ScrapedLinkMetadata } from '@release-maestro/core'
+import {
+    calendarDaySchema,
+    HydratedFeedItem,
+    MAX_FEED_PAGE_SIZE,
+    ScrapedLinkMetadata,
+} from '@release-maestro/core'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { EMPTY } from 'rxjs'
 import { FeedService } from '../../core/services/feed.service'
@@ -142,6 +147,14 @@ describe(FeedComponent.name, () => {
         expect(feed.loadFeed).toHaveBeenLastCalledWith(0, 6, ['already-loaded'])
     })
 
+    it('requests at most one page when scrolling far ahead', async () => {
+        await fixture.whenStable()
+        component.furthestScrolledIndex.set(100)
+        fixture.detectChanges()
+        await fixture.whenStable()
+        expect(TestBed.inject(FeedService).loadFeed).toHaveBeenLastCalledWith(0, MAX_FEED_PAGE_SIZE, [])
+    })
+
     it('loads link previews one release at a time without holding up the feed', async () => {
         const first = createRelease('first', [
             'https://first.example',
@@ -262,6 +275,34 @@ describe(FeedComponent.name, () => {
             expect(entryFor('third')).toBeDefined()
             expect(text()).not.toContain(rateLimited.userFacingMessage)
             expect(retryButton()).toBeUndefined()
+        })
+
+        it('skips queued scroll requests already covered by a successful page retry', async () => {
+            const releases = Array.from({ length: 8 }, (_, i) => createRelease(String(i), []))
+            const broken = failedToLoad(createRelease('broken', []), { message: 'Load failed' })
+            feedService.loadFeed
+                .mockResolvedValueOnce([broken, ...releases.slice(0, 4)])
+                .mockRejectedValueOnce(rateLimited)
+                .mockResolvedValueOnce(releases.slice(4))
+            let finishReload!: (items: HydratedFeedItem[]) => void
+            feedService.reloadFeedItems.mockReturnValueOnce(new Promise(resolve => (finishReload = resolve)))
+            const { feed, settle } = await renderFeed()
+            feed.furthestScrolledIndex.set(1)
+            await settle()
+
+            // The page retry waits behind a release reload. By the time it runs, it sees index 3.
+            feed.itemRetry$.next(broken)
+            window.dispatchEvent(new Event('online'))
+            feed.furthestScrolledIndex.set(2)
+            await settle()
+            feed.furthestScrolledIndex.set(3)
+            await settle()
+            finishReload([createRelease('broken', [])])
+            await settle()
+
+            expect(feedService.loadFeed.mock.calls.map(([, count]) => count)).toEqual([5, 2, 4])
+            expect(feed.feedState()?.pageFailure).toBeNull()
+            expect(feed.feedState()?.items).toHaveLength(9)
         })
 
         it('shows progress while retrying the first page and drops retries raised meanwhile', async () => {

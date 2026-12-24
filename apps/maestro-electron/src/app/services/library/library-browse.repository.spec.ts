@@ -1,3 +1,4 @@
+import { coverArtUrl } from '../../cover-art-url'
 import {
     AlbumSortField,
     BROWSE_WINDOW_MAX_LIMIT,
@@ -1115,17 +1116,17 @@ describe('LibraryBrowseRepository', () => {
             seedSong({ id: 'main-art-1', title: 'Main 1', albumId: 'covers', coverPath: '/cache/b.jpg' })
             seedSong({ id: 'main-art-2', title: 'Main 2', albumId: 'covers', coverPath: '/cache/b.jpg' })
             seedSong({ id: 'no-art', title: 'No art', albumId: 'covers' })
-            expect(repository.getAlbumDetail('covers')?.coverPath).toBe('/cache/b.jpg')
+            expect(repository.getAlbumDetail('covers')?.coverUrl).toBe(coverArtUrl('/cache/b.jpg'))
             expect(
                 repository
                     .queryAlbums({ query: albumQuery(), window: { offset: 0, limit: 10 } })
-                    .rows.find(row => row.id == 'covers')?.coverPath,
-            ).toBe('/cache/b.jpg')
+                    .rows.find(row => row.id == 'covers')?.coverUrl,
+            ).toBe(coverArtUrl('/cache/b.jpg'))
             expect(
                 repository
                     .querySongs({ query: query(), window: { offset: 0, limit: 10 } })
-                    .rows.find(row => row.id == 'no-art')?.coverPath,
-            ).toBe('/cache/b.jpg')
+                    .rows.find(row => row.id == 'no-art')?.coverUrl,
+            ).toBe(coverArtUrl('/cache/b.jpg'))
         })
 
         beforeEach(() => {
@@ -1151,7 +1152,7 @@ describe('LibraryBrowseRepository', () => {
             })
             const result = reader.querySongs({ query: query(), window: { offset: 0, limit: 10 } })
 
-            expect(result.rows[0]?.coverPath).toBe('/covers/song.png')
+            expect(result.rows[0]?.coverUrl).toBe(coverArtUrl('/covers/song.png'))
             expect(statements.some(statement => /group by .*cover_path/i.test(statement))).toBe(false)
         })
 
@@ -1166,7 +1167,7 @@ describe('LibraryBrowseRepository', () => {
 
             const result = repository.querySongs({ query: query(), window: { offset: 0, limit: 10 } })
 
-            expect(result.rows[0]?.coverPath).toBe('/covers/untrue.png')
+            expect(result.rows[0]?.coverUrl).toBe(coverArtUrl('/covers/untrue.png'))
         })
 
         it('reports no artwork rather than an empty string when neither has any', () => {
@@ -1174,7 +1175,7 @@ describe('LibraryBrowseRepository', () => {
 
             const result = repository.querySongs({ query: query(), window: { offset: 0, limit: 10 } })
 
-            expect(result.rows[0]?.coverPath).toBeNull()
+            expect(result.rows[0]?.coverUrl).toBeNull()
         })
     })
 
@@ -1609,7 +1610,7 @@ describe('LibraryBrowseRepository', () => {
                 year: 2007,
                 date: '2007-11-05',
                 catalogNumber: 'HDBCD002',
-                coverPath: '/covers/untrue.png',
+                coverUrl: coverArtUrl('/covers/untrue.png'),
                 recordLabelId: 'label-hyperdub',
                 recordLabelText: 'Hyperdub',
                 songCount: 2,

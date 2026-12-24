@@ -69,12 +69,13 @@ export class WebScrapingService {
         }
 
         const parsedFavicon = URL.parse(favicon || '/favicon.ico', page.url)
-        const fullFavicon =
+        const icon =
             parsedFavicon && ['https:', 'http:'].includes(parsedFavicon.protocol)
-                ? parsedFavicon.href
-                : new URL('/favicon.ico', page.url).href
+                ? parsedFavicon
+                : new URL('/favicon.ico', page.url)
 
-        return { url, title, description, image, favicon: fullFavicon }
+        // The desktop image policy allows only HTTPS for remote icons.
+        return { url, title, description, image, favicon: icon.protocol === 'https:' ? icon.href : null }
     }
 
     async getLinkMetaDataBatch(urls: string[]): Promise<Record<string, ScrapedLinkMetadata>> {

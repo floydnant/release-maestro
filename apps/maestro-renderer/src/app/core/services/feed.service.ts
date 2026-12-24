@@ -9,7 +9,7 @@ import {
     ScrapedLinkMetadata,
     USE_SAME_MESSAGE,
 } from '@release-maestro/core'
-import { EMPTY, fromEventPattern, map, merge, share, Subject } from 'rxjs'
+import { EMPTY, merge, Subject } from 'rxjs'
 import { UiSideException } from '../../shared/ui-facing.exceptions'
 import { ElectronService } from './electron/electron.service'
 
@@ -73,14 +73,8 @@ export class FeedService {
     private electronService = inject(ElectronService)
     private readonly manualStartFailures = new Subject<EmailImportProgressUpdate>()
 
-    emailImportProgress$ = this.electronService.isElectron
-        ? fromEventPattern<[Electron.IpcRendererEvent, EmailImportProgressUpdate]>(
-              handler => this.electronService.ipcRenderer.on('email-import-progress', handler),
-              handler => this.electronService.ipcRenderer.off('email-import-progress', handler),
-          ).pipe(
-              map(([_event, progress]) => progress),
-              share({ resetOnRefCountZero: true }),
-          )
+    readonly emailImportProgress$ = this.electronService.isElectron
+        ? this.electronService.api.emailImportProgress$
         : EMPTY
 
     /**
@@ -94,7 +88,7 @@ export class FeedService {
     /** Resolves when the import settles. An `auto` request is a no-op unless the last import is stale. */
     async triggerEmailImport(trigger: EmailImportTrigger) {
         try {
-            await this.electronService.ipcRenderer.invoke('trigger-email-import', { trigger })
+            await this.electronService.api.triggerEmailImport({ trigger })
         } catch (error) {
             // Before the service starts, there is no progress event to report a failed manual request.
             if (trigger === 'manual') {
@@ -108,11 +102,11 @@ export class FeedService {
         }
     }
     cancelEmailImport() {
-        this.electronService.ipcRenderer.send('email-import-abort')
+        this.electronService.api.cancelEmailImport()
     }
 
     async loadFeed(index: number, count: number, excludedIds: string[] = []): Promise<HydratedFeedItem[]> {
-        const result = await this.electronService.ipcRenderer.invoke('load-feed', {
+        const result = await this.electronService.api.loadFeed({
             index,
             count,
             excludedIds,
@@ -129,7 +123,7 @@ export class FeedService {
      * come back under the requested IDs, still carrying an `error` if they failed again.
      */
     async reloadFeedItems(ids: string[]): Promise<HydratedFeedItem[]> {
-        const result = await this.electronService.ipcRenderer.invoke('reload-feed-items', { ids })
+        const result = await this.electronService.api.reloadFeedItems({ ids })
         if (!Array.isArray(result)) {
             throw new UiSideException(result.message, result.userFacingMessage ?? USE_SAME_MESSAGE)
         }
@@ -139,16 +133,16 @@ export class FeedService {
 
     /** Page previews for links on loaded releases, keyed by URL. URLs without a preview are absent. */
     loadLinkPreviews(urls: string[]): Promise<Record<string, ScrapedLinkMetadata>> {
-        return this.electronService.ipcRenderer.invoke('load-link-previews', { urls })
+        return this.electronService.api.loadLinkPreviews({ urls })
     }
 
     async hasFeed(): Promise<boolean> {
-        const hasFeed = await this.electronService.ipcRenderer.invoke('has-feed')
+        const hasFeed = await this.electronService.api.hasFeed()
 
         return hasFeed
     }
 
     markFeedItemViewed(view: FeedItemView): Promise<void> {
-        return this.electronService.ipcRenderer.invoke('mark-feed-item-viewed', view)
+        return this.electronService.api.markFeedItemViewed(view)
     }
 }

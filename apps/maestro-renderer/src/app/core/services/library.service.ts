@@ -1,15 +1,13 @@
-import { computed, inject, Injectable, signal } from '@angular/core'
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
-import {
-    LibraryAlbumPreview,
-    LibraryIpcChannel,
-    LibraryLastScanInfo,
+import { computed, inject, Injectable } from '@angular/core'
+import { toSignal } from '@angular/core/rxjs-interop'
+import type {
     LibraryFolderValidation,
+    LibraryScanSnapshot,
     LibraryScanStatus,
     LibraryScanStatusEvent,
     StartLibraryScanRequest,
 } from '@release-maestro/core'
-import { fromEventPattern, map } from 'rxjs'
+import { EMPTY, merge, scan, Subject } from 'rxjs'
 import { ElectronService } from './electron/electron.service'
 import { SettingsService } from '../settings/settings.service'
 
@@ -20,16 +18,17 @@ import { SettingsService } from '../settings/settings.service'
  */
 const MOSAIC_ALBUM_LIMIT = 200
 
-/**
- * Renderer-side view of the main-process-owned library scan lifecycle.
- *
- * The main process broadcasts full status snapshots on `library:scan-status`
- * (throttled), so this service just mirrors the latest event into signals.
- * It subscribes eagerly for the whole app lifetime and seeds itself from
- * `library:get-scan-status`. Push events and pulled snapshots are ordered by
- * `(scanId, revision)` — whichever is newer wins, so races between the two can
- * never regress local state.
- */
+interface ScanState extends LibraryScanSnapshot {
+    albumCount: number
+}
+
+type ScanReply = LibraryScanSnapshot | { status: LibraryScanStatus }
+
+function emptyScanState(): ScanState {
+    return { status: null, albums: [], albumCount: 0, lastScan: null }
+}
+
+/** Main owns the scan. The renderer orders replies and broadcasts by scan ID and revision (ADR 0001). */
 @Injectable({
     providedIn: 'root',
 })
@@ -37,23 +36,22 @@ export class LibraryService {
     private electronService = inject(ElectronService)
     private settingsService = inject(SettingsService)
 
-    private readonly scanStatus_ = signal<LibraryScanStatus | null>(null)
-    private readonly mosaicAlbums_ = signal<LibraryAlbumPreview[]>([])
-    private readonly lastScan_ = signal<LibraryLastScanInfo | null>(null)
-    private readonly mosaicAlbumCount_ = signal(0)
-    private seenCoverPaths = new Set<string>()
+    private readonly scanReplies$ = new Subject<ScanReply>()
+    private readonly state = toSignal(
+        merge(
+            this.electronService.isElectron ? this.electronService.api.scanStatus$ : EMPTY,
+            this.scanReplies$,
+        ).pipe(scan(reduceScanState, emptyScanState())),
+        { initialValue: emptyScanState() },
+    )
 
-    /** Latest scan status snapshot (null until the first scan of this app session). */
-    readonly scanStatus = this.scanStatus_.asReadonly()
-    /**
-     * Album cover previews of the current/last scan, in arrival order — the most
-     * recent {@link MOSAIC_ALBUM_LIMIT} of them (for the mosaic).
-     */
-    readonly mosaicAlbums = this.mosaicAlbums_.asReadonly()
-    /** Total previews received for the current scan; `mosaicAlbums` is its bounded tail. */
-    readonly mosaicAlbumCount = this.mosaicAlbumCount_.asReadonly()
+    /** Latest status, or null until the first scan of this session. */
+    readonly scanStatus = computed(() => this.state().status)
+    /** Recent covers in arrival order, bounded even on a large initial import. */
+    readonly mosaicAlbums = computed(() => this.state().albums)
+    readonly mosaicAlbumCount = computed(() => this.state().albumCount)
     /** Persisted aggregate of the last completed scan. */
-    readonly lastScan = this.lastScan_.asReadonly()
+    readonly lastScan = computed(() => this.state().lastScan)
 
     readonly isScanning = computed(() => {
         const phase = this.scanStatus()?.phase
@@ -65,52 +63,23 @@ export class LibraryService {
         return (status.readDone / status.readTotal) * 100
     })
 
-    /** Resolves after the initial snapshot attempt, even if the user needs to retry a scan. */
-    readonly synced: Promise<void>
-
-    constructor() {
-        if (!this.electronService.isElectron) {
-            this.synced = Promise.resolve()
-            return
-        }
-
-        fromEventPattern<[Electron.IpcRendererEvent, LibraryScanStatusEvent]>(
-            handler => this.electronService.ipcRenderer.on(LibraryIpcChannel.scanStatus, handler),
-            handler => this.electronService.ipcRenderer.off(LibraryIpcChannel.scanStatus, handler),
-        )
-            .pipe(
-                map(([_event, statusEvent]) => statusEvent),
-                takeUntilDestroyed(),
-            )
-            .subscribe(statusEvent => this.applyStatusEvent(statusEvent))
-
-        this.synced = this.refreshSnapshot()
-    }
+    // Keep this after toSignal so the listener is in place before we request the snapshot.
+    readonly synced = this.electronService.isElectron ? this.refreshSnapshot() : Promise.resolve()
 
     async refreshSnapshot(): Promise<void> {
-        const snapshot = await this.electronService.ipcRenderer
-            .invoke(LibraryIpcChannel.getScanStatus)
-            .catch(error => {
-                // Folder selection and later scan events remain usable without an initial snapshot.
-                console.error('Failed to load the library scan status:', error)
-            })
-        if (!snapshot) return
-        this.lastScan_.set(snapshot.lastScan)
-        if (snapshot.status && this.applyStatus(snapshot.status)) {
-            // The pulled snapshot is authoritative for this scan: reseed the mosaic
-            // from its retained album tail (dedup state included).
-            this.seenCoverPaths = new Set(snapshot.albums.map(album => album.coverPath))
-            this.mosaicAlbums_.set(snapshot.albums)
-            this.mosaicAlbumCount_.set(snapshot.albums.length)
-        }
+        const snapshot = await this.electronService.api.getScanStatus().catch(error => {
+            // Folder selection and later scan events remain usable without an initial snapshot.
+            console.error('Failed to load the library scan status:', error)
+        })
+        if (snapshot) this.scanReplies$.next(snapshot)
     }
 
     pickFolders(): Promise<string[] | null> {
-        return this.electronService.ipcRenderer.invoke(LibraryIpcChannel.pickFolders)
+        return this.electronService.api.pickFolders()
     }
 
     validateFolders(paths: string[]): Promise<LibraryFolderValidation[]> {
-        return this.electronService.ipcRenderer.invoke(LibraryIpcChannel.validateFolders, { paths })
+        return this.electronService.api.validateFolders({ paths })
     }
 
     /**
@@ -122,16 +91,16 @@ export class LibraryService {
         trigger: StartLibraryScanRequest['trigger'],
         paths?: string[],
     ): Promise<LibraryScanStatus> {
-        const status = await this.electronService.ipcRenderer.invoke(LibraryIpcChannel.startScan, {
+        const status = await this.electronService.api.startScan({
             trigger,
             paths,
         })
-        this.applyStatus(status)
+        this.scanReplies$.next({ status })
         return status
     }
 
     cancelScan(): void {
-        this.electronService.ipcRenderer.send(LibraryIpcChannel.cancelScan)
+        this.electronService.api.cancelScan()
     }
 
     /**
@@ -155,45 +124,45 @@ export class LibraryService {
     async setOnboardingSkipped(): Promise<void> {
         await this.settingsService.patchSettings({ library: { onboardingSkipped: true } })
     }
+}
 
-    /**
-     * Apply a status if it is strictly newer than the current one. Returns whether
-     * it was applied. Moving to a *different* scan resets the mosaic exactly once.
-     *
-     * Re-applying an already-known `(scanId, revision)` is skipped rather than
-     * re-`set` with an equal-but-fresh object: `revision` covers every mutation, so
-     * an equal one carries no news, and writing it would wake every reader — an
-     * effect that pulls a snapshot would then loop on its own writes.
-     */
-    private applyStatus(incoming: LibraryScanStatus): boolean {
-        const current = this.scanStatus_()
-        if (current) {
-            if (incoming.scanId < current.scanId) return false
-            if (incoming.scanId === current.scanId && incoming.revision <= current.revision) return false
-        }
-        if (!current || current.scanId !== incoming.scanId) {
-            this.seenCoverPaths = new Set()
-            this.mosaicAlbums_.set([])
-            this.mosaicAlbumCount_.set(0)
-        }
-        this.scanStatus_.set(incoming)
-        return true
+function reduceScanState(state: ScanState, update: ScanReply | LibraryScanStatusEvent): ScanState {
+    const current = state.status
+    const incoming = update.status
+    const isNewer =
+        incoming !== null &&
+        (!current ||
+            incoming.scanId > current.scanId ||
+            (incoming.scanId === current.scanId && incoming.revision > current.revision))
+
+    if ('albums' in update) {
+        // Only a newer snapshot can replace the mosaic. The persisted summary is independent.
+        if (isNewer) return { ...update, albumCount: update.albums.length }
+        return state.lastScan === update.lastScan ? state : { ...state, lastScan: update.lastScan }
     }
 
-    private applyStatusEvent(statusEvent: LibraryScanStatusEvent): void {
-        this.applyStatus(statusEvent.status)
+    if (isNewer) {
+        state =
+            current?.scanId === incoming.scanId
+                ? { ...state, status: incoming }
+                : { ...state, status: incoming, albums: [], albumCount: 0 }
+    }
 
-        // Album deltas are safe to merge whenever they belong to the scan we are
-        // showing — cover-path dedup makes replays idempotent.
-        const current = this.scanStatus_()
-        if (!current || current.scanId !== statusEvent.status.scanId) return
-        const additions = statusEvent.newAlbums.filter(album => !this.seenCoverPaths.has(album.coverPath))
-        if (additions.length === 0) return
-        const retained = [...this.mosaicAlbums_(), ...additions].slice(-MOSAIC_ALBUM_LIMIT)
-        // Dedup tracks the retained tail: only that tail is ever replayed to us, so
-        // there is nothing older left to guard against — and the set stays bounded.
-        this.seenCoverPaths = new Set(retained.map(album => album.coverPath))
-        this.mosaicAlbums_.set(retained)
-        this.mosaicAlbumCount_.update(count => count + additions.length)
+    // A late broadcast can still carry unseen covers for the current scan.
+    if (
+        !('newAlbums' in update) ||
+        update.status.scanId !== state.status?.scanId ||
+        !update.newAlbums.length
+    ) {
+        return state
+    }
+
+    const seen = new Set(state.albums.map(album => album.coverUrl))
+    const additions = update.newAlbums.filter(album => !seen.has(album.coverUrl))
+    if (!additions.length) return state
+    return {
+        ...state,
+        albums: [...state.albums, ...additions].slice(-MOSAIC_ALBUM_LIMIT),
+        albumCount: state.albumCount + additions.length,
     }
 }

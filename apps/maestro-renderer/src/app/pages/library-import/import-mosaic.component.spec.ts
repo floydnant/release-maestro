@@ -4,7 +4,7 @@ import { sampleMovingBacklog } from './import-mosaic.component'
 const album = (index: number): LibraryAlbumPreview => ({
     albumTitle: `Album ${index}`,
     artist: `Artist ${index}`,
-    coverPath: `/covers/${index}.jpg`,
+    coverUrl: `/covers/${index}.jpg`,
 })
 
 describe(sampleMovingBacklog.name, () => {
@@ -12,7 +12,7 @@ describe(sampleMovingBacklog.name, () => {
         const pending = [album(0), album(1)]
         const arrived = [album(2), album(3)]
 
-        expect(sampleMovingBacklog(pending, arrived).map(item => item.coverPath)).toEqual([
+        expect(sampleMovingBacklog(pending, arrived).map(item => item.coverUrl)).toEqual([
             '/covers/0.jpg',
             '/covers/1.jpg',
             '/covers/2.jpg',
@@ -25,10 +25,10 @@ describe(sampleMovingBacklog.name, () => {
         const arrived = Array.from({ length: 200 }, (_, index) => album(index + 24))
 
         const sampled = sampleMovingBacklog(pending, arrived, () => 0)
-        const sampledIndexes = sampled.map(item => Number.parseInt(item.coverPath.match(/\d+/)?.[0] ?? '-1'))
+        const sampledIndexes = sampled.map(item => Number.parseInt(item.coverUrl.match(/\d+/)?.[0] ?? '-1'))
 
         expect(sampled).toHaveLength(24)
         expect(Math.min(...sampledIndexes)).toBeGreaterThanOrEqual(128)
-        expect(sampled.at(-1)?.coverPath).toBe('/covers/223.jpg')
+        expect(sampled.at(-1)?.coverUrl).toBe('/covers/223.jpg')
     })
 })

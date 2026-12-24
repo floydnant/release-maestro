@@ -54,9 +54,13 @@ tears it down. When wrapping a source that
 emits, this is the shape — a `Subject` you own and complete, not a bare `new Observable` with manual
 bookkeeping.
 
-**Wrapping an event emitter.** `fromEventPattern` is how the renderer's `feed.service.ts` and
-`library.service.ts` adapt `ipcRenderer.on` into a stream. Prefer it over a hand-rolled `Subject` when
-the source is already an add/remove listener pair.
+**Desktop events.** Declare each notification with `defineIpcEvent` in the core IPC contract.
+Use an event name such as `scanStatus`. The renderer exposes it as a shared, readonly observable
+property, `electronService.api.scanStatus$`. See `LibraryService` for how to combine events with
+request results using `scan` and expose the reconciled state through `toSignal`.
+[`ElectronService`](../../../apps/maestro-renderer/src/app/core/services/electron/electron.service.ts)
+adapts preload callbacks with `fromEventPattern` and `share`. The first subscriber attaches the
+listener and the last unsubscribe removes it. Services own any state that late subscribers need.
 
 **Sharing one source between branches.** Use `connect`, which subscribes the source only after the
 selector's result is subscribed. Branches that result subscribes at once, as `merge` does, see every
@@ -95,8 +99,8 @@ the meaning of the data, not just the control flow.
 
 ## Subscription lifetime
 
-- Every subscription needs a defined end. In the renderer that is `takeUntilDestroyed()`; an
-  `ipcRenderer.on` listener that outlives its component fires forever and stacks up on re-entry.
+- Tie renderer subscriptions to `takeUntilDestroyed()` so stream teardown removes the preload
+  listener when the component or service is destroyed.
 - In the main process, complete the `Subject` you created. A `Subject` that never completes is a leak
   with a long fuse.
 - **Manual `.subscribe()` needs a reason.** Prefer landing a stream in state — see angular-patterns

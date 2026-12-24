@@ -45,6 +45,17 @@ describe('WebScrapingService Bandcamp previews', () => {
         })
     })
 
+    it.each([
+        ['http://artist.example/album', '/favicon.ico'],
+        ['https://artist.example/album', 'http://artist.example/icon.png'],
+    ])('keeps the preview title but omits an HTTP favicon on %s', async (url, icon) => {
+        jest.spyOn(undici, 'fetch').mockResolvedValue(
+            new Response(`<title>Release</title><link rel="icon" href="${icon}">`),
+        )
+        const service = new WebScrapingService(new BandcampHttpClient())
+        await expect(service.getLinkMetaData(url)).resolves.toMatchObject({ title: 'Release', favicon: null })
+    })
+
     it('shares simultaneous lookups and reuses parsed metadata until it expires', async () => {
         const now = jest.spyOn(Date, 'now').mockReturnValue(0)
         const fetchMock = jest.spyOn(undici, 'fetch').mockResolvedValue(new Response('<title>Artist</title>'))

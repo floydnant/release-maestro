@@ -18,13 +18,14 @@ const withLinks = (release: HydratedFeedItem, urls: string[]): HydratedFeedItem 
     data: { ...release.data, links: urls },
 })
 
-const createPreview = (url: string, title: string): ScrapedLinkMetadata => ({
-    url,
-    title,
-    description: null,
-    image: null,
-    favicon: coverArtDataUrl(title),
-})
+const createPreview = (url: string, title: string) =>
+    ({
+        url,
+        title,
+        description: null,
+        image: null,
+        favicon: coverArtDataUrl(title),
+    }) satisfies ScrapedLinkMetadata
 
 const linkPreviewCalls = async (controller: RendererScenarioController) =>
     (await controller.calls('load-link-previews')).map(call => call.payload)
@@ -77,13 +78,20 @@ test.describe('release feed link previews', () => {
                     kind: 'sequence',
                     steps: [
                         { kind: 'reject', message: 'Preview lookup failed' },
-                        { kind: 'resolve', value: { [LABEL_URL]: createPreview(LABEL_URL, 'Label Shop') } },
+                        {
+                            kind: 'resolve',
+                            value: {
+                                [LABEL_URL]: { ...createPreview(LABEL_URL, 'Label Shop'), favicon: null },
+                            },
+                        },
                     ],
                 })
                 .build(),
         )
 
-        await expect(page.getByRole('link', { name: 'Label Shop' })).toHaveAttribute('href', LABEL_URL)
+        const labelLink = page.getByRole('link', { name: 'Label Shop' })
+        await expect(labelLink).toHaveAttribute('href', LABEL_URL)
+        await expect(labelLink.getByRole('img')).toHaveCount(0)
         await expect
             .poll(() => linkPreviewCalls(controller))
             .toEqual([{ urls: [MERCH_URL] }, { urls: [LABEL_URL] }])

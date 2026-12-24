@@ -18,8 +18,9 @@ the pushed stream and the pulled `library:get-scan-status` seed can race freely 
 never regresses to stale state.
 
 Only the mosaic album covers are delta-shaped (`newAlbums`), because they accumulate without bound;
-they are deduped by display path, which makes replays idempotent. Embedded artwork uses a
-content-addressed cache path. Folder artwork keeps its original path. Both sides retain
+the scanner dedupes by display path. Embedded artwork uses a content-addressed cache path and folder
+artwork keeps its original path. The renderer dedupes by the URL issued for that path during the app
+launch, so replaying a preview is idempotent. Both sides retain
 just a bounded tail of the previews — the mosaic samples the recent window near the scan cursor
 anyway, so a whole library's worth of covers would be dead weight in memory.
 

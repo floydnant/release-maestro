@@ -1,60 +1,78 @@
 import { Injectable } from '@angular/core'
-import { AppIpcRenderer, asAppIpcRenderer } from '@release-maestro/core'
+import type { DesktopApi, DesktopEventPayloads } from '@release-maestro/core'
+import { fromEventPattern, type Observable, share } from 'rxjs'
+
+declare global {
+    interface Window {
+        maestro?: DesktopApi
+    }
+}
+
+type EventStreams = {
+    readonly [K in keyof DesktopEventPayloads as `${K}$`]: Observable<DesktopEventPayloads[K]>
+}
+
+// contextBridge proxies functions and drops class prototypes. Build each RxJS stream
+// once on the renderer side so subscribers share the same preload listener.
+function rendererApi({
+    subscriptions,
+    ...methods
+}: DesktopApi): Omit<DesktopApi, 'subscriptions'> & EventStreams {
+    const events = Object.entries(subscriptions).map(([name, listen]) => {
+        const stream = fromEventPattern(listen, (_handler, dispose: () => void) => dispose()).pipe(
+            share({ resetOnRefCountZero: true }),
+        )
+        return [`${name}$`, stream] as const
+    })
+    return { ...methods, ...(Object.fromEntries(events) as EventStreams) }
+}
 
 @Injectable({
     providedIn: 'root',
 })
 export class ElectronService {
-    ipcRenderer!: AppIpcRenderer
-    private webUtils: { getPathForFile(file: File): string } | undefined
+    private readonly desktop = window.maestro && rendererApi(window.maestro)
 
-    constructor() {
-        if (this.isElectron) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const electron = (window as any).require('electron')
-            this.ipcRenderer = asAppIpcRenderer(electron.ipcRenderer)
-            this.webUtils = electron.webUtils
-        }
+    get api() {
+        if (!this.desktop) throw new Error('Desktop API is unavailable')
+        return this.desktop
     }
 
     /** Absolute filesystem path of a dragged-and-dropped file/folder, or null. */
     getPathForFile(file: File): string | null {
         try {
-            return this.webUtils?.getPathForFile(file) || null
+            return this.desktop?.getPathForFile(file) ?? null
         } catch {
             return null
         }
     }
 
     get isElectron(): boolean {
-        return !!(window && window.process && window.process.type)
+        return !!this.desktop
     }
 
     get platform(): string | undefined {
-        if (!this.isElectron) return undefined
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        return (window as any).process.platform
+        return this.desktop?.platform
     }
 
     async openUrl(url: string) {
-        await this.ipcRenderer.invoke('open-url', url)
+        await this.api.openUrl(url)
     }
 
     /** Show a file or folder in the OS file manager (Finder / Explorer), selected. */
     async revealInFileManager(path: string) {
-        await this.ipcRenderer.invoke('reveal-in-file-manager', path)
+        await this.api.revealInFileManager(path)
     }
 
     async minimizeWindow() {
-        await this.ipcRenderer.invoke('window-minimize')
+        await this.api.minimizeWindow()
     }
 
     async toggleMaximizeWindow() {
-        return await this.ipcRenderer.invoke('window-toggle-maximize')
+        return await this.api.toggleMaximizeWindow()
     }
 
     async closeWindow() {
-        await this.ipcRenderer.invoke('window-close')
+        await this.api.closeWindow()
     }
 }
