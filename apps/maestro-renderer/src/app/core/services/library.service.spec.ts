@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing'
 import { LibraryScanSnapshot, LibraryScanStatus, LibraryScanStatusEvent } from '@release-maestro/core'
+import { Subject } from 'rxjs'
 import { ElectronService } from './electron/electron.service'
 import { LibraryService } from './library.service'
 
@@ -13,6 +14,7 @@ const status = (
     trigger: 'startup',
     phase: 'reading',
     scannedFolders: ['/music'],
+    unavailableFolders: [],
     startedAt: 1_000,
     finishedAt: null,
     discovered: 0,
@@ -33,14 +35,12 @@ const status = (
 const album = (coverUrl: string) => ({ albumTitle: null, artist: null, coverUrl })
 
 describe('LibraryService snapshot/event ordering', () => {
-    let pushEvent: (event: LibraryScanStatusEvent) => void
+    let scanEvents: Subject<LibraryScanStatusEvent>
+    const pushEvent = (event: LibraryScanStatusEvent) => scanEvents.next(event)
     let resolveSnapshot: (snapshot: LibraryScanSnapshot) => void
 
     const api = {
-        onScanStatus: jest.fn((handler: (event: LibraryScanStatusEvent) => void) => {
-            pushEvent = handler
-            return jest.fn()
-        }),
+        onScanStatus: () => scanEvents.asObservable(),
         getScanStatus: jest.fn(
             () =>
                 new Promise<LibraryScanSnapshot>(resolve => {
@@ -59,6 +59,7 @@ describe('LibraryService snapshot/event ordering', () => {
     }
 
     beforeEach(() => {
+        scanEvents = new Subject<LibraryScanStatusEvent>()
         api.getScanStatus.mockClear()
         api.validateFolders.mockReset()
         api.patchSettings.mockReset()

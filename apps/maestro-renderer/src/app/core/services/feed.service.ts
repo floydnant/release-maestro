@@ -9,7 +9,7 @@ import {
     ScrapedLinkMetadata,
     USE_SAME_MESSAGE,
 } from '@release-maestro/core'
-import { EMPTY, fromEventPattern, merge, share, Subject } from 'rxjs'
+import { EMPTY, merge, Subject } from 'rxjs'
 import { UiSideException } from '../../shared/ui-facing.exceptions'
 import { ElectronService } from './electron/electron.service'
 
@@ -73,11 +73,8 @@ export class FeedService {
     private electronService = inject(ElectronService)
     private readonly manualStartFailures = new Subject<EmailImportProgressUpdate>()
 
-    emailImportProgress$ = this.electronService.isElectron
-        ? fromEventPattern<EmailImportProgressUpdate>(
-              handler => this.electronService.api.onEmailImportProgress(handler),
-              (_handler, unsubscribe: () => void) => unsubscribe(),
-          ).pipe(share({ resetOnRefCountZero: true }))
+    readonly emailImportProgress$ = this.electronService.isElectron
+        ? this.electronService.api.onEmailImportProgress()
         : EMPTY
 
     /**

@@ -54,9 +54,11 @@ tears it down. When wrapping a source that
 emits, this is the shape — a `Subject` you own and complete, not a bare `new Observable` with manual
 bookkeeping.
 
-**Wrapping an event emitter.** The renderer's `feed.service.ts` and `library.service.ts` use
-`fromEventPattern` to adapt preload subscriptions into streams. In the remove handler, call the
-cleanup function returned by the preload subscription.
+**Desktop events.** Declare each notification with `defineIpcEvent` in the core IPC contract.
+Consume the shared observable from `ElectronService.api`, as in `electronService.api.onScanStatus()`.
+[`ElectronService`](../../../apps/maestro-renderer/src/app/core/services/electron/electron.service.ts)
+adapts preload callbacks with `fromEventPattern` and `share`. The first subscriber attaches the
+listener and the last unsubscribe removes it. Services own any state that late subscribers need.
 
 **Sharing one source between branches.** Use `connect`, which subscribes the source only after the
 selector's result is subscribed. Branches that result subscribes at once, as `merge` does, see every

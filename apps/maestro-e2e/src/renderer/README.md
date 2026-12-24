@@ -33,7 +33,8 @@ the browser look enough like Electron for the renderer:
 
 - `window.maestro` implements the preload API, reports `darwin`, and maps each method to a scenario channel.
 - Request methods return promises. Command methods record a call and return immediately.
-- Subscription methods receive event payloads and return cleanup functions.
+- `window.maestro.subscriptions` registers payload listeners and returns cleanup functions.
+  Angular consumers get shared observables through `ElectronService.api`.
 
 The scenario backend lives in the browser page. Tests control it through the returned
 `RendererScenarioController`, which uses `page.evaluate` behind the scenes.

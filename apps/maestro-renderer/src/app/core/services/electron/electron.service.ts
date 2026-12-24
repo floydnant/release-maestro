@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core'
-import type { DesktopApi } from '@release-maestro/core'
+import type { DesktopApi, DesktopEventPayloads } from '@release-maestro/core'
+import { fromEventPattern, type Observable, share } from 'rxjs'
 
 declare global {
     interface Window {
@@ -7,30 +8,48 @@ declare global {
     }
 }
 
+type EventStreams = {
+    [K in keyof DesktopEventPayloads]: () => Observable<DesktopEventPayloads[K]>
+}
+
+// contextBridge proxies functions and drops class prototypes. Build each RxJS stream
+// once on the renderer side so independent calls share the same preload listener.
+function rendererApi({ subscriptions, ...methods }: DesktopApi) {
+    const events = Object.entries(subscriptions).map(([name, listen]) => {
+        const stream = fromEventPattern(listen, (_handler, dispose: () => void) => dispose()).pipe(
+            share({ resetOnRefCountZero: true }),
+        )
+        return [name, () => stream] as const
+    })
+    return { ...methods, ...(Object.fromEntries(events) as EventStreams) }
+}
+
 @Injectable({
     providedIn: 'root',
 })
 export class ElectronService {
-    get api(): DesktopApi {
-        if (!window.maestro) throw new Error('Desktop API is unavailable')
-        return window.maestro
+    private readonly desktop = window.maestro && rendererApi(window.maestro)
+
+    get api() {
+        if (!this.desktop) throw new Error('Desktop API is unavailable')
+        return this.desktop
     }
 
     /** Absolute filesystem path of a dragged-and-dropped file/folder, or null. */
     getPathForFile(file: File): string | null {
         try {
-            return window.maestro?.getPathForFile(file) ?? null
+            return this.desktop?.getPathForFile(file) ?? null
         } catch {
             return null
         }
     }
 
     get isElectron(): boolean {
-        return !!window.maestro
+        return !!this.desktop
     }
 
     get platform(): string | undefined {
-        return window.maestro?.platform
+        return this.desktop?.platform
     }
 
     async openUrl(url: string) {

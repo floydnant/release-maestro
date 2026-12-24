@@ -901,7 +901,7 @@ export const createRendererScenario = async (
                         },
                     ]),
                 ),
-                ...Object.fromEntries(
+                subscriptions: Object.fromEntries(
                     Object.entries(channels.subscriptions).map(([name, channel]) => [
                         name,
                         (listener: Listener) => subscribe(channel, listener),

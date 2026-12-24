@@ -45,17 +45,19 @@ type DesktopRequests<Names extends keyof Operations> = {
     [K in Names]: (...args: PayloadArgs<PayloadOf<Operations[K]>>) => Promise<ResponseOf<Operations[K]>>
 }
 
-export type DesktopSubscriptions = {
-    [K in keyof typeof desktopSubscriptions]: (
-        listener: (payload: PayloadOf<Operations[K]>) => void,
-    ) => () => void
+export type DesktopEventPayloads = {
+    [K in keyof typeof desktopSubscriptions]: PayloadOf<Operations[K]>
 }
 
-export type DesktopApi = DesktopRequests<keyof typeof desktopRequests> &
-    DesktopSubscriptions & {
-        [K in keyof typeof desktopCommands]: () => void
-    } & {
-        readonly platform: string
-        getPathForFile(file: File): string | null
-        readonly debug?: DesktopRequests<keyof typeof desktopDebugRequests>
-    }
+export type DesktopSubscriptions = {
+    [K in keyof DesktopEventPayloads]: (listener: (payload: DesktopEventPayloads[K]) => void) => () => void
+}
+
+export type DesktopApi = DesktopRequests<keyof typeof desktopRequests> & {
+    [K in keyof typeof desktopCommands]: () => void
+} & {
+    readonly subscriptions: DesktopSubscriptions
+    readonly platform: string
+    getPathForFile(file: File): string | null
+    readonly debug?: DesktopRequests<keyof typeof desktopDebugRequests>
+}

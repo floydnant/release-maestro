@@ -40,8 +40,7 @@ function bindChannels<T extends Record<string, string>, R>(
 const api = {
     ...bindChannels(desktopRequests, request),
     ...bindChannels(desktopCommands, command),
-    // Each listener receives the payload declared for its channel.
-    ...(bindChannels(desktopSubscriptions, subscription) as DesktopSubscriptions),
+    subscriptions: bindChannels(desktopSubscriptions, subscription) as DesktopSubscriptions,
     platform: process.platform,
     getPathForFile(file: File) {
         return webUtils.getPathForFile(file) || null

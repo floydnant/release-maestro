@@ -8,7 +8,6 @@ import {
     LibraryScanStatusEvent,
     StartLibraryScanRequest,
 } from '@release-maestro/core'
-import { fromEventPattern } from 'rxjs'
 import { ElectronService } from './electron/electron.service'
 import { SettingsService } from '../settings/settings.service'
 
@@ -73,10 +72,8 @@ export class LibraryService {
             return
         }
 
-        fromEventPattern<LibraryScanStatusEvent>(
-            handler => this.electronService.api.onScanStatus(handler),
-            (_handler, unsubscribe: () => void) => unsubscribe(),
-        )
+        this.electronService.api
+            .onScanStatus()
             .pipe(takeUntilDestroyed())
             .subscribe(statusEvent => this.applyStatusEvent(statusEvent))
 
