@@ -277,6 +277,34 @@ describe(FeedComponent.name, () => {
             expect(retryButton()).toBeUndefined()
         })
 
+        it('skips queued scroll requests already covered by a successful page retry', async () => {
+            const releases = Array.from({ length: 8 }, (_, i) => createRelease(String(i), []))
+            const broken = failedToLoad(createRelease('broken', []), { message: 'Load failed' })
+            feedService.loadFeed
+                .mockResolvedValueOnce([broken, ...releases.slice(0, 4)])
+                .mockRejectedValueOnce(rateLimited)
+                .mockResolvedValueOnce(releases.slice(4))
+            let finishReload!: (items: HydratedFeedItem[]) => void
+            feedService.reloadFeedItems.mockReturnValueOnce(new Promise(resolve => (finishReload = resolve)))
+            const { feed, settle } = await renderFeed()
+            feed.furthestScrolledIndex.set(1)
+            await settle()
+
+            // The page retry waits behind a release reload. By the time it runs, it sees index 3.
+            feed.itemRetry$.next(broken)
+            window.dispatchEvent(new Event('online'))
+            feed.furthestScrolledIndex.set(2)
+            await settle()
+            feed.furthestScrolledIndex.set(3)
+            await settle()
+            finishReload([createRelease('broken', [])])
+            await settle()
+
+            expect(feedService.loadFeed.mock.calls.map(([, count]) => count)).toEqual([5, 2, 4])
+            expect(feed.feedState()?.pageFailure).toBeNull()
+            expect(feed.feedState()?.items).toHaveLength(9)
+        })
+
         it('shows progress while retrying the first page and drops retries raised meanwhile', async () => {
             const release = createRelease('after-retry', [])
             let rejectRetry!: (error: unknown) => void

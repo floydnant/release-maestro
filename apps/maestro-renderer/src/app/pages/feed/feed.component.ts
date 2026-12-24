@@ -288,6 +288,8 @@ export class FeedComponent {
             MAX_FEED_PAGE_SIZE,
             furthestScrolledIndex + NUM_PREFETCH_ITEMS - Math.max(lastLoadedItemIndex, 0),
         )
+        // A retry reads the latest scroll position and can fill the window of an older queued scroll.
+        if (itemCountToFetch <= 0) return state
 
         try {
             const items = await this.feedService.loadFeed(0, itemCountToFetch, [...this.loadedFeedItemIds])
