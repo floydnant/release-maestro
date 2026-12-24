@@ -23,10 +23,10 @@ describe('ElectronService', () => {
         })
         const scan = jest.fn()
         window.maestro = fromPartial<DesktopApi>({
-            subscriptions: { onEmailImportProgress: listen, onScanStatus: scan },
+            subscriptions: { emailImportProgress: listen, scanStatus: scan },
         })
         const service = TestBed.inject(ElectronService)
-        const progress = service.api.onEmailImportProgress()
+        const progress = service.api.emailImportProgress$
         expect(listen).not.toHaveBeenCalled()
 
         const first = jest.fn()
@@ -34,7 +34,7 @@ describe('ElectronService', () => {
         const firstSubscription = progress.subscribe(first)
         const update: EmailImportProgressUpdate = { phase: 'started', trigger: 'manual' }
         emit(update)
-        const secondSubscription = service.api.onEmailImportProgress().subscribe(second)
+        const secondSubscription = service.api.emailImportProgress$.subscribe(second)
         expect(listen).toHaveBeenCalledTimes(1)
         expect(scan).not.toHaveBeenCalled()
         expect(second).not.toHaveBeenCalled()

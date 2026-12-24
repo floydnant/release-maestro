@@ -226,8 +226,8 @@ export const ipcOperations = {
     }),
 
     // Notifications published by main
-    onEmailImportProgress: defineIpcEvent<EmailImportProgressUpdate>()({ channel: 'email-import-progress' }),
-    onScanStatus: defineIpcEvent<LibraryScanStatusEvent>()({ channel: 'library:scan-status' }),
+    emailImportProgress: defineIpcEvent<EmailImportProgressUpdate>()({ channel: 'email-import-progress' }),
+    scanStatus: defineIpcEvent<LibraryScanStatusEvent>()({ channel: 'library:scan-status' }),
 } satisfies IpcOperations
 
 export type StartLibraryScanRequest = PayloadOf<typeof ipcOperations.startScan>

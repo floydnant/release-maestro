@@ -9,17 +9,20 @@ declare global {
 }
 
 type EventStreams = {
-    [K in keyof DesktopEventPayloads]: () => Observable<DesktopEventPayloads[K]>
+    readonly [K in keyof DesktopEventPayloads as `${K}$`]: Observable<DesktopEventPayloads[K]>
 }
 
 // contextBridge proxies functions and drops class prototypes. Build each RxJS stream
-// once on the renderer side so independent calls share the same preload listener.
-function rendererApi({ subscriptions, ...methods }: DesktopApi) {
+// once on the renderer side so subscribers share the same preload listener.
+function rendererApi({
+    subscriptions,
+    ...methods
+}: DesktopApi): Omit<DesktopApi, 'subscriptions'> & EventStreams {
     const events = Object.entries(subscriptions).map(([name, listen]) => {
         const stream = fromEventPattern(listen, (_handler, dispose: () => void) => dispose()).pipe(
             share({ resetOnRefCountZero: true }),
         )
-        return [name, () => stream] as const
+        return [`${name}$`, stream] as const
     })
     return { ...methods, ...(Object.fromEntries(events) as EventStreams) }
 }

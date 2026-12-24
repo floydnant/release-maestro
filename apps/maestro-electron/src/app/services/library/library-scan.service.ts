@@ -436,7 +436,7 @@ export class LibraryScanService {
         }
         for (const win of BrowserWindow.getAllWindows()) {
             if (!win.isDestroyed()) {
-                toRendererEmitter(win.webContents).send(ipcOperations.onScanStatus, event)
+                toRendererEmitter(win.webContents).send(ipcOperations.scanStatus, event)
             }
         }
     }

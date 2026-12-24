@@ -74,7 +74,7 @@ export class FeedService {
     private readonly manualStartFailures = new Subject<EmailImportProgressUpdate>()
 
     readonly emailImportProgress$ = this.electronService.isElectron
-        ? this.electronService.api.onEmailImportProgress()
+        ? this.electronService.api.emailImportProgress$
         : EMPTY
 
     /**

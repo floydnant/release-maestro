@@ -37,7 +37,7 @@ type BroadcastProgress = (update: EmailImportProgressUpdate) => void
 const broadcastToAllWindows: BroadcastProgress = update => {
     for (const win of BrowserWindow.getAllWindows()) {
         if (!win.isDestroyed())
-            toRendererEmitter(win.webContents).send(ipcOperations.onEmailImportProgress, update)
+            toRendererEmitter(win.webContents).send(ipcOperations.emailImportProgress, update)
     }
 }
 

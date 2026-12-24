@@ -40,7 +40,10 @@ describe('LibraryService snapshot/event ordering', () => {
     let resolveSnapshot: (snapshot: LibraryScanSnapshot) => void
 
     const api = {
-        onScanStatus: () => scanEvents.asObservable(),
+        get scanStatus$() {
+            return scanEvents.asObservable()
+        },
+        startScan: jest.fn(),
         getScanStatus: jest.fn(
             () =>
                 new Promise<LibraryScanSnapshot>(resolve => {
@@ -60,6 +63,7 @@ describe('LibraryService snapshot/event ordering', () => {
 
     beforeEach(() => {
         scanEvents = new Subject<LibraryScanStatusEvent>()
+        api.startScan.mockReset()
         api.getScanStatus.mockClear()
         api.validateFolders.mockReset()
         api.patchSettings.mockReset()
@@ -129,6 +133,54 @@ describe('LibraryService snapshot/event ordering', () => {
 
         expect(service.scanStatus()?.scanId).toBe(2)
         expect(service.mosaicAlbums()).toHaveLength(0)
+    })
+
+    it('shows the new scan when startScan resolves ahead of the first broadcast', async () => {
+        const service = setup()
+        resolveSnapshot({ status: status(1, 8), albums: [album('/covers/old')], lastScan: null })
+        await service.synced
+        const started = status(2, 1, { trigger: 'manual' })
+        api.startScan.mockResolvedValue(started)
+
+        await service.startScan('manual')
+
+        expect(service.scanStatus()).toBe(started)
+        expect(service.mosaicAlbums()).toEqual([])
+        expect(service.mosaicAlbumCount()).toBe(0)
+    })
+
+    it('keeps progress and covers pushed before the start reply arrives', async () => {
+        const service = setup()
+        api.startScan.mockResolvedValue(status(2, 1))
+        const starting = service.startScan('manual')
+        const progress = status(2, 3)
+        pushEvent({ status: progress, newAlbums: [album('/covers/a')] })
+        await starting
+
+        expect(service.scanStatus()).toBe(progress)
+        expect(service.mosaicAlbums()).toEqual([album('/covers/a')])
+    })
+
+    it('releases the scan listener when Angular destroys the service', () => {
+        setup()
+        expect(scanEvents.observed).toBe(true)
+
+        TestBed.resetTestingModule()
+
+        expect(scanEvents.observed).toBe(false)
+    })
+
+    it('merges unseen covers from a late event for the current scan without rewinding status', async () => {
+        const service = setup()
+        const latest = status(1, 5)
+        resolveSnapshot({ status: latest, albums: [album('/covers/a')], lastScan: null })
+        await service.synced
+
+        pushEvent({ status: status(1, 3), newAlbums: [album('/covers/a'), album('/covers/b')] })
+
+        expect(service.scanStatus()).toBe(latest)
+        expect(service.mosaicAlbums()).toEqual([album('/covers/a'), album('/covers/b')])
+        expect(service.mosaicAlbumCount()).toBe(2)
     })
 
     it('moving to a new scan resets the mosaic exactly once and re-dedupes covers', () => {

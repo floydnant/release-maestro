@@ -55,7 +55,9 @@ emits, this is the shape — a `Subject` you own and complete, not a bare `new O
 bookkeeping.
 
 **Desktop events.** Declare each notification with `defineIpcEvent` in the core IPC contract.
-Consume the shared observable from `ElectronService.api`, as in `electronService.api.onScanStatus()`.
+Use an event name such as `scanStatus`. The renderer exposes it as a shared, readonly observable
+property, `electronService.api.scanStatus$`. See `LibraryService` for how to combine events with
+request results using `scan` and expose the reconciled state through `toSignal`.
 [`ElectronService`](../../../apps/maestro-renderer/src/app/core/services/electron/electron.service.ts)
 adapts preload callbacks with `fromEventPattern` and `share`. The first subscriber attaches the
 listener and the last unsubscribe removes it. Services own any state that late subscribers need.

@@ -181,7 +181,7 @@ test.describe('renderer scenario preload API', () => {
         const controller = await createRendererScenario(page, scenarioBuilder().build())
         await page.evaluate(() => {
             window.scenarioProgress = []
-            const dispose = window.maestro.subscriptions.onEmailImportProgress(update => {
+            const dispose = window.maestro.subscriptions.emailImportProgress(update => {
                 window.scenarioProgress.push(update)
                 dispose()
             })
