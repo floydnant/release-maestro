@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { ElectronApplication, Page } from 'playwright'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { buildTaggedLibrary, cleanupTaggedLibraries } from '../fixtures/tagged-library.fixture'
 import { coverArtSvg } from '../fixtures/cover-art.fixture'
 import { launchReleaseMaestro } from './launch-release-maestro'
@@ -147,7 +148,8 @@ test('shows folder artwork for a track without embedded art', async ({}, testInf
             album: 'Test album',
         },
     ])
-    await writeFile(join(libraryDir, 'Cover #1.svg'), coverArtSvg('folder-artwork'))
+    const artworkPath = join(libraryDir, 'Cover #1.svg')
+    await writeFile(artworkPath, coverArtSvg('folder-artwork'))
 
     electronApp = await launchReleaseMaestro(appDataDir, testInfo)
     page = await electronApp.firstWindow()
@@ -159,6 +161,17 @@ test('shows folder artwork for a track without embedded art', async ({}, testInf
     const cover = page.getByTestId('import-mosaic').locator('img')
     await expect(cover).toHaveAttribute('src', /^release-maestro:\/\/cover-art\//)
     await expect.poll(() => cover.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(300)
+
+    // The same image must be inaccessible by direct file URL.
+    const directLoad = await page.evaluate(async url => {
+        const image = new Image()
+        image.src = url
+        return image.decode().then(
+            () => true,
+            () => false,
+        )
+    }, pathToFileURL(artworkPath).href)
+    expect(directLoad).toBe(false)
 })
 
 test('failed files surface in Library Settings, linked from onboarding', async ({}, testInfo) => {

@@ -39,7 +39,7 @@ export function handle<T extends IpcOperationOfKind<'request'>>(
         ...args: PayloadArgs<PayloadOf<T>>
     ) => ResponseOf<T> | Promise<ResponseOf<T>>,
 ): void {
-    if (app.isPackaged && 'developmentOnly' in operation && operation.developmentOnly) return
+    if ('developmentOnly' in operation && operation.developmentOnly && !App.debugIpcEnabled) return
     ipcMain.handle(operation.channel, (event, ...args: unknown[]) => {
         if (!isTrustedSender(event)) throw new Error('Rejected IPC from an untrusted frame')
         return listener(event, ...parseArgs(operation, args))

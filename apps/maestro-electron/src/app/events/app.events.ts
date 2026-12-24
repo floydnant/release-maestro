@@ -4,7 +4,7 @@
  */
 
 import { isAbsolute } from 'node:path'
-import { app, dialog, ipcMain, shell } from 'electron'
+import { dialog, ipcMain, shell } from 'electron'
 import { diContainer } from '../di'
 // import { DatabaseClient } from '../database/database.client' // TODO: Use when needed
 import { Exception, ipcOperations, type FeedLoadError } from '@release-maestro/core'
@@ -173,7 +173,7 @@ handle(ipcOperations.validateFolders, async (_event, request) => {
 })
 
 handle(ipcOperations.startScan, async (_event, request) => {
-    if (app.isPackaged && (request.trigger === 'debug' || request.paths !== undefined)) {
+    if (!App.debugIpcEnabled && (request.trigger === 'debug' || request.paths !== undefined)) {
         throw new Error('Custom scan paths are available only in development')
     }
     if (request.paths) requireAbsolutePaths(request.paths)

@@ -22,6 +22,11 @@ export default class App {
         return isEnvironmentSet ? getFromEnvironment : !environment.production
     }
 
+    // A production bundle can also run unpackaged. A runtime override cannot grant it debug access.
+    static get debugIpcEnabled(): boolean {
+        return !app.isPackaged && !environment.production && App.isDevelopmentMode()
+    }
+
     private static onWindowAllClosed() {
         if (process.platform !== 'darwin') {
             App.application.quit()
@@ -116,7 +121,7 @@ export default class App {
                 webSecurity: true,
                 backgroundThrottling: false,
                 preload: join(__dirname, 'main.preload.js'),
-                additionalArguments: app.isPackaged ? [] : ['--release-maestro-debug'],
+                additionalArguments: App.debugIpcEnabled ? ['--release-maestro-debug'] : [],
             },
         })
         App.mainWindow.setMenu(null)

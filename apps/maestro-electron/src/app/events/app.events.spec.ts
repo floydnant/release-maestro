@@ -1,4 +1,5 @@
 import { ipcOperations } from '@release-maestro/core'
+import { fromPartial } from '@total-typescript/shoehorn'
 import { rendererAppPort } from '../constants'
 import { DiContainer } from '../utils/dependency-injection.util'
 import { EmailImportService } from '../services/feed/email-import.service'
@@ -20,8 +21,6 @@ jest.mock('electron', () => ({
     ipcMain: { handle, on },
     shell: { openExternal },
 }))
-// app.events registers every handler on import.
-jest.mock('../app', () => ({ __esModule: true, default: { mainWindow: { webContents: sender } } }))
 jest.mock('../../environments/environment', () => ({ environment: { production: false } }))
 jest.mock('../di', () => ({ diContainer }))
 jest.mock('../services/feed/email-import.service', () => ({
@@ -37,7 +36,10 @@ jest.mock('../services/library/library-scan.service', () => ({
 jest.mock('../services/metadata/metadata.backend.service', () => ({}))
 jest.mock('../services/settings.backend.service', () => ({}))
 
+import App from '../app'
 import './app.events'
+
+App.mainWindow = fromPartial<Electron.BrowserWindow>({ webContents: sender })
 
 describe.each([
     [ipcOperations.cancelEmailImport.channel, EmailImportService],
@@ -117,45 +119,62 @@ describe('open-url IPC boundary', () => {
     )
 })
 
-it.each([false, true])('registers the declared operations with packaged=%s', packaged => {
-    const firstRequest = handle.mock.calls.length
-    const firstCommand = on.mock.calls.length
-    mockApp.isPackaged = packaged
-    try {
-        jest.isolateModules(() => {
-            jest.requireActual('./app.events')
-            jest.requireActual('./electron.events')
-        })
-    } finally {
-        mockApp.isPackaged = false
-    }
+it.each([
+    { packaged: false, production: false, dev: '1', debug: true },
+    { packaged: false, production: false, dev: '0', debug: false },
+    { packaged: false, production: true, dev: '1', debug: false },
+    { packaged: true, production: false, dev: '1', debug: false },
+    { packaged: true, production: true, dev: '1', debug: false },
+])(
+    'registers the declared operations with packaged=$packaged, production=$production, ELECTRON_IS_DEV=$dev',
+    ({ packaged, production, dev, debug }) => {
+        const firstRequest = handle.mock.calls.length
+        const firstCommand = on.mock.calls.length
+        const env = jest.replaceProperty(process, 'env', { ...process.env, ELECTRON_IS_DEV: dev })
+        mockApp.isPackaged = packaged
+        try {
+            jest.isolateModules(() => {
+                jest.requireMock('../../environments/environment').environment.production = production
+                jest.requireActual('./app.events')
+                jest.requireActual('./electron.events')
+            })
+        } finally {
+            mockApp.isPackaged = false
+            env.restore()
+        }
 
-    const expected = Object.values(ipcOperations).filter(
-        operation => !packaged || !('developmentOnly' in operation && operation.developmentOnly),
-    )
-    expect(
-        handle.mock.calls
+        const expected = Object.values(ipcOperations).filter(
+            operation => debug || !('developmentOnly' in operation && operation.developmentOnly),
+        )
+        const requests = handle.mock.calls
             .slice(firstRequest)
             .map(([channel]) => channel)
-            .sort(),
-    ).toEqual(
-        expected
-            .filter(operation => operation.kind === 'request')
-            .map(operation => operation.channel)
-            .sort(),
-    )
-    expect(
-        on.mock.calls
-            .slice(firstCommand)
-            .map(([channel]) => channel)
-            .sort(),
-    ).toEqual(
-        expected
-            .filter(operation => operation.kind === 'command')
-            .map(operation => operation.channel)
-            .sort(),
-    )
-})
+            .sort()
+        // Keep this policy independent of the developmentOnly flags used to derive the API.
+        if (!debug) {
+            expect(requests).not.toContain(ipcOperations.pingMetadata.channel)
+            expect(requests).not.toContain(ipcOperations.readMetadata.channel)
+            expect(requests).not.toContain(ipcOperations.writeMetadata.channel)
+        }
+        expect(requests).toEqual(
+            expected
+                .filter(operation => operation.kind === 'request')
+                .map(operation => operation.channel)
+                .sort(),
+        )
+        expect(
+            on.mock.calls
+                .slice(firstCommand)
+                .map(([channel]) => channel)
+                .sort(),
+        ).toEqual(
+            expected
+                .filter(operation => operation.kind === 'command')
+                .map(operation => operation.channel)
+                .sort(),
+        )
+    },
+)
 
 it('lets the folder service validate relative paths from existing settings', async () => {
     const registration = handle.mock.calls.find(([channel]) => channel === 'library:validate-folders')
