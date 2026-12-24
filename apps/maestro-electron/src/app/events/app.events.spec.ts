@@ -1,5 +1,7 @@
+import { tmpdir } from 'node:os'
 import { ipcOperations } from '@release-maestro/core'
 import { fromPartial } from '@total-typescript/shoehorn'
+import { environment } from '../../environments/environment'
 import { rendererAppPort } from '../constants'
 import { DiContainer } from '../utils/dependency-injection.util'
 import { EmailImportService } from '../services/feed/email-import.service'
@@ -173,6 +175,25 @@ it.each([
                 .map(operation => operation.channel)
                 .sort(),
         )
+    },
+)
+
+it.each([{ trigger: 'debug' }, { trigger: 'manual', paths: [tmpdir()] }])(
+    'rejects a $trigger scan with development-only options in an unpackaged production build',
+    async request => {
+        const startScan = handle.mock.calls.find(
+            ([channel]) => channel === ipcOperations.startScan.channel,
+        )?.[1]
+        if (!startScan) throw new Error('Scan handler was not registered')
+        const production = jest.replaceProperty(environment, 'production', true)
+        const lookup = jest.spyOn(diContainer, 'get')
+        try {
+            await expect(startScan(trustedEvent, request)).rejects.toThrow('only in development')
+            expect(lookup).not.toHaveBeenCalled()
+        } finally {
+            lookup.mockRestore()
+            production.restore()
+        }
     },
 )
 
