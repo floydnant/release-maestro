@@ -18,13 +18,29 @@ const parseTralbumData = ($: CheerioAPI): AttributeTralbumData => {
     return tralbumDataAttrSchema.parse(parsed)
 }
 
+/**
+ * The whole bio's markup. Bandcamp hides the end of a long bio in `.peekaboo-text`, behind a "more"
+ * control of its own; the feed shortens the bio to fit its own layout instead.
+ */
+const parseBandBio = ($: CheerioAPI): string | null => {
+    const bio = $('#bio-container #bio-text').first().clone()
+    bio.find('.peekaboo-link, .lightweightBreak').remove()
+    bio.find('.peekaboo-text').each((_, hidden) => {
+        $(hidden).replaceWith($(hidden).html() ?? '')
+    })
+    // Collapsing whitespace only drops the markup's indentation: Bandcamp breaks lines with `<br>`.
+    return (
+        bio
+            .html()
+            ?.replace(/[ \t\n\r\f]+/g, ' ')
+            .trim() || null
+    )
+}
+
 const parseBandData = ($: CheerioAPI): BandData | null => {
     const bandImageUrl = $('#bio-container img').attr('src')
     const bandName = $('#bio-container #band-name-location .title').text()
     const bandLocation = $('#bio-container #band-name-location .location').text()
-    const bandBioText =
-        $('#bio-container #bio-text').contents().first().text() +
-        $('#bio-container #bio-text .peekaboo-text').text()
     // @TODO: the recommended link could prove useful for crawling the network of labels/artists in the future
     const bandLinks = $('#bio-container #band-links a, #bio-container #recommended a')
         .map((_, link) => {
@@ -40,7 +56,7 @@ const parseBandData = ($: CheerioAPI): BandData | null => {
         name: bandName,
         imageUrl: bandImageUrl || null,
         location: bandLocation || null,
-        bio: bandBioText || null,
+        bio: parseBandBio($),
         links: bandLinks,
     }
 }
@@ -79,10 +95,8 @@ export class BandcampApiBackendService {
             }
             throw err
         }
-        const bandData = parseBandData($)
-
-        // Resolve links before extracting either section. Electron must receive Bandcamp URLs.
-        $('#trackInfoInner > div.tralbumData a[href]')
+        // Resolve links before extracting the release copy or the band bio. Electron must receive Bandcamp URLs.
+        $('#trackInfoInner > div.tralbumData a[href], #bio-container #bio-text a[href]')
             .toArray()
             .forEach(link => {
                 const cheerioLink = $(link)
@@ -91,7 +105,10 @@ export class BandcampApiBackendService {
                 if (resolved) cheerioLink.attr('href', resolved.href)
                 cheerioLink.attr('target', '_blank')
                 cheerioLink.attr('rel', 'noopener noreferrer')
+                // `noreferrer` already withholds the referrer. The renderer's sanitizer would drop this with a warning.
+                cheerioLink.removeAttr('referrerpolicy')
             })
+        const bandData = parseBandData($)
 
         const about = $('#trackInfoInner > div.tralbumData.tralbum-about').html() || ''
         const aboutLinks = $('#trackInfoInner > div.tralbumData.tralbum-about a')

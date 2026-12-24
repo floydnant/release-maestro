@@ -43,8 +43,9 @@ const checkout = ({
     checkouts.push(root)
     mkdirSync(join(root, 'dist/security'), { recursive: true })
     const runtime = nodeRuntimeFixture()
+    runtime.schedule.v26.lts = '2026-10-10'
     runtime.releases = runtime.releases
-        .filter(release => runtimeUpdate || ['v22.23.4', 'v24.22.1'].includes(release.version))
+        .filter(release => runtimeUpdate || ['v22.23.4', 'v24.22.1', 'v26.15.0'].includes(release.version))
         .map(release => ({ ...release, date: '2026-10-11' }))
     const files = {
         'package.json': JSON.stringify({ engines: { node: runtime.range } }, null, 4) + '\n',
@@ -589,7 +590,7 @@ test('a pin-only repair reports the actual runtime change instead of identical m
     const { root, options, report } = checkout({ runtimeUpdate: true })
     writeFileSync(
         join(root, 'package.json'),
-        JSON.stringify({ engines: { node: '>= 22.24.0 < 23 || >= 24.23.0 < 25' } }),
+        JSON.stringify({ engines: { node: '>= 22.24.0 < 23 || >= 24.23.0 < 25 || >= 26.15.0 < 27' } }),
     )
     await remediate('apply', options)
     assert.match(report(), /Node.js 24 runtime pin: 24.22.1 → \[24.23.0\]/)

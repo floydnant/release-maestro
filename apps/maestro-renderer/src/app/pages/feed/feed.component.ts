@@ -52,13 +52,13 @@ import { FeedService } from '../../core/services/feed.service'
 import { IconComponent } from '../../shared/components/icon/icon.component'
 import { ProgressRingComponent } from '../../shared/components/progress-ring/progress-ring.component'
 import { IntersectionDirective } from '../../shared/directives/intersection.directive'
-import { SafePipe } from '../../shared/pipes/safe.pipe'
 import {
     formatCalendarDateRelative,
     formatDuration,
     formatReleaseDate,
 } from '../../shared/utils/formatting.utils'
 import { settingsLink } from '../settings/settings-link'
+import { BandBioComponent } from './band-bio.component'
 import { FanAvatarStackComponent } from './fan-avatar-stack.component'
 import {
     FeedAction,
@@ -95,12 +95,12 @@ const getUserFacingErrorMessage = (error: unknown) => {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         CommonModule,
-        SafePipe,
         IntersectionDirective,
         ProgressRingComponent,
         IconComponent,
         RouterModule,
         HlmButtonImports,
+        BandBioComponent,
         FanAvatarStackComponent,
         ReleaseLoadStatusComponent,
         ReleaseLinksComponent,

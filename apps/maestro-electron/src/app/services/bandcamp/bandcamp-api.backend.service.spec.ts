@@ -1,5 +1,7 @@
+import undici, { getGlobalDispatcher, Headers, Response } from 'undici'
 import { load } from 'cheerio'
 import { createServer } from 'node:http'
+import tls from 'node:tls'
 import { BandcampApiBackendService } from './bandcamp-api.backend.service'
 import {
     BandcampApiMalformedTralbumDataException,
@@ -95,6 +97,42 @@ describe('BandcampApiBackendService HTTP hydration', () => {
         expect(release.aboutLinks).toEqual([{ url: 'https://label.example/', text: 'the label' }])
     })
 
+    it('hydrates pages without using the HTTP client bundled in Electron', async () => {
+        const bundledFetch = jest
+            .spyOn(globalThis, 'fetch')
+            .mockRejectedValue(new Error('Bundled HTTP client is unavailable'))
+        const sharedDispatch = jest.spyOn(getGlobalDispatcher(), 'dispatch').mockImplementation(() => {
+            throw new Error('Shared HTTP dispatcher is unavailable')
+        })
+        try {
+            const release = await new BandcampApiBackendService(new BandcampHttpClient()).scrapeTralbumInfo(
+                `${origin}/album/night-signals`,
+            )
+            expect(release.title).toBe('Night Signals')
+            expect(bundledFetch).not.toHaveBeenCalled()
+            expect(sharedDispatch).not.toHaveBeenCalled()
+        } finally {
+            bundledFetch.mockRestore()
+            sharedDispatch.mockRestore()
+        }
+    })
+
+    it('offers only HTTP/1.1 when connecting over TLS', async () => {
+        const client = new BandcampHttpClient()
+        const connect = jest.spyOn(tls, 'connect').mockImplementation(() => {
+            throw new Error('Stop before opening the TLS socket')
+        })
+        const url = new URL('/album/protocol-check', origin)
+        url.protocol = 'https:'
+
+        try {
+            await expect(client.get(url.href)).rejects.toThrow('Failed to fetch page')
+            expect(connect).toHaveBeenCalledWith(expect.objectContaining({ ALPNProtocols: ['http/1.1'] }))
+        } finally {
+            connect.mockRestore()
+        }
+    })
+
     it('reports malformed Bandcamp data as a hydration error', async () => {
         await expect(service.scrapeTralbumInfo(`${origin}/album/malformed`)).rejects.toBeInstanceOf(
             BandcampApiMalformedTralbumDataException,
@@ -117,7 +155,7 @@ describe('BandcampApiBackendService release links', () => {
             current: { title: 'Elemento', type: 'track', id: 123 },
             trackinfo: [],
         }
-        jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+        jest.spyOn(undici, 'fetch').mockResolvedValue(
             new Response(`
                 <div data-tralbum='${JSON.stringify(tralbum)}'></div>
                 <div id="trackInfoInner">
@@ -154,15 +192,13 @@ describe('BandcampApiBackendService release links', () => {
             }
             // Bandcamp serves bots directly; other clients get a 301 to the custom domain,
             // which sends a 303 back to Bandcamp. Replaying that pair must still hydrate.
-            const fetchMock = jest
-                .spyOn(globalThis, 'fetch')
-                .mockImplementation(async (requestedUrl, init) => {
-                    if (requestedUrl === customUrl)
-                        return new Response(null, { status: 303, headers: { Location: url } })
-                    if (!/bot/i.test(new Headers(init?.headers).get('User-Agent') ?? ''))
-                        return new Response(null, { status: 301, headers: { Location: customUrl } })
-                    return new Response(`<div data-tralbum='${JSON.stringify(tralbum)}'></div>`)
-                })
+            const fetchMock = jest.spyOn(undici, 'fetch').mockImplementation(async (requestedUrl, init) => {
+                if (requestedUrl === customUrl)
+                    return new Response(null, { status: 303, headers: { Location: url } })
+                if (!/bot/i.test(new Headers(init?.headers).get('User-Agent') ?? ''))
+                    return new Response(null, { status: 301, headers: { Location: customUrl } })
+                return new Response(`<div data-tralbum='${JSON.stringify(tralbum)}'></div>`)
+            })
             const service = new BandcampApiBackendService(new BandcampHttpClient())
 
             await expect(service.scrapeTralbumInfo(url, undefined, purpose)).resolves.toMatchObject({
@@ -181,7 +217,7 @@ describe('BandcampApiBackendService release links', () => {
             trackinfo: [],
         })}'></div>`
         const fetchMock = jest
-            .spyOn(globalThis, 'fetch')
+            .spyOn(undici, 'fetch')
             .mockResolvedValueOnce(new Response('<html>Please try again later</html>'))
             .mockResolvedValueOnce(new Response(html))
         const service = new BandcampApiBackendService(new BandcampHttpClient())
@@ -195,7 +231,7 @@ describe('BandcampApiBackendService release links', () => {
     it.each(['/', '/album/', '/track/elemento', null, undefined])(
         'keeps a track without an album when album_url is %s',
         async albumUrl => {
-            jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+            jest.spyOn(undici, 'fetch').mockResolvedValue(
                 new Response(
                     `<div data-tralbum='${JSON.stringify({
                         album_url: albumUrl,
@@ -260,13 +296,13 @@ describe('Bandcamp request pacing', () => {
     })
 
     it('shares cooldowns between release lookups and Bandcamp link previews', async () => {
-        jest.useFakeTimers()
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask'] })
         const html = `<div data-tralbum='${JSON.stringify({
             current: { title: 'Album', type: 'album', id: 1 },
             trackinfo: [],
         })}'></div>`
         const fetchMock = jest
-            .spyOn(globalThis, 'fetch')
+            .spyOn(undici, 'fetch')
             .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '2' } }))
             .mockImplementation(async () => new Response(html))
         const http = new BandcampHttpClient()
@@ -285,9 +321,9 @@ describe('Bandcamp request pacing', () => {
     })
 
     it('keeps non-Bandcamp previews independent of a Bandcamp cooldown', async () => {
-        jest.useFakeTimers()
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask'] })
         const fetchMock = jest
-            .spyOn(globalThis, 'fetch')
+            .spyOn(undici, 'fetch')
             .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '3600' } }))
             .mockImplementation(async () => new Response('<title>Website</title>'))
         const http = new BandcampHttpClient()
@@ -300,5 +336,52 @@ describe('Bandcamp request pacing', () => {
             title: 'Website',
         })
         expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+})
+
+describe('BandcampApiBackendService band bio', () => {
+    const tralbum = { current: { title: 'Tidepool', type: 'album', id: 7 }, trackinfo: [] }
+    const scrapeBio = async (bioMarkup: string, url: string) => {
+        jest.spyOn(undici, 'fetch').mockResolvedValue(
+            new Response(`
+                <div data-tralbum='${JSON.stringify(tralbum)}'></div>
+                <div id="bio-container">
+                    <div id="band-name-location"><span class="title">Shore Lines</span></div>
+                    <p id="bio-text">${bioMarkup}</p>
+                </div>
+            `),
+        )
+        const release = await new BandcampApiBackendService(new BandcampHttpClient()).scrapeTralbumInfo(url)
+        return release.band?.bio
+    }
+
+    afterEach(() => jest.restoreAllMocks())
+
+    it('keeps the whole bio that Bandcamp hides behind its own "more"', async () => {
+        // Bandcamp's markup: the visible lead, the hidden rest, then the ellipsis and "more" control.
+        const bio = await scrapeBio(
+            `
+                Shore Lines is a small label for tape loops, field recordings and slow
+                <span class="peekaboo-text">ambient.<br><span class="lightweightBreak"></span><br>Since 2014, we have released patient music.</span>
+                <span class="peekaboo-link"><span class="peekaboo-ellipsis">...</span>&nbsp;<a>more</a></span>
+            `,
+            'https://shorelines.bandcamp.com/album/tidepool-long-bio',
+        )
+
+        expect(bio).toBe(
+            'Shore Lines is a small label for tape loops, field recordings and slow ambient.<br><br>' +
+                'Since 2014, we have released patient music.',
+        )
+    })
+
+    it('opens bio links outside the app at their full address', async () => {
+        const bio = await scrapeBio(
+            `Enquiries: <a href="/contact" rel="nofollow ugc" referrerpolicy="strict-origin-when-cross-origin">write to us</a>`,
+            'https://shorelines.bandcamp.com/album/tidepool-bio-link',
+        )
+
+        expect(bio).toBe(
+            'Enquiries: <a href="https://shorelines.bandcamp.com/contact" rel="noopener noreferrer" target="_blank">write to us</a>',
+        )
     })
 })

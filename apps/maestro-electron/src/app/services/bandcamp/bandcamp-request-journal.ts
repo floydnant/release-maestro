@@ -1,3 +1,4 @@
+import type { Response } from 'undici'
 import { BandcampRequestGate, BandcampRequestPurpose } from './bandcamp-request-gate'
 
 /** The requests a snapshot lists, newest last. */

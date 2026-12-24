@@ -7,9 +7,9 @@ import { nodeRuntimeErrors, planNodeSecurityUpdate } from './node-runtime.mjs'
 const plan = fixture =>
     planNodeSecurityUpdate(fixture.range, fixture.pin, fixture.releases, fixture.schedule, fixture.now)
 
-test('proposes LTS security updates for both floors and the pinned major only', () => {
+test('proposes LTS security updates for the supported floors and the pinned major only', () => {
     const update = plan(nodeRuntimeFixture())
-    assert.equal(update.range, '>= 22.24.0 < 23 || >= 24.23.0 < 25')
+    assert.equal(update.range, '>= 22.24.0 < 23 || >= 24.23.0 < 25 || >= 26.15.0 < 27')
     assert.equal(update.pin, '24.23.0')
     assert.equal(update.packages.filter(p => p.status === 'fixed').length, 2)
     assert.deepEqual(nodeRuntimeErrors(update.range, update.pin), [])
@@ -18,7 +18,7 @@ test('proposes LTS security updates for both floors and the pinned major only', 
 test('does not downgrade a newer runtime or minimum floor', () => {
     const fixture = nodeRuntimeFixture()
     fixture.pin = '24.25.0'
-    fixture.range = '>= 22.25.0 < 23 || >= 24.24.0 < 25'
+    fixture.range = '>= 22.25.0 < 23 || >= 24.24.0 < 25 || >= 26.15.0 < 27'
     const update = plan(fixture)
     assert.equal(update.pin, fixture.pin)
     assert.equal(update.range, fixture.range)
@@ -27,7 +27,7 @@ test('does not downgrade a newer runtime or minimum floor', () => {
 
 test('repairs a pin below an already raised floor after a partial prior write', () => {
     const fixture = nodeRuntimeFixture()
-    fixture.range = '>= 22.24.0 < 23 || >= 24.23.0 < 25'
+    fixture.range = '>= 22.24.0 < 23 || >= 24.23.0 < 25 || >= 26.15.0 < 27'
     const update = plan(fixture)
     assert.equal(update.pin, '24.23.0')
     assert.equal(update.packages[1].status, 'fixed')
@@ -64,7 +64,28 @@ test('invalid or incomplete upstream metadata fails closed', () => {
 })
 
 test('policy accepts future raised floors but rejects mismatched or unsupported pins', () => {
-    assert.deepEqual(nodeRuntimeErrors('>= 22.24.0 < 23 || >= 24.23.0 < 25', '24.23.1'), [])
-    assert.equal(nodeRuntimeErrors('>= 22.24.0 < 23 || >= 24.23.0 < 25', '24.22.1').length, 1)
+    assert.deepEqual(
+        nodeRuntimeErrors('>= 22.24.0 < 23 || >= 24.23.0 < 25 || >= 26.15.0 < 27', '24.23.1'),
+        [],
+    )
+    assert.equal(
+        nodeRuntimeErrors('>= 22.24.0 < 23 || >= 24.23.0 < 25 || >= 26.15.0 < 27', '24.22.1').length,
+        1,
+    )
     assert.equal(nodeRuntimeErrors(nodeRuntimeFixture().range, '26.12.1').length, 1)
+})
+
+test('updates the Node 26 pin when its LTS line publishes a security release', () => {
+    const fixture = nodeRuntimeFixture()
+    fixture.pin = '26.15.0'
+    fixture.releases.push({
+        version: 'v26.16.0',
+        date: '2026-11-02',
+        lts: 'Lithium',
+        security: true,
+    })
+    const update = plan(fixture)
+    assert.equal(update.pin, '26.16.0')
+    assert.match(update.range, /\|\| >= 26\.16\.0 < 27$/)
+    assert.deepEqual(nodeRuntimeErrors(update.range, update.pin), [])
 })

@@ -1,3 +1,4 @@
+import undici, { Headers, Response } from 'undici'
 import { FetchFailedException } from '@release-maestro/core'
 import { BandcampApiRateLimitedException } from './bandcamp-api.exceptions'
 import { BandcampHttpClient } from './bandcamp-http.client'
@@ -6,7 +7,7 @@ describe('BandcampHttpClient', () => {
     const firstUrl = 'https://one.bandcamp.com/album/first'
     const secondUrl = 'https://two.bandcamp.com/album/second'
     let client: BandcampHttpClient
-    let fetchMock: jest.SpiedFunction<typeof fetch>
+    let fetchMock: jest.SpiedFunction<typeof undici.fetch>
 
     const mockSignalTimeouts = () =>
         jest.spyOn(AbortSignal, 'timeout').mockImplementation(delay => {
@@ -16,9 +17,9 @@ describe('BandcampHttpClient', () => {
         })
 
     beforeEach(() => {
-        jest.useFakeTimers({ now: new Date('2026-10-22T10:00:00Z') })
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask'], now: new Date('2026-10-22T10:00:00Z') })
         client = new BandcampHttpClient()
-        fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('OK'))
+        fetchMock = jest.spyOn(undici, 'fetch').mockImplementation(async () => new Response('OK'))
     })
 
     afterEach(() => {

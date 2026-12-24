@@ -1,6 +1,5 @@
 mod support;
 
-use lofty::tag::ItemKey;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -80,6 +79,76 @@ impl AliasField {
 
 fn cases() -> Vec<Fixture> {
     serde_json::from_slice(&std::fs::read(fixtures().join("cases.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn reads_mp3_metadata_when_a_legacy_lyrics_field_is_malformed() {
+    let library = Library::new();
+    let path = library.copy("vardae-invocacion-del-cielo.mp3");
+    let mut engine = Engine::new();
+    let original = engine.request("read_file", library.params(&path));
+
+    let mut bytes = std::fs::read(&path).unwrap();
+    // Lyrics3v2 belongs before the optional trailing 128-byte ID3v1 tag.
+    let insert_at = if bytes.len() >= 128 && bytes[bytes.len() - 128..].starts_with(b"TAG") {
+        bytes.len() - 128
+    } else {
+        bytes.len()
+    };
+    let lyrics = "LYRICSBEGINLYR00A04note";
+    let legacy_tag = format!("{lyrics}{:06}LYRICS200", lyrics.len());
+    bytes.splice(insert_at..insert_at, legacy_tag.bytes());
+    std::fs::write(&path, bytes).unwrap();
+
+    let actual = engine.request("read_file", library.params(&path));
+    assert!(original["title"].is_string());
+    assert_eq!(actual["title"], original["title"]);
+    assert_eq!(actual["artist"], original["artist"]);
+}
+
+#[test]
+fn reads_and_preserves_aiff_comment_chunks() {
+    use lofty::{
+        config::{ParseOptions, WriteOptions},
+        file::AudioFile,
+        iff::aiff::{AiffFile, AiffTextChunks, Comment},
+        tag::TagExt,
+    };
+
+    let library = Library::new();
+    let path = library.copy("spunoff-el-sueno-untagged.aiff");
+    let comments = vec![
+        Comment {
+            text: "Comment stored in the AIFF COMT chunk".into(),
+            timestamp: 123,
+            ..Comment::default()
+        },
+        Comment {
+            text: "Second native AIFF comment".into(),
+            timestamp: 456,
+            ..Comment::default()
+        },
+    ];
+    AiffTextChunks {
+        comments: Some(comments.clone()),
+        ..AiffTextChunks::default()
+    }
+    .save_to_path(&path, WriteOptions::new())
+    .unwrap();
+
+    let mut engine = Engine::new();
+    let metadata = engine.request("read_file", library.params(&path));
+    assert_eq!(metadata["comment"], comments[0].text);
+
+    let mut params = library.params(&path);
+    params["update"] = json!({"title": "Title edit"});
+    let updated = engine.request("write_tags", params);
+    assert_eq!(updated["title"], "Title edit");
+    let aiff =
+        AiffFile::read_from(&mut std::fs::File::open(path).unwrap(), ParseOptions::new()).unwrap();
+    let chunks = aiff.text_chunks().unwrap();
+    assert_eq!(chunks.comments.as_ref(), Some(&comments));
+    assert!(chunks.annotations.as_ref().is_none_or(Vec::is_empty));
 }
 
 #[test]
@@ -1065,6 +1134,7 @@ fn unrelated_edits_preserve_native_vorbis_ratings() {
         for update in [
             json!({"title": "Unrelated title edit"}),
             json!({"energy": "9"}),
+            json!({"energy": null}),
             json!({"comment": null}),
         ] {
             let mut params = library.params(&path);

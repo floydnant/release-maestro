@@ -22,6 +22,7 @@ export type BandData = {
     name: string
     imageUrl: string | null
     location: string | null
+    /** The whole bio as Bandcamp's markup, keeping its line breaks and links. */
     bio: string | null
     links: { url: string; text: string }[]
 }

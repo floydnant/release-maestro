@@ -39,69 +39,43 @@ peerDependencyRules:
     ignoreMissing:
         - electron-builder-squirrel-windows
 savePrefix: ''
-# These exact versions were accepted before their three-day quarantine expired. No later version is
-# exempt.
-minimumReleaseAgeExclude:
-    - '@jest/console@30.5.2'
-    - '@jest/core@30.5.2'
-    - '@jest/environment-jsdom-abstract@30.5.2'
-    - '@jest/environment@30.5.2'
-    - '@jest/expect-utils@30.5.2'
-    - '@jest/expect@30.5.2'
-    - '@jest/fake-timers@30.5.2'
-    - '@jest/globals@30.5.2'
-    - '@jest/reporters@30.5.2'
-    - '@jest/source-map@30.5.2'
-    - '@jest/test-result@30.5.2'
-    - '@jest/test-sequencer@30.5.2'
-    - '@jest/transform@30.5.2'
-    - babel-jest@30.5.2
-    - expect@30.5.2
-    - jest-circus@30.5.2
-    - jest-cli@30.5.2
-    - jest-config@30.5.2
-    - jest-diff@30.5.2
-    - jest-each@30.5.2
-    - jest-environment-jsdom@30.5.2
-    - jest-environment-node@30.5.2
-    - jest-matcher-utils@30.5.2
-    - jest-mock@30.5.2
-    - jest-resolve-dependencies@30.5.2
-    - jest-runner@30.5.2
-    - jest-runtime@30.5.2
-    - jest-snapshot@30.5.2
-    - jest-watcher@30.5.2
-    - jest@30.5.2
 minimumReleaseAgeExcludePrune: true
 
 # Upstream tools pin these vulnerable versions. Replace only the affected versions with fixes.
 overrides:
-    # MCP 0.0.86 pins an older alpha. Keep its client and core on the tested stable release.
+    # GHSA-wp8c-jm64-5g84 and GHSA-rwwr-mcmf-whxp: reviewed major upgrades.
+    parse5@7.3.0: 8.1.1
+    plist@3.1.0: 5.0.1
+    # GHSA-rfgr-cjwv-66j6: app-builder-lib and Nx pin affected range parsers.
+    semver@7.7.4: 7.8.6
+    semver@7.8.5: 7.8.6
+    # MCP 0.0.88 pins an alpha. Keep its client and core on the tested stable release.
     # Remove these overrides when an eligible MCP release selects current browser packages.
-    '@playwright/mcp@0.0.86>playwright': 1.65.2
-    '@playwright/mcp@0.0.86>playwright-core': 1.65.2
-    axios@1.18.1: 1.20.0
+    '@playwright/mcp@0.0.88>playwright': 1.66.1
+    '@playwright/mcp@0.0.88>playwright-core': 1.66.1
+    axios@1.18.1: 1.22.0
     brace-expansion@5.0.8: 5.0.12
     smol-toml@1.6.1: 1.9.1
     follow-redirects@1.16.0: 1.16.2
-    undici@7.29.0: 7.30.1
+    # GHSA-h5rf-4xrf-76mc and the remaining Undici December security fixes.
+    undici@7.29.0: 7.30.4
+    undici@6.29.1: 6.29.2
     esbuild@0.18.20: 0.25.0
     serialize-javascript@6.0.2: 7.1.4
     glob@10.5.0: 14.0.6
-    glob@13.0.6: 14.0.6
+    glob@13.0.7: 14.0.6
     minimatch@10.2.5: 11.0.10
     minimatch@9.0.9: 11.0.10
-    cross-spawn@7.0.6: 7.1.1
-    minimatch@11.0.8: 11.0.10
-    tar@7.5.22: 8.0.2
-    terser@5.51.2: 5.51.3
-    ws@8.22.1: 8.23.0
+    tar@7.5.24: 8.0.2
     glob@7.2.3: 14.0.6
     css-what@6.2.2: 8.1.0
-    css-what@8.0.0: 8.1.0
+    domutils@3.2.2: 4.1.2
+    domutils@4.0.2: 4.1.2
+    postcss-selector-parser@7.1.7: 7.2.1
 patchedDependencies:
     '@electron/asar@3.4.1': patches/@electron__asar@3.4.1.patch
-    '@spartan-ng/brain@1.11.2': patches/@spartan-ng__brain@1.11.2.patch
+    '@spartan-ng/brain@1.11.3': patches/@spartan-ng__brain@1.11.3.patch
+    domutils@4.1.2: patches/domutils@4.1.2.patch
     node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
     # Review the restart fix before changing nx-electron. Port this patch or remove it if upstream
     # fixes the behavior; tools/dev-instance/nx-electron-restart.test.mjs must still pass.

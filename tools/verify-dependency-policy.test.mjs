@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from '@jest/globals'
+import { nodeRuntimeFixture } from './fixtures/node-runtime.mjs'
 import {
     isExactDependencySpecifier,
     isExactReleaseAgeExclusion,
@@ -24,13 +25,14 @@ const createWorkspace = () => {
     const workspace = mkdtempSync(join(tmpdir(), 'dependency-policy-'))
     temporaryDirectories.push(workspace)
     mkdirSync(join(workspace, '.github', 'workflows'), { recursive: true })
-    writeFileSync(join(workspace, '.node-version'), '24.22.1\n')
+    const runtime = nodeRuntimeFixture()
+    writeFileSync(join(workspace, '.node-version'), `${runtime.pin}\n`)
     writeFileSync(
         join(workspace, 'package.json'),
         JSON.stringify({
             packageManager: 'pnpm@1.2.3',
             dependencies: { example: '1.2.3' },
-            engines: { node: '>= 22.23.4 < 23 || >= 24.22.1 < 25', pnpm: '1.2.3' },
+            engines: { node: runtime.range, pnpm: '1.2.3' },
         }),
     )
     writeFileSync(
@@ -126,14 +128,14 @@ test('validates effective pnpm settings instead of matching comments', () => {
     assert.match(verifyDependencyPolicy(workspace).join('\n'), /minimumReleaseAge must be 4320/)
 })
 
-test('rejects Node ranges that admit unpatched October 2026 runtimes', () => {
+test('rejects Node ranges below the supported security floors', () => {
     const workspace = createWorkspace()
     const manifestPath = join(workspace, 'package.json')
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
     for (const range of [
-        '>= 22.22.3 < 23 || >= 24.15.0 < 25',
-        '>= 22.23.0 < 23 || >= 24.22.1 < 25',
-        '>= 22.23.4 < 23 || >= 24.22.0 < 25',
+        nodeRuntimeFixture().range.replace('22.23.4', '22.23.0'),
+        nodeRuntimeFixture().range.replace('24.22.1', '24.22.0'),
+        nodeRuntimeFixture().range.replace('26.15.0', '26.14.0'),
     ]) {
         manifest.engines.node = range
         writeFileSync(manifestPath, JSON.stringify(manifest))
@@ -152,10 +154,7 @@ test('rejects Node ranges that admit unsupported releases', () => {
     manifest.engines.node = '>= 22.22.3 < 25'
     writeFileSync(manifestPath, JSON.stringify(manifest))
 
-    assert.match(
-        verifyDependencyPolicy(workspace).join('\n'),
-        /engines\.node must require Node 22\.23\.4–22\.x or Node 24\.22\.1–24\.x/,
-    )
+    assert.match(verifyDependencyPolicy(workspace).join('\n'), /engines\.node must use/)
 })
 
 test('a supplied trustPolicyExclude must be an empty array, including for a bare YAML key', () => {

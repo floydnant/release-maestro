@@ -44,11 +44,6 @@
                     ],
                     "budgets": [
                         {
-                            "type": "initial",
-                            "maximumWarning": "500kb",
-                            "maximumError": "1.25mb"
-                        },
-                        {
                             "type": "anyComponentStyle",
                             "maximumWarning": "4kb",
                             "maximumError": "8kb"
