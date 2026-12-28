@@ -14,7 +14,7 @@ import {
     output,
     signal,
 } from '@angular/core'
-import { toSignal } from '@angular/core/rxjs-interop'
+import { toObservable, toSignal } from '@angular/core/rxjs-interop'
 import {
     delayLabels,
     type BandcampView,
@@ -25,7 +25,21 @@ import {
 } from '@release-maestro/core'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { HlmInput } from '@spartan-ng/helm/input'
-import { catchError, defer, expand, of, scan, startWith, Subject, switchMap, timer } from 'rxjs'
+import {
+    catchError,
+    expand,
+    filter,
+    map,
+    of,
+    race,
+    scan,
+    startWith,
+    Subject,
+    switchMap,
+    take,
+    timer,
+    type Observable,
+} from 'rxjs'
 import { ImportSummaryComponent } from './import-summary.component'
 import { TrafficChartComponent } from './traffic-chart.component'
 
@@ -50,13 +64,27 @@ export function mergeTraffic(last: BandcampView, current: BandcampView): Bandcam
     return { ...current, data: { ...data, history } }
 }
 type Target = { id: string } | null
-function observe(api: ViewerApi, target: () => Target) {
-    const read = async (revision: number | null) => {
-        const requested = target()
-        return { page: await api.traffic(revision), requested }
-    }
-    return defer(() => read(null)).pipe(
-        expand(({ page }) => timer(1000).pipe(switchMap(() => read(page.revision))), 1),
+function observe(api: ViewerApi, targets: Observable<Target>) {
+    const read = async (requested: Target, revision: number | null) => ({
+        page: await api.traffic(revision),
+        requested,
+    })
+    // Start after Angular binds the initial target. A new navigation wakes the
+    // poll immediately, but never overlaps a traffic read already in flight.
+    return targets.pipe(
+        take(1),
+        switchMap(requested => read(requested, null)),
+        expand(
+            ({ page, requested }) =>
+                race(
+                    targets.pipe(filter(target => target !== requested)),
+                    timer(1000).pipe(map(() => requested)),
+                ).pipe(
+                    take(1),
+                    switchMap(next => read(next, page.revision)),
+                ),
+            1,
+        ),
         scan((last, current) => ({ ...current, page: mergeTraffic(last.page, current.page) })),
         catchError(() => of(null)),
     )
@@ -69,7 +97,8 @@ function observe(api: ViewerApi, target: () => Target) {
     host: { class: 'min-h-0 flex-1 overflow-y-auto' },
 })
 export class BandcampComponent {
-    readonly target = input<Target>(null)
+    readonly target = input.required<Target>()
+    private readonly targets = toObservable(this.target)
     readonly session = input.required<string>()
     readonly inspect = output<{ session: string; operation: string; query?: string }>()
     readonly tabs = tabs
@@ -84,7 +113,7 @@ export class BandcampComponent {
     private readonly response = toSignal(
         this.retry.pipe(
             startWith(undefined),
-            switchMap(() => (window.diagnostics ? observe(window.diagnostics, this.target) : of(null))),
+            switchMap(() => (window.diagnostics ? observe(window.diagnostics, this.targets) : of(null))),
         ),
     )
     readonly state = computed(() => {
@@ -103,8 +132,7 @@ export class BandcampComponent {
                     '[data-attempt], [data-import]',
                 )[first]
                 const destination =
-                    row?.querySelector<HTMLElement>('button') ??
-                    row ??
+                    row?.querySelector<HTMLElement>('button, [data-status]') ??
                     this.navigation().nativeElement.querySelector<HTMLElement>('[aria-current]')
                 destination?.focus()
             },

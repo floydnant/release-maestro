@@ -260,6 +260,17 @@ it('stops draining after a failed final replacement', async () => {
         await history.close()
         expect(history.gap).toBe(true)
         expect(rename).toHaveBeenCalledTimes(1)
+        const restarted = new BandcampHistory(directory)
+        try {
+            expect(await restarted.read()).toEqual([])
+            expect(restarted.gap).toBe(true)
+            restarted.increment('import', 'admissions')
+        } finally {
+            await restarted.close()
+        }
+        expect(JSON.parse(await readFile(join(directory, 'bandcamp.jsonl'), 'utf8'))).toMatchObject({
+            admissions: 1,
+        })
     } finally {
         rename.mockRestore()
         await rm(directory, { force: true, recursive: true })

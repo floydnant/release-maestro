@@ -237,7 +237,12 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
         const sessionId = 'cd08a93f-c86b-4d4a-9b1d-3d33237d2954'
         const now = Date.now()
         let first = true
+        let single = false
         let target: string | undefined
+        Reflect.set(window, 'inspectOnce', () => {
+            single = true
+            target = importId
+        })
         let fail = false
         let resume = () => undefined as void
         const failure = new Promise<void>(resolve => {
@@ -289,7 +294,9 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
                 }
             },
             traffic: async () => {
-                if (first) {
+                if (single && first) throw new Error('Second traffic read')
+                if (single) first = true
+                else if (first) {
                     first = false
                     throw new Error('Try again')
                 }
@@ -450,11 +457,13 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await expect(page.getByText(/demo.invalid/)).toBeVisible()
     await page.getByRole('button', { name: 'Clear', exact: true }).click()
     await page.getByRole('button', { name: 'More requests' }).press('Enter')
-    await expect(page.locator('[data-attempt]').last()).toBeFocused()
+    await expect(page.locator('[data-attempt]').last().getByText('503 · preview')).toBeFocused()
     await expect(page.getByText('No linked event for this attempt.')).toHaveCount(29)
     await page.getByRole('searchbox').fill('429')
     await expect(page.getByText('Retry-After 10000 ms')).toBeVisible()
     await page.getByRole('button', { name: 'Related logs' }).click()
     await expect(page.getByRole('textbox', { name: 'Operation' })).toHaveValue('chain 1')
     await expect(page.getByRole('button', { name: 'bandcamp.http.rate-limited', exact: true })).toHaveCount(1)
+    await page.evaluate(() => Reflect.get(window, 'inspectOnce')())
+    await expect(disclosure).toBeFocused()
 })

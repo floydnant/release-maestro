@@ -214,11 +214,10 @@ export class BandcampHistory {
         }
         await mkdir(directory, { recursive: true, mode: 0o700 })
         const temp = join(directory, pending)
-        try {
-            await writeFile(temp, lines.join(''), { flag: 'wx', mode: 0o600 })
-            await rename(temp, join(directory, fileName))
-        } finally {
-            await rm(temp, { force: true })
-        }
+        // Only this owner can retry. Leave an unsuccessful replacement as
+        // evidence for the next launch if shutdown or a crash prevents retry.
+        await rm(temp, { force: true })
+        await writeFile(temp, lines.join(''), { flag: 'wx', mode: 0o600 })
+        await rename(temp, join(directory, fileName))
     }
 }
