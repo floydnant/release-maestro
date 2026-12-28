@@ -143,9 +143,13 @@ describe('feed hydration playable-track filter', () => {
         expect((await service.loadFeed(0, 5)).map(item => item.id)).toEqual(['preorder'])
     })
 
-    it.each([true, false])(
-        'links open-card retries to the album and ignores stale track responses (single first: %s)',
-        async singleFirst => {
+    it.each([
+        [true, 'track'],
+        [false, 'track'],
+        [true, 'album'],
+    ] as const)(
+        'links open-card retries across a merge (single first: %s, late response: %s)',
+        async (singleFirst, late) => {
             const single = bandcampFeedItem('single', new Date(singleFirst ? 1000 : 3000))
             const album = bandcampFeedItem('album', new Date(2000))
             const url = 'https://test.bandcamp.com/track/single'
@@ -179,12 +183,15 @@ describe('feed hydration playable-track filter', () => {
                 await repository.ingestFeedItems([
                     { ...album, id: 'purchase', purchases: [{ tralbumUrl: url, title: null, fans: [] }] },
                 ])
-                throw new Error('late track error')
+                if (late === 'track') throw new Error('late track error')
+                return scrapedRelease([])
             })
-            await service.reloadFeedItems([single.id])
+            await service.reloadFeedItems([late === 'track' ? single.id : album.id])
             const merged = await decisions()
             expect(merged?.map(row => row.itemId)).toEqual([retained, retained])
-            expect(merged?.filter(row => row.hydration).map(row => row.hydration)).toEqual(['loaded'])
+            expect(merged?.filter(row => row.hydration).map(row => row.hydration)).toEqual(
+                late === 'track' ? ['loaded'] : ['loaded', 'loaded'],
+            )
             const requested = singleFirst ? album.id : single.id
             scrape.mockImplementationOnce(async url => {
                 expect(requestContext.getStore()?.itemId).toBe(retained)

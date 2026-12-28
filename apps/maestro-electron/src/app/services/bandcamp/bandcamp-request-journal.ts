@@ -183,6 +183,8 @@ export class BandcampRequestJournal {
             }
         }
     }
+    // A decision shows the last hydration observed while it pointed at
+    // this release. Don't backfill loads that predate that association.
     merged(resolve: (id: string) => { id: string; changed: boolean }) {
         for (const target of this.loading) {
             const retained = resolve(target.id)
