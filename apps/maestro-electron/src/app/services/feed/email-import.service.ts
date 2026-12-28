@@ -144,6 +144,15 @@ export class EmailImportService {
         return this.settled
     }
 
+    /** The main renderer subscribes before sending its startup auto request. A
+     * reload or macOS reopen can join an import midway through a long wait. */
+    replay() {
+        if (!this.running) return
+        const { latest, trigger, measurement } = this.running
+        this.broadcast({ ...latest, trigger })
+        measurement?.replay()
+    }
+
     get activity() {
         const running = this.running
         if (!running) return

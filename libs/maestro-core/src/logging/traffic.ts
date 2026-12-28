@@ -131,7 +131,17 @@ export interface ReleaseDecision {
     importId: string
     notification: number
     lookup: number
-    result: 'direct' | 'shared' | 'pending' | 'stored' | 'parent' | 'resolved' | 'kept' | 'failed'
+    result:
+        | 'direct'
+        | 'shared'
+        | 'pending'
+        | 'cancelled'
+        | 'stopped'
+        | 'stored'
+        | 'parent'
+        | 'resolved'
+        | 'kept'
+        | 'failed'
     itemId?: string
     hydration?: 'loaded' | 'failed' | 'rate limited'
 }
@@ -143,5 +153,10 @@ export interface BandcampView {
     evicted: number
     active?: ImportSummary
     delay?: ImportDelay
-    data?: { history: BandcampRecord[]; requests: RecentRequest[]; decisions: ReleaseDecision[] }
+    data?: {
+        updateIntervals?: boolean
+        history: BandcampRecord[]
+        requests: RecentRequest[]
+        decisions: ReleaseDecision[]
+    }
 }

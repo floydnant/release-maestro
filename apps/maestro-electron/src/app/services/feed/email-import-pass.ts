@@ -319,7 +319,7 @@ export class EmailImportPass {
             this.measurement,
             this.queue.lookup(url),
         ).catch((error: unknown) => {
-            this.measurement?.resolved(url, 'failed')
+            if (!this.signal.aborted) this.measurement?.resolved(url, 'failed')
             if (!this.signal.aborted)
                 log.warn('feed.lookup.failed', {
                     importId: this.importId,
@@ -350,6 +350,7 @@ export class EmailImportPass {
                 this.measurement ? (id, urls) => this.measurement?.committed(id, urls) : undefined,
             )
             if (this.measurement) {
+                this.measurement.summary.newlyImported = this.newReleases.size
                 this.measurement.summary.items += feedItems.length
                 this.measurement.summary.saved += emailCount
             }
@@ -416,8 +417,8 @@ export class EmailImportPass {
         // The import itself succeeded; without a checkpoint the next one is just slower
         await this.feedRepository
             .advanceEmailImportCheckpoint(this.vendor, this.mailboxName, coveredUntil)
-            .then(() => {
-                if (summary) summary.checkpoint = 'advanced'
+            .then(advanced => {
+                if (summary) summary.checkpoint = advanced ? 'advanced' : 'unchanged'
             })
             .catch(error => {
                 if (summary) summary.checkpoint = 'failed'

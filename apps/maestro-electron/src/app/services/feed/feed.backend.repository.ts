@@ -468,16 +468,17 @@ export class FeedBackendRepository {
         vendor: EmailVendor,
         mailboxName: string,
         newestReceivedAt: Date,
-    ): Promise<void> {
-        await this.db.db
+    ): Promise<boolean> {
+        const result = await this.db.db
             .insert(feedEmailImportCheckpointsTable)
             .values({ vendor, mailboxName, newestReceivedAt })
             .onConflictDoUpdate({
                 target: [feedEmailImportCheckpointsTable.vendor, feedEmailImportCheckpointsTable.mailboxName],
-                set: {
-                    newestReceivedAt: sql`max(${feedEmailImportCheckpointsTable.newestReceivedAt}, excluded.newest_received_at)`,
-                },
+                set: { newestReceivedAt },
+                setWhere: sql`${feedEmailImportCheckpointsTable.newestReceivedAt} < excluded.newest_received_at`,
             })
+            .run()
+        return result.changes > 0
     }
 
     async markFeedItemViewed(view: FeedItemView): Promise<void> {

@@ -73,6 +73,15 @@ describe('BandcampHttpClient', () => {
         expect(fetchMock).toHaveBeenCalledTimes(156)
     })
 
+    it('records the actual relative redirect target before removing private parts', async () => {
+        fetchMock.mockResolvedValueOnce(
+            new Response(null, { status: 302, headers: { Location: '../next?private=1' } }),
+        )
+        await client.get(firstUrl + '/')
+        const rows = (await client.diagnostics(null)).data?.requests
+        expect(rows?.[0]?.redirectTo).toBe('https://one.bandcamp.com/album/next')
+        expect(rows?.[1]?.url).toBe(rows?.[0]?.redirectTo)
+    })
     it('stops a repeated custom-domain redirect before requesting the same page again', async () => {
         const customUrl = 'https://music.artist.example/album/first'
         fetchMock.mockImplementation(

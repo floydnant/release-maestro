@@ -1,3 +1,4 @@
+import { importSummarySchema } from '@release-maestro/core'
 import { randomUUID } from 'node:crypto'
 import { ImportMeasurements } from './import-measurements'
 import { BandcampRequestGate } from './bandcamp-request-gate'
@@ -38,6 +39,26 @@ describe('Import delay', () => {
         expect(Object.values(summary.elapsed).reduce((a, b) => a + b, 0)).toEqual(summary.end - summary.start)
         expect(notify).toHaveBeenLastCalledWith(null)
         expect(jest.getTimerCount()).toBe(0)
+    })
+    it('re-arms the five-second explanation after progress and preserves whole elapsed milliseconds', () => {
+        const notify = jest.fn()
+        const run = new ImportMeasurements(randomUUID(), 'manual', jest.fn(), notify)
+        const until = Date.now() + 100000.5
+        run.queue(false, 1, 1)
+        run.wait(1, 'queued')
+        run.policy({ ...new BandcampRequestGate().state, readyAt: until })
+        jest.advanceTimersByTime(6000)
+        expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'capacity' }))
+        run.progress({ phase: 'finishing', current: 1, total: 3 }, 'manual')
+        expect(notify).toHaveBeenLastCalledWith(null)
+        jest.advanceTimersByTime(5000)
+        expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'capacity' }))
+        notify.mockClear()
+        run.replay()
+        expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'capacity', until }))
+        jest.advanceTimersByTime(90000)
+        run.progress({ phase: 'cancelled' }, 'manual')
+        expect(importSummarySchema.parse(run.snapshot()).elapsed.capacity).toBe(100001)
     })
     it('announces an affecting cooldown immediately and keeps a held feed separate after expiry', () => {
         const notify = jest.fn()

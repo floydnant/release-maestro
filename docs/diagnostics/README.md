@@ -55,7 +55,7 @@ Counts are deltas within the record. Do not group metrics by operation or sessio
   can fall in different hours. Divide summed `durationMs` by `finished` for mean time per
   finished attempt and `queueMs` by `starts` for mean wait. Failed attempts include HTTP errors.
   `rateLimited` counts HTTP 429 responses, including from custom domains. `cooldowns` counts
-  newly triggered waits. `affected` counts rate-limited feed loads, including local refusals.
+  newly triggered waits. `affected` counts distinct affected releases per cooldown, including local refusals, capped at 1,000 per cooldown.
 - **import** joins to events by `importId`. Compare `mode` (full or incremental export) separately
   from `initialTrigger` and final `trigger`. `exported` includes skipped and unrecognized mail.
   `saved` counts emails handled in committed batches, `items` counts release results before

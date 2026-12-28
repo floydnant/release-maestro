@@ -5,7 +5,7 @@ import {
     type TrafficPurpose,
     type ImportSummary,
 } from '@release-maestro/core'
-import { mkdir, lstat, readFile, rename, writeFile, rm } from 'node:fs/promises'
+import { readdir, mkdir, lstat, readFile, rename, writeFile, rm } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { setImmediate as yieldTurn } from 'node:timers/promises'
@@ -30,6 +30,11 @@ export class BandcampHistory {
     private writable = true
     gap = false
     revision = 0
+    // Between structural changes only the latest interval for a purpose can mutate.
+    structure = 0
+    currentIntervals() {
+        return Array.from(this.buckets.values())
+    }
     constructor(private readonly directory?: string) {
         this.ready = directory
             ? this.restore(directory).catch(() => {
@@ -39,6 +44,18 @@ export class BandcampHistory {
             : Promise.resolve()
     }
     private async restore(directory: string) {
+        // A killed process cannot run replace's finally block. Restore precedes
+        // all writes from this instance. Never follow links or remove directories.
+        const names = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return []
+            throw error
+        })
+        for (const name of names) {
+            if (!/^\.traffic-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(name)) continue
+            await rm(join(directory, name), { force: true }).catch(() => {
+                this.gap = true
+            })
+        }
         const path = join(directory, fileName)
         const stat = await lstat(path).catch((err: NodeJS.ErrnoException) => {
             if (err.code !== 'ENOENT') throw err
@@ -65,6 +82,7 @@ export class BandcampHistory {
             if (previous.length % 100 === 0) await yieldTurn()
         }
         this.records = [...previous, ...this.records]
+        this.structure++
         this.revision++
         if (this.prune() || this.gap) this.changed()
     }
@@ -76,7 +94,11 @@ export class BandcampHistory {
             this.records.splice(0, this.records.length - MAX_ROWS)
             this.gap = true
         }
-        return before !== this.records.length
+        if (before === this.records.length) return false
+        for (const [purpose, bucket] of this.buckets)
+            if (!this.records.includes(bucket)) this.buckets.delete(purpose)
+        this.structure++
+        return true
     }
     increment(purpose: TrafficPurpose, key: Key, by = 1) {
         const now = Date.now()
@@ -108,6 +130,7 @@ export class BandcampHistory {
             }
             this.buckets.set(purpose, bucket)
             this.records.push(bucket)
+            this.structure++
             this.prune()
         }
         bucket.end = Math.max(now, bucket.end)
@@ -118,6 +141,7 @@ export class BandcampHistory {
         const index = this.records.findIndex(r => r.kind === 'import' && r.importId === summary.importId)
         if (index < 0) this.records.push(summary)
         else this.records[index] = summary
+        this.structure++
         this.prune()
         this.changed()
     }

@@ -192,7 +192,9 @@ test.describe('manual import', () => {
         await expect
             .poll(async () => JSON.stringify(await controller.calls('diagnostics:import')))
             .toContain(importId)
+        await detail.focus()
         await controller.emit('email-import-delay', null)
+        await expect(page.getByRole('status', { name: 'Last email import' })).toBeFocused()
         await expect(detail).toHaveCount(0)
 
         const cancel = settingsPage.getByRole('button', { name: 'Cancel import' })

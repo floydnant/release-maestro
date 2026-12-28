@@ -31,6 +31,11 @@ export class BandcampRequestJournal {
     private attempts = 0
     private changes = 0
     private lostDecisions = false
+    private readonly affected = new Set<string>()
+    cooldown(purpose: TrafficPurpose) {
+        this.affected.clear()
+        this.history.increment(purpose, 'cooldowns')
+    }
     private current?: ImportMeasurements
     constructor(readonly history = new BandcampHistory()) {}
     begin(importId: string, trigger: EmailImportTrigger, notify: (delay: ImportDelay | null) => void) {
@@ -129,10 +134,10 @@ export class BandcampRequestJournal {
         }
         if ([301, 302, 303, 307, 308].includes(response.status)) {
             this.history.increment(entry.purpose, 'redirects')
-            const location = response.headers.get('Location')
-            const destination = location ? URL.parse(location, entry.url) : null
-            if (destination) entry.redirectTo = publicReleaseUrl(destination.href)
         }
+    }
+    redirect(entry: RecentRequest, target: string) {
+        entry.redirectTo = publicReleaseUrl(target)
     }
     finish(entry: RecentRequest, error?: string) {
         entry.durationMs = Math.max(0, Date.now() - entry.startedAt)
@@ -151,7 +156,12 @@ export class BandcampRequestJournal {
         }
     }
     hydration(itemId: string, result: ReleaseDecision['hydration']) {
-        if (result === 'rate limited') this.history.increment('feed', 'affected')
+        if (result === 'rate limited' && !this.affected.has(itemId)) {
+            if (this.affected.size < RECENT_ENTRIES) {
+                this.affected.add(itemId)
+                this.history.increment('feed', 'affected')
+            } else this.history.gap = true
+        }
         for (const decision of this.decisions) {
             if (decision.itemId === itemId) {
                 decision.hydration = result
@@ -159,10 +169,14 @@ export class BandcampRequestJournal {
             }
         }
     }
+    private lastView?: { revision: number; structure: number }
     async view(gate: GateView, previous: number | null): Promise<BandcampView> {
         const history = await this.history.read()
         const revision = this.history.revision + this.changes
         const active = this.current?.snapshot()
+        const structure = this.history.structure
+        const updateIntervals = previous === this.lastView?.revision && this.lastView.structure === structure
+        this.lastView = { revision, structure }
         return {
             revision,
             gate,
@@ -175,9 +189,10 @@ export class BandcampRequestJournal {
                 previous === revision
                     ? undefined
                     : {
-                          history: history.filter(
-                              r => r.kind !== 'import' || r.importId !== active?.importId,
-                          ),
+                          updateIntervals,
+                          history: updateIntervals
+                              ? this.history.currentIntervals()
+                              : history.filter(r => r.kind !== 'import' || r.importId !== active?.importId),
                           requests: this.entries,
                           decisions: this.decisions,
                       },

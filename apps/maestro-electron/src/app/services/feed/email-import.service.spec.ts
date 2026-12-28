@@ -99,6 +99,18 @@ describe('EmailImportService', () => {
         expect(updates).toEqual([])
     })
 
+    it('replays current progress on renderer attachment without restarting the pass', async () => {
+        const service = createService()
+        const running = service.start('auto')
+        await Promise.resolve()
+        progress$.next({ phase: 'finishing', current: 1, total: 3 })
+        updates.length = 0
+        service.replay()
+        expect(updates).toEqual([{ phase: 'finishing', current: 1, total: 3, trigger: 'auto' }])
+        expect(triggerEmailImport).toHaveBeenCalledTimes(1)
+        progress$.complete()
+        await running
+    })
     it('joins the running import, and a manual request takes over its reporting', async () => {
         const service = createService()
 

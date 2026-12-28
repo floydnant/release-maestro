@@ -78,6 +78,9 @@ describe('Diagnostics viewer', () => {
         ).toEqual([2, 1])
         const filter = { ...emptyFilters, Session: 'a', query: 'coverfailure', operation: 'scan 10' }
         expect(matches(entry, filter)).toBe(true)
+        const chain = { ...emptyFilters, operation: 'chain 1' }
+        expect(matches({ ...entry, fields: { chainId: 1 } }, chain)).toBe(true)
+        expect(matches({ ...entry, fields: { chainId: 10 } }, chain)).toBe(false)
         expect(matches(entry, { ...filter, operation: 'scan 1' })).toBe(false)
         expect(matches(entry, { ...filter, Session: 'b' })).toBe(false)
     })

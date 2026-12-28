@@ -244,7 +244,7 @@ export class BandcampHttpClient {
                     retry: purpose === 'import',
                     urlId: releaseUrlId(url) ?? null,
                 })
-                if (fresh) this.journal.history.increment(purpose, 'cooldowns')
+                if (fresh) this.journal.cooldown(purpose)
                 throw new BandcampApiRateLimitedException(url, new Date(cooldownUntil))
             }
             if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -252,6 +252,7 @@ export class BandcampHttpClient {
                 const destination = location ? URL.parse(location, url) : null
                 if (!destination || !['http:', 'https:'].includes(destination.protocol))
                     throw new BandcampApiRedirectException(url, `Invalid page redirect for ${url}`)
+                if (entry) this.journal.redirect(entry, destination.href)
                 return { kind: 'redirect', url: destination.href }
             }
             if (!response.ok) throw new BandcampApiFailedToFetchTralbumException(url, response.status)

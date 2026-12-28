@@ -1,5 +1,5 @@
 <main class="bandcamp | mx-auto grid max-w-6xl gap-5 p-6">
-    <nav aria-label="Bandcamp" class="flex flex-wrap gap-1">
+    <nav #tabsNav aria-label="Bandcamp" class="flex flex-wrap gap-1">
         @for (name of tabs; track name) {
             <button
                 hlmBtn
@@ -128,7 +128,8 @@
                     </p>
                     <p>
                         {{ total.rateLimited }} HTTP 429s · {{ total.cooldowns }} cooldowns ·
-                        {{ total.affected }} affected feed loads · {{ total.refused }} local refusals
+                        {{ total.affected }} affected releases across cooldowns · {{ total.refused }} local
+                        refusals
                     </p>
                     <p>
                         {{ total.admissions }} admissions · {{ total.cacheHits }} cache hits ({{
@@ -265,7 +266,9 @@
             </p>
         }
     } @else if (state() === null) {
-        <p role="alert">Bandcamp history unavailable. <button hlmBtn (click)="retry.next()">Retry</button></p>
+        <p role="alert">
+            Bandcamp history unavailable. <button hlmBtn (click)="retry.next()" #retryButton>Retry</button>
+        </p>
     } @else {
         <p role="status">Reading Bandcamp history…</p>
     }

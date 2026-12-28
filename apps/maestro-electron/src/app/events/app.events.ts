@@ -91,6 +91,7 @@ handle(ipcOperations.patchSettings, async (_event, patch) => {
 // `email-import-progress`)
 handle(ipcOperations.triggerEmailImport, async (_event, request) => {
     const importService = await diContainer.get(EmailImportService)
+    if (request.trigger === 'auto') importService.replay()
     await importService.start(request.trigger)
 })
 

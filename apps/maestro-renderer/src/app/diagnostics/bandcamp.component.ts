@@ -1,6 +1,9 @@
 import { DatePipe, DecimalPipe } from '@angular/common'
 import {
     ChangeDetectionStrategy,
+    effect,
+    viewChild,
+    ElementRef,
     Component,
     computed,
     input,
@@ -25,10 +28,28 @@ import { TrafficChartComponent } from './traffic-chart.component'
 
 const tabs = ['Gate', 'Traffic', 'Imports', 'Requests'] as const
 type Tab = (typeof tabs)[number]
+export function mergeTraffic(last: BandcampView, current: BandcampView): BandcampView {
+    const { data } = current
+    if (!data) return { ...current, data: last.data }
+    if (!data.updateIntervals || !last.data) return current
+    const history = last.data.history.map(row => {
+        if (row.kind === 'import') return row
+        return (
+            data.history.find(
+                update =>
+                    update.kind === 'traffic' &&
+                    update.start === row.start &&
+                    update.purpose === row.purpose &&
+                    update.sessionId === row.sessionId,
+            ) ?? row
+        )
+    })
+    return { ...current, data: { ...data, history } }
+}
 function observe(api: ViewerApi) {
     return defer(() => api.traffic(null)).pipe(
         expand(page => timer(1000).pipe(switchMap(() => api.traffic(page.revision))), 1),
-        scan((last: BandcampView, current) => ({ ...current, data: current.data ?? last.data })),
+        scan(mergeTraffic),
         catchError(() => of(null)),
     )
 }
@@ -56,6 +77,15 @@ export class BandcampComponent {
             switchMap(() => (window.diagnostics ? observe(window.diagnostics) : of(null))),
         ),
     )
+    private readonly retryButton = viewChild<ElementRef<HTMLButtonElement>>('retryButton')
+    private readonly navigation = viewChild.required<ElementRef<HTMLElement>>('tabsNav')
+    constructor() {
+        effect(() => {
+            const retry = this.retryButton()?.nativeElement
+            if (this.state() && retry && retry === document.activeElement)
+                this.navigation().nativeElement.querySelector<HTMLElement>('[aria-current]')?.focus()
+        })
+    }
     readonly delayLabels = delayLabels
     readonly history = computed(() => this.state()?.data?.history ?? [])
     readonly intervals = computed(() =>
@@ -130,8 +160,7 @@ export class BandcampComponent {
     related(row: RecentRequest) {
         this.inspect.emit({
             session: this.session(),
-            operation: row.importId ?? '',
-            query: row.importId ? '' : (row.itemId ?? '"chainId":' + row.chainId),
+            operation: 'chain ' + row.chainId,
         })
     }
 }

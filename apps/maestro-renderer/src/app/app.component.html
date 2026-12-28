@@ -367,7 +367,7 @@
                     }
                 </p>
                 @if (!isImportRoute()) {
-                    <app-import-delay />
+                    <app-import-delay [fallback]="titleBar" />
                 }
                 <app-email-import-indicator
                     [update]="feedService.emailImportUpdate()"

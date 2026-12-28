@@ -626,6 +626,32 @@ describe('FeedBackendService email import', () => {
         expect(await service.hasFeed()).toBe(false)
     })
 
+    it('settles active and buffered lookups on cancellation and keeps committed results', async () => {
+        const remember = jest.fn()
+        const measure = new ImportMeasurements(crypto.randomUUID(), 'manual', remember, jest.fn())
+        scrapeTralbumInfo.mockImplementation(
+            (_url, signal) =>
+                new Promise((_resolve, reject) => {
+                    signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+                }),
+        )
+        const { updates, abortController } = await runImport(undefined, measure)
+        for (let i = 1; i <= 60; i++)
+            emails$.next({
+                ...releasePacket(
+                    '2026-10-01T21:40:12',
+                    'https://test.bandcamp.com/' + (i <= 50 ? 'album/' : 'track/') + i,
+                ),
+                current: i,
+                total: 60,
+            })
+        emails$.complete()
+        await new Promise<void>(resolve => setImmediate(resolve))
+        abortController.abort()
+        await updates
+        expect(measure.snapshot()).toMatchObject({ outcome: 'cancelled', saved: 50, newlyImported: 50 })
+        expect(remember.mock.calls.slice(-10).map(([row]) => row.result)).toEqual(Array(10).fill('cancelled'))
+    })
     it('limits parent lookups while importing an email with many purchased tracks', async () => {
         let active = 0
         let peak = 0
@@ -1377,6 +1403,7 @@ describe('FeedBackendService email import', () => {
                 expect((await updates).at(-1)).toMatchObject({ phase: 'completed', newlyImported })
                 expect(measurement.snapshot()).toMatchObject({
                     mode: total === 25 ? 'full' : 'incremental',
+                    checkpoint: total === 25 ? 'advanced' : 'unchanged',
                     newlyImported,
                     saved: total,
                 })

@@ -1,4 +1,13 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core'
+import {
+    ChangeDetectionStrategy,
+    Component,
+    inject,
+    signal,
+    input,
+    effect,
+    ElementRef,
+    viewChild,
+} from '@angular/core'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { FeedService } from './core/services/feed.service'
 
@@ -10,6 +19,7 @@ import { FeedService } from './core/services/feed.service'
     template: `
         @if (feed.delay?.(); as delay) {
             <button
+                #details
                 hlmBtn
                 size="sm"
                 variant="ghost"
@@ -26,6 +36,14 @@ import { FeedService } from './core/services/feed.service'
     `,
 })
 export class ImportDelayComponent {
+    readonly fallback = input.required<HTMLElement>()
+    private readonly details = viewChild<ElementRef<HTMLButtonElement>>('details')
+    constructor() {
+        effect(() => {
+            if (!this.feed.delay?.() && this.details()?.nativeElement === document.activeElement)
+                this.fallback().focus({ preventScroll: true })
+        })
+    }
     readonly feed = inject(FeedService)
     readonly unavailable = signal(false)
     async inspect(id: string) {

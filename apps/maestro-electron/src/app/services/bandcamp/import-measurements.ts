@@ -26,6 +26,7 @@ export class ImportMeasurements {
     private changedAt: number
     private visibleAt: number
     private timer?: ReturnType<typeof setTimeout>
+    private timerAt?: number
     private announced?: ImportDelay
     private sealed = false
     constructor(
@@ -115,7 +116,7 @@ export class ImportMeasurements {
         const now = Math.max(this.changedAt, Date.now())
         while (this.changedAt < now) {
             const { phase, until } = this.cause(this.changedAt)
-            const end = Math.min(now, until ?? now)
+            const end = Math.min(now, Math.ceil(until ?? now))
             const ms = end - this.changedAt
             this.summary.elapsed[phase] += ms
             if (this.held > 0 && !this.saving) this.summary.orderedWaitMs += ms
@@ -138,14 +139,17 @@ export class ImportMeasurements {
             this.notify(next ?? null)
         }
         const at = visible ? delay.until : this.visibleAt + 5000
+        if (at === this.timerAt) return
+        this.timerAt = at
         if (at === undefined) {
             clearTimeout(this.timer)
             this.timer = undefined
-        } else if (!this.timer || visible) {
+        } else {
             clearTimeout(this.timer)
             this.timer = setTimeout(
                 () => {
                     this.timer = undefined
+                    this.timerAt = undefined
                     this.publish()
                 },
                 Math.min(2147483647, Math.max(1, at - now)),
@@ -171,8 +175,15 @@ export class ImportMeasurements {
         this.summary.outcome = update.phase === 'error' ? 'failed' : update.phase
         if (update.phase === 'completed') this.summary.newlyImported = update.newlyImported
         if (this.summary.checkpoint === 'pending') this.summary.checkpoint = 'withheld'
+        for (const decisions of this.decisions.values())
+            for (const item of decisions)
+                if (item.result === 'pending' || item.result === 'shared')
+                    item.result = update.phase === 'cancelled' ? 'cancelled' : 'stopped'
         this.decisions.clear()
         this.recentLinks.length = 0
+    }
+    replay() {
+        if (this.announced && !this.sealed) this.notify(this.announced)
     }
     finish() {
         // A failed progress sink can bypass the terminal update.
@@ -233,6 +244,7 @@ export class ImportMeasurements {
         }
     }
     resolved(url: string, result: ReleaseDecision['result']) {
+        if (this.sealed) return
         for (const item of this.decisions.get(url) ?? []) item.result = result
         this.changed?.()
         if (result === 'kept') this.summary.keptLinks++

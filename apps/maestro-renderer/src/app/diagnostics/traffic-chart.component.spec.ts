@@ -1,5 +1,7 @@
 import { fromPartial } from '@total-typescript/shoehorn'
 import type { TrafficInterval } from '@release-maestro/core'
+import { mergeTraffic } from './bandcamp.component'
+import type { BandcampView } from '@release-maestro/core'
 import { buckets } from './traffic-chart.component'
 
 it('combines hourly starts across sessions and marks a late 429 in its own UTC interval', () => {
@@ -25,4 +27,14 @@ it('combines hourly starts across sessions and marks a late 429 in its own UTC i
         { starts: 9, limited: 2 },
         { starts: 0, limited: 1 },
     ])
+})
+
+it('replaces only the matching mutable hour and keeps earlier sessions and summaries', () => {
+    const active = { kind: 'traffic', purpose: 'import', start: 0, sessionId: 'a', starts: 1 } as const
+    const earlier = { ...active, sessionId: 'b' }
+    const summary = { kind: 'import' } as const
+    const before = fromPartial<BandcampView>({ data: { history: [earlier, summary, active] } })
+    const update = { ...active, starts: 2 }
+    const next = fromPartial<BandcampView>({ data: { history: [update], updateIntervals: true } })
+    expect(mergeTraffic(before, next).data?.history).toEqual([earlier, summary, update])
 })

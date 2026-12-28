@@ -86,7 +86,7 @@
                     Cancel import
                 </button>
             </div>
-            <app-import-delay />
+            <app-import-delay [fallback]="importStatus" />
             @if (activity.phase === 'finishing') {
                 <!-- No estimate: Bandcamp can hold lookups back for a long time -->
                 <p

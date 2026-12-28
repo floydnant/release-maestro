@@ -227,3 +227,184 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
     await expect(page.getByRole('button', { name: /warn.*problem[.]10/ })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Recent problems' })).toBeFocused()
 })
+
+test('Bandcamp follows a stalled import through a 429, a redirect and its exact request chain', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 720, height: 480 })
+    await page.addInitScript(() => {
+        const importId = '40687d20-ae63-4d23-8146-08fb1ca5924b'
+        const sessionId = 'cd08a93f-c86b-4d4a-9b1d-3d33237d2954'
+        const now = Date.now()
+        let first = true
+        const diagnostics: ViewerApi = {
+            read: async cursor => ({
+                sessionId,
+                pinned: false,
+                active: [],
+                more: false,
+                gap: false,
+                dropped: 0,
+                cursor: { generation: 0, offset: 2, revision: 1 },
+                records: [1, 10]
+                    .map(chainId => ({
+                        v: 1 as const,
+                        seq: chainId,
+                        sessionId,
+                        time: now,
+                        observed: now,
+                        version: '1.0.0',
+                        source: 'main' as const,
+                        scope: 'bandcamp',
+                        event: 'bandcamp.http.rate-limited',
+                        level: 'warn' as const,
+                        fields: { chainId, importId },
+                    }))
+                    .slice(cursor?.offset ?? 0),
+            }),
+            traffic: async () => {
+                if (first) {
+                    first = false
+                    throw new Error('Try again')
+                }
+                return {
+                    now,
+                    revision: 1,
+                    gap: false,
+                    evicted: 20,
+                    delay: { importId, phase: 'cooldown', until: now + 30000 },
+                    gate: {
+                        epoch: 1,
+                        cooldownUntil: now + 30000,
+                        serverUntil: now + 10000,
+                        backoffMs: 30000,
+                        foregroundLeases: 0,
+                        backgroundIntervalMs: 3000,
+                        backgroundLimit: 1,
+                        activeForeground: 0,
+                        activeBackground: 0,
+                        queued: 1,
+                        queuedByPurpose: { feed: 0, preview: 0, import: 1 },
+                        budgetReadyAt: 0,
+                        windowStarts: 2,
+                        windowLimit: 112,
+                        readyAt: now + 32000,
+                        quietUntil: 0,
+                    },
+                    active: {
+                        v: 1,
+                        kind: 'import',
+                        sessionId,
+                        importId,
+                        start: now - 12000,
+                        end: now,
+                        trigger: 'manual',
+                        initialTrigger: 'auto',
+                        mode: 'incremental',
+                        outcome: 'running',
+                        checkpoint: 'pending',
+                        total: 20,
+                        exported: 20,
+                        skipped: 0,
+                        unrecognized: 0,
+                        announcements: 20,
+                        purchases: 0,
+                        lookups: 1,
+                        shared: 0,
+                        stored: 0,
+                        parents: 0,
+                        keptLinks: 0,
+                        saved: 0,
+                        items: 0,
+                        newlyImported: null,
+                        retries: 0,
+                        starts: 2,
+                        rateLimited: 1,
+                        cacheHits: 0,
+                        queueMs: 200,
+                        networkMs: 1000,
+                        orderedWaitMs: 11000,
+                        maxHeld: 19,
+                        elapsed: {
+                            reading: 1000,
+                            network: 1000,
+                            capacity: 0,
+                            feed: 0,
+                            cooldown: 10000,
+                            saving: 0,
+                            resolving: 0,
+                            checkpoint: 0,
+                        },
+                    },
+                    data: {
+                        history: [
+                            {
+                                v: 1,
+                                kind: 'traffic',
+                                sessionId,
+                                purpose: 'import',
+                                start: now,
+                                end: now,
+                                starts: 2,
+                                admissions: 2,
+                                refused: 0,
+                                cacheHits: 0,
+                                afterAdmission: 0,
+                                responses: 2,
+                                rateLimited: 1,
+                                cooldowns: 1,
+                                redirects: 1,
+                                retries: 0,
+                                failed: 1,
+                                finished: 2,
+                                queueMs: 200,
+                                durationMs: 1000,
+                                affected: 0,
+                            },
+                        ],
+                        decisions: [{ importId, notification: 1, lookup: 1, result: 'pending' }],
+                        requests: [302, 429].map((status, hop) => ({
+                            status,
+                            importId,
+                            startedAt: now,
+                            id: hop + 1,
+                            chainId: 1,
+                            hop,
+                            retry: 0,
+                            purpose: 'import' as const,
+                            lookup: 1,
+                            host: 'custom' as const,
+                            queueWaitMs: 100,
+                            epoch: 0,
+                            durationMs: 500,
+                            failed: hop === 1,
+                            retryAfterMs: hop ? 10000 : null,
+                            redirectTo: hop ? undefined : 'https://demo.invalid/album/demo',
+                        })),
+                    },
+                }
+            },
+            pin: async () => undefined,
+            logDiagnostic: async () => undefined,
+            copyEvent: async () => undefined,
+        }
+        Reflect.set(window, 'diagnostics', diagnostics)
+    })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Bandcamp', exact: true }).click()
+    await page.getByRole('button', { name: 'Retry' }).press('Enter')
+    await expect(page.getByRole('button', { name: 'Gate' })).toBeFocused()
+    await expect(page.getByText('2 admissions · 112 local limit')).toBeVisible()
+    await page.getByRole('button', { name: 'Traffic' }).click()
+    await expect(page.getByRole('button', { name: /2 starts · 1 HTTP 429s/ })).toBeVisible()
+    await page.getByRole('button', { name: 'Gate' }).click()
+    await page.getByRole('button', { name: /Rate limited/ }).click()
+    await expect(page.getByText('Up to 19 later emails held')).toBeVisible()
+    await page.getByRole('button', { name: 'Search requests' }).click()
+    await expect(page.getByText(/demo.invalid/)).toBeVisible()
+    await page.getByRole('searchbox').fill('429')
+    await expect(page.getByText('Retry-After 10000 ms')).toBeVisible()
+    await page.getByRole('button', { name: 'Related logs' }).click()
+    await expect(page.getByRole('textbox', { name: 'Operation' })).toHaveValue('chain 1')
+    await expect(page.getByRole('button', { name: 'bandcamp.http.rate-limited', exact: true })).toHaveCount(1)
+})

@@ -11,6 +11,36 @@ describe(BandcampRequestJournal.name, () => {
     beforeEach(() => jest.useFakeTimers({ now: 1_000_000 }))
     afterEach(() => jest.useRealTimers())
 
+    it('counts each affected release once per cooldown, separately from refusals', async () => {
+        const journal = new BandcampRequestJournal()
+        for (let i = 0; i < 2; i++) {
+            journal.cooldown('feed')
+            for (const id of ['one', 'one', 'two']) {
+                journal.admitted('feed', false)
+                journal.hydration(id, 'rate limited')
+            }
+        }
+        expect(await journal.history.read()).toMatchObject([
+            { affected: 4, refused: 6, cooldowns: 2, rateLimited: 0 },
+        ])
+    })
+    it('only resends stable history when rows change or the viewer reconnects', async () => {
+        const journal = new BandcampRequestJournal()
+        const gate = new BandcampRequestGate().state
+        const run = journal.begin(randomUUID(), 'manual', jest.fn())
+        run.progress({ phase: 'cancelled' }, 'manual')
+        journal.complete(run)
+        journal.admitted('import', true)
+        const first = await journal.view(gate, null)
+        expect(first.data?.history).toHaveLength(2)
+        journal.admitted('import', true)
+        const next = await journal.view(gate, first.revision)
+        expect(next.data?.updateIntervals).toBe(true)
+        expect(next.data?.history).toMatchObject([{ admissions: 2 }])
+        journal.admitted('feed', true)
+        expect((await journal.view(gate, next.revision)).data?.history).toHaveLength(3)
+        expect((await journal.view(gate, null)).data?.history).toHaveLength(3)
+    })
     it('measures windows by purpose even after detailed entries are evicted', async () => {
         const journal = new BandcampRequestJournal()
         const gate = new BandcampRequestGate()
@@ -74,6 +104,7 @@ describe(BandcampRequestJournal.name, () => {
             }),
         )
         journal.finish(entry)
+        journal.redirect(entry, 'https://artist.example/album/second?token=secret')
         expect(entry).toMatchObject({
             url: 'https://test.bandcamp.com/track/first',
             redirectTo: 'https://artist.example/album/second',
@@ -111,9 +142,15 @@ it('retains summaries and aggregates independently, rejects private fields, then
         const text = await readFile(path, 'utf8')
         expect(text).not.toMatch(/secret|https|urlId|chainId/)
         await appendFile(path, '{"v":1,"private":"never"}\n')
+        const interrupted = join(directory, '.traffic-' + randomUUID())
+        const other = join(directory, '.traffic-other')
+        await appendFile(interrupted, text)
+        await appendFile(other, 'unrelated')
         const restarted = new BandcampRequestJournal(new BandcampHistory(directory))
         const view = await restarted.view(gate.state, null)
         expect(view.gap).toBe(true)
+        await expect(readFile(interrupted)).rejects.toMatchObject({ code: 'ENOENT' })
+        expect(await readFile(other, 'utf8')).toBe('unrelated')
         expect(view.data?.history).toMatchObject([{ outcome: 'cancelled' }, { starts: 1, rateLimited: 1 }])
         expect(view.data?.requests).toEqual([])
         clock.mockReturnValue(1700000000000 + 30 * 86400000)

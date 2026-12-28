@@ -51,7 +51,8 @@ export function matches(row: DiagnosticRecord, f: Filter) {
     if (
         f.operation &&
         operation(row).toLowerCase() !== f.operation.toLowerCase() &&
-        row.fields['requestId'] !== f.operation
+        row.fields['requestId'] !== f.operation &&
+        !(typeof row.fields['chainId'] === 'number' && f.operation === 'chain ' + row.fields['chainId'])
     )
         return false
     return !f.query || JSON.stringify(row).toLowerCase().includes(f.query.toLowerCase())
