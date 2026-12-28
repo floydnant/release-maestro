@@ -153,8 +153,7 @@ describe('diagnostic files', () => {
         files = start()
         files.enqueue(event(1))
         await files.flush()
-        const empty = await files.read(null)
-        const first = await files.read(empty.cursor)
+        const first = await files.read(null)
         expect(first.records.map(r => r.seq)).toEqual([1])
         expect((await files.read(first.cursor)).records).toHaveLength(0)
         const rotate = async (seq: number) => {
@@ -172,6 +171,26 @@ describe('diagnostic files', () => {
         expect(records.map(r => r.seq)).toEqual([2])
         await rotate(3)
         expect(await files.read(first.cursor)).toMatchObject({ gap: true })
+    })
+    it('serves a current tail before backfill and interleaves live appends without gaps', async () => {
+        const history = Array.from({ length: 1800 }, (_, i) => JSON.stringify(event(i + 1)) + '\n')
+        fs.writeFileSync(backup, history.slice(0, 600).join(''))
+        fs.writeFileSync(current, history.slice(600).join(''))
+        files = start()
+        let page = await files.read(null)
+        const ids = page.records.map(row => row.seq)
+        expect(ids.at(-1)).toBe(1800)
+        files.enqueue(event(1801))
+        await files.flush()
+        page = await files.read(page.cursor)
+        expect(page.records.map(row => row.seq)).toEqual([1801])
+        while (page.more) {
+            page = await files.read(page.cursor)
+            expect(page.older).toBe(true)
+            expect(page.gap).toBe(false)
+            ids.unshift(...page.records.map(row => row.seq))
+        }
+        expect(ids).toEqual(history.map((_, i) => i + 1))
     })
     it('recovers after a locked destination without overwriting the old backup', async () => {
         fs.mkdirSync(backup)

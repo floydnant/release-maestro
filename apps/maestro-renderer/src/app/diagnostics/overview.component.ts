@@ -19,7 +19,7 @@ export function outcome(row: DiagnosticRecord) {
     return [name + ' · ' + result, fields['durationMs'] + ' ms', ...details].join(' · ')
 }
 export function groupProblems(rows: DiagnosticRecord[]) {
-    const groups = new Map<string, { row: DiagnosticRecord; count: number }>()
+    const groups = new Map<string, { key: string; row: DiagnosticRecord; count: number }>()
     for (const row of rows) {
         if (row.level !== 'warn' && row.level !== 'error') continue
         const key = [
@@ -30,7 +30,7 @@ export function groupProblems(rows: DiagnosticRecord[]) {
             row.fields['category'],
             row.fields['errorCode'],
         ].join(':')
-        const group = groups.get(key) ?? { row, count: 0 }
+        const group = groups.get(key) ?? { key, row, count: 0 }
         group.count += Number(row.fields['repeated']) || 1
         groups.set(key, group)
     }

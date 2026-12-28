@@ -12,7 +12,7 @@ import {
     type ApplicationConfig,
 } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
-import { Subject, startWith, switchMap } from 'rxjs'
+import { Subject } from 'rxjs'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { rendererErrors } from '../core/logging/logging-error-handler'
 import { empty, followViewer } from './viewer-state'
@@ -46,13 +46,7 @@ export class DiagnosticsComponent {
     readonly sections = sections
     readonly section = signal(lastSection())
     readonly retry = new Subject<void>()
-    readonly state = toSignal(
-        this.retry.pipe(
-            startWith(undefined),
-            switchMap(() => followViewer(window.diagnostics)),
-        ),
-        { initialValue: empty },
-    )
+    readonly state = toSignal(followViewer(window.diagnostics, this.retry), { initialValue: empty })
     readonly pinned = computed(() => !!this.state().snapshot?.pinned)
     readonly pinError = signal(false)
     readonly logs = viewChild(DiagnosticTableComponent)

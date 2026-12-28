@@ -219,7 +219,9 @@ it('rejects desktop requests from Diagnostics and viewer requests from the main 
     const pin = jest.fn()
     const viewer = jest
         .spyOn(windows, 'diagnosticsWindow')
-        .mockReturnValue(fromPartial({ webContents: viewerSender, setAlwaysOnTop: pin }))
+        .mockReturnValue(
+            fromPartial({ webContents: viewerSender, setAlwaysOnTop: pin, isAlwaysOnTop: () => true }),
+        )
     try {
         const handler = handle.mock.calls.find(([name]) => name === viewerRequests.pin.channel)?.[1]
         if (!handler) throw new Error('Missing pin handler')
@@ -229,6 +231,18 @@ it('rejects desktop requests from Diagnostics and viewer requests from the main 
         expect(() => handler(viewerEvent, 'yes')).toThrow('Invalid IPC payload')
         await handler(viewerEvent, true)
         expect(pin).toHaveBeenCalledTimes(1)
+        const read = handle.mock.calls.find(([name]) => name === viewerRequests.read.channel)?.[1]
+        if (!read) throw new Error('Missing read handler')
+        const logs = jest
+            .spyOn(await import('../logging/logger'), 'readLogPage')
+            .mockRejectedValue(new Error('private/path'))
+        try {
+            const value = await read(viewerEvent, null)
+            expect(value).toMatchObject({ pinned: true, logsUnavailable: true, active: [] })
+            expect(JSON.stringify(value)).not.toContain('private')
+        } finally {
+            logs.mockRestore()
+        }
     } finally {
         viewer.mockRestore()
     }

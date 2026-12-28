@@ -1,5 +1,22 @@
-import { type DiagnosticRecord, type ViewerApi, type ViewerSnapshot } from '@release-maestro/core'
-import { catchError, defer, expand, of, scan, switchMap, timer } from 'rxjs'
+import {
+    type LogCursor,
+    type DiagnosticRecord,
+    type ViewerApi,
+    type ViewerSnapshot,
+} from '@release-maestro/core'
+import {
+    catchError,
+    defer,
+    expand,
+    of,
+    scan,
+    switchMap,
+    timer,
+    NEVER,
+    type Observable,
+    race,
+    take,
+} from 'rxjs'
 
 export function operation(record: DiagnosticRecord) {
     const { importId, scanId, requestId, playbackId } = record.fields
@@ -18,20 +35,33 @@ export interface ViewerState {
 
 export const empty: ViewerState = { rows: [], gap: false, unavailable: false }
 const maxRecords = 65536
-function stream(api: ViewerApi) {
+function stream(api: ViewerApi, retry: Observable<void>) {
     const seen = new Set<string>()
     const key = (entry: DiagnosticRecord) => entry.sessionId + ':' + entry.seq
-    return defer(() => api.read(null)).pipe(
-        // Start another pull only after the previous bounded page arrived.
-        expand(page => timer(page.more ? 0 : 250).pipe(switchMap(() => api.read(page.cursor))), 1),
+    const pull = (cursor: LogCursor | null) => defer(() => api.read(cursor)).pipe(catchError(() => of(null)))
+    let cursor: LogCursor | null = null
+    return pull(null).pipe(
+        expand(page => {
+            if (page) cursor = page.cursor
+            const wait =
+                !page || page.logsUnavailable
+                    ? race(timer(2000), retry.pipe(take(1)))
+                    : timer(page.more ? 0 : 250)
+            return wait.pipe(switchMap(() => pull(cursor)))
+        }, 1),
         scan((state: ViewerState, snapshot): ViewerState => {
+            if (!snapshot) return { ...state, unavailable: true }
             const next = snapshot.records.filter(record => {
                 const id = key(record)
                 if (seen.has(id)) return false
                 seen.add(id)
                 return true
             })
-            const rows = next.length ? [...next.reverse(), ...state.rows] : state.rows
+            const rows = next.length
+                ? snapshot.older
+                    ? [...state.rows, ...next.reverse()]
+                    : [...next.reverse(), ...state.rows]
+                : state.rows
             let gap =
                 state.gap ||
                 snapshot.gap ||
@@ -41,11 +71,10 @@ function stream(api: ViewerApi) {
                 gap = true
                 for (const expired of rows.splice(maxRecords)) seen.delete(key(expired))
             }
-            return { snapshot, rows, gap, unavailable: false }
+            return { snapshot, rows, gap, unavailable: !!snapshot.logsUnavailable }
         }, empty),
-        catchError(() => of({ ...empty, unavailable: true })),
     )
 }
-export function followViewer(api: ViewerApi | undefined) {
-    return api ? defer(() => stream(api)) : of({ ...empty, unavailable: true })
+export function followViewer(api: ViewerApi | undefined, retry: Observable<void> = NEVER) {
+    return api ? defer(() => stream(api, retry)) : of({ ...empty, unavailable: true })
 }

@@ -38,6 +38,30 @@ async function rotationLock(path: string) {
         }
     }
 }
+const PAGE_SIZE = 96 * 1024
+async function readBytes(path: string, start: number, length: number) {
+    const buffer = Buffer.alloc(length)
+    if (!length) return buffer
+    const file = await open(path, 'r')
+    try {
+        const { bytesRead } = await file.read(buffer, 0, length, start)
+        if (bytesRead !== length) throw new Error('Log changed during read')
+        return buffer
+    } finally {
+        await file.close()
+    }
+}
+function parsePage(bytes: Buffer) {
+    const records: DiagnosticRecord[] = []
+    let gap = false
+    for (const line of bytes.toString('utf8').split('\n')) {
+        if (!line) continue
+        const record = readRecord(line)
+        if (record) records.push(record)
+        else gap = true
+    }
+    return { records, gap }
+}
 
 export class DiagnosticFiles {
     private readonly current: string
@@ -210,83 +234,102 @@ export class DiagnosticFiles {
         }
     }
 
-    /** Each reader owns its next byte, across both history and live delivery.
-     * Rotation moves a generation to backup. Never block the writer on a reader.
-     * Discard a read that raced rename and resume from the same cursor. */
+    /** Tail first. The live cursor follows appends while a separate position
+     * walks backwards through retained history. Writers never wait on readers. */
     async read(cursor: LogCursor | null): Promise<LogPage> {
         await this.ready
-        if (cursor && cursor.generation === this.generation && cursor.revision === this.revision)
-            return { cursor, records: [], gap: false, more: false, dropped: this.lost }
         for (let attempt = 0; attempt < 3; attempt++) {
-            await this.rotation
+            await this.rotation?.catch(() => undefined)
             const current = this.generation
             const revision = this.revision
-            let generation = cursor?.generation ?? current - 1
-            let offset = cursor?.offset ?? 0
-            let gap = generation < current - 1 || generation > current
-            if (gap) {
-                generation = current - 1
-                offset = 0
-            }
-            const path = generation === current ? this.current : this.backup
             try {
-                const size = await inspect(path)
-                if (offset > size) {
-                    gap = true
-                    offset = 0
-                }
-                const length = Math.min(size - offset, 96 * 1024)
-                let buffer = Buffer.alloc(length)
-                if (length) {
-                    const file = await open(path, 'r')
-                    try {
-                        const { bytesRead } = await file.read(buffer, 0, length, offset)
-                        buffer = buffer.subarray(0, bytesRead)
-                    } finally {
-                        await file.close()
-                    }
-                }
-                if (this.rotation || current !== this.generation) continue
-                const records: DiagnosticRecord[] = []
-                const end = buffer.lastIndexOf(10) + 1
-                if (end) {
-                    for (const line of buffer.toString('utf8', 0, end - 1).split('\n')) {
-                        if (!line) continue
-                        const record = readRecord(line)
-                        if (record) records.push(record)
-                        else gap = true
-                    }
-                    offset += end
-                } else if (length && (this.active || revision !== this.revision) && generation === current) {
-                    return {
-                        cursor: { generation, offset, revision: 0 },
-                        more: false,
-                        records,
-                        gap,
-                        dropped: this.lost,
-                    }
-                } else if (length) {
-                    // Ignore a torn tail or skip an overlong damaged line.
-                    gap = true
-                    offset += length
-                }
-                if (offset >= size && generation < current) {
-                    generation++
-                    offset = 0
-                }
-                const more = (offset < size && (end > 0 || length > 0)) || path === this.backup
-                return {
-                    cursor: { generation, offset, revision: more ? 0 : revision },
-                    more,
-                    records,
-                    gap,
-                    dropped: this.lost,
-                }
+                const live = cursor?.generation === current && cursor.revision === revision
+                if (live && !cursor.before)
+                    return { cursor, records: [], gap: false, more: false, dropped: this.lost }
+                const result =
+                    !cursor || live
+                        ? await this.older(cursor, current, revision)
+                        : await this.newer(cursor, current, revision)
+                if (!this.rotation && current === this.generation) return result
             } catch (error) {
                 if (!this.rotation && current === this.generation) throw error
             }
         }
         throw new Error('Logs rotated during every read')
+    }
+
+    private async older(cursor: LogCursor | null, current: number, revision: number): Promise<LogPage> {
+        const generation = cursor?.before?.generation ?? current
+        if (cursor && (generation < current - 1 || generation > current))
+            return {
+                cursor: { ...cursor, before: undefined },
+                records: [],
+                more: false,
+                gap: true,
+                dropped: this.lost,
+            }
+        const path = generation === current ? this.current : this.backup
+        const size = await inspect(path)
+        const end = Math.min(cursor?.before?.end ?? size, size)
+        const start = Math.max(0, end - PAGE_SIZE)
+        const bytes = await readBytes(path, start, end - start)
+        const first = start ? bytes.indexOf(10) + 1 : 0
+        const last = bytes.lastIndexOf(10) + 1
+        const partial = last < bytes.length && !cursor && (this.active || revision !== this.revision)
+        const { records, gap } = parsePage(bytes.subarray(first, last))
+        const olderEnd = start + first
+        const before =
+            olderEnd && olderEnd < end
+                ? { generation, end: olderEnd }
+                : generation === current
+                  ? { generation: generation - 1 }
+                  : undefined
+        const live = cursor ?? {
+            generation,
+            offset: partial ? start + last : end,
+            revision: partial ? 0 : revision,
+        }
+        return {
+            cursor: { ...live, before },
+            older: !!cursor,
+            records,
+            more: !!before,
+            gap:
+                gap ||
+                (start > 0 && (!first || first === bytes.length)) ||
+                (!partial && last < bytes.length) ||
+                (cursor?.before?.end ?? 0) > size,
+            dropped: this.lost,
+        }
+    }
+
+    private async newer(cursor: LogCursor, current: number, revision: number): Promise<LogPage> {
+        let { generation, offset } = cursor
+        if (generation < current - 1 || generation > current)
+            return { ...(await this.older(null, current, revision)), gap: true }
+        const path = generation === current ? this.current : this.backup
+        const size = await inspect(path)
+        const truncated = offset > size
+        if (truncated) offset = 0
+        const bytes = await readBytes(path, offset, Math.min(size - offset, PAGE_SIZE))
+        const end = bytes.lastIndexOf(10) + 1
+        const { records, gap } = parsePage(bytes.subarray(0, end))
+        // A short append may still be in flight. Leave its partial line for the next pull.
+        const partial =
+            !end && bytes.length > 0 && generation === current && (this.active || revision !== this.revision)
+        if (!partial) offset += end || bytes.length
+        const caughtUp = offset >= size && generation === current
+        if (offset >= size && generation < current) {
+            generation++
+            offset = 0
+        }
+        return {
+            cursor: { ...cursor, generation, offset, revision: caughtUp ? revision : 0 },
+            records,
+            more: !partial && (!caughtUp || !!cursor.before),
+            gap: gap || truncated || (!partial && !end && bytes.length > 0),
+            dropped: this.lost,
+        }
     }
 
     get dropped() {

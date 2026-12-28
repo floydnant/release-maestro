@@ -91,3 +91,30 @@ it('restores a secondary display position or recenters in the remaining work are
     expect(visibleBounds(previous, primary, [primary, secondary])).toEqual(previous)
     expect(visibleBounds(previous, primary, [primary])).toEqual({ x: 150, y: 130, width: 900, height: 600 })
 })
+
+it('only checks for a due import on external activation with the main window focused', async () => {
+    const { EventEmitter } = await import('node:events')
+    const { fromPartial } = await import('@total-typescript/shoehorn')
+    const events = new EventEmitter()
+    const original = App['resumeImports']
+    const resume = jest.fn(async () => undefined)
+    App['resumeImports'] = resume
+    const isFocused = jest.fn(() => false)
+    try {
+        App.main(fromPartial(events), fromPartial({}))
+        App.mainWindow = fromPartial({ isFocused })
+        events.emit('did-become-active')
+        await new Promise(resolve => setImmediate(resolve))
+        expect(resume).not.toHaveBeenCalled()
+        isFocused.mockReturnValue(true)
+        events.emit('browser-window-focus')
+        await new Promise(resolve => setImmediate(resolve))
+        expect(resume).not.toHaveBeenCalled()
+        events.emit('did-become-active')
+        await new Promise(resolve => setImmediate(resolve))
+        expect(resume).toHaveBeenCalledTimes(1)
+    } finally {
+        App.mainWindow = null
+        App['resumeImports'] = original
+    }
+})

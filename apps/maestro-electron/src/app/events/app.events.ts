@@ -5,13 +5,13 @@ import { mkdir } from 'node:fs/promises'
  */
 
 import { isAbsolute } from 'node:path'
-import { dialog, ipcMain, shell } from 'electron'
+import { clipboard, dialog, ipcMain, shell } from 'electron'
 import { diContainer } from '../di'
 // import { DatabaseClient } from '../database/database.client' // TODO: Use when needed
 import { Exception, diagnosticEntry, ipcOperations, type FeedLoadError } from '@release-maestro/core'
 import App from '../app'
 import { diagnosticsWindow, openDiagnostics } from '../diagnostics-window'
-import { viewerRequests, type ActiveOperation } from '@release-maestro/core'
+import { viewerRequests, type ActiveOperation, diagnosticFields } from '@release-maestro/core'
 import { readLogPage, sessionId } from '../logging/logger'
 import { openUrlInNativeBrowser } from '../external-url'
 import { EmailImportService } from '../services/feed/email-import.service'
@@ -130,6 +130,9 @@ handle(ipcOperations.logDiagnostic, (_event, entry) => {
     )
 })
 handle(ipcOperations.openDiagnostics, () => openDiagnostics())
+handle(viewerRequests.copyEvent, async (_event, entry) => {
+    await clipboard.writeText(JSON.stringify({ ...entry, fields: diagnosticFields(entry.fields) }, null, 2))
+})
 handle(viewerRequests.pin, (_event, pin) => diagnosticsWindow()?.setAlwaysOnTop(pin))
 handle(viewerRequests.logDiagnostic, (_event, entry) => {
     writeDiagnosticEntry(
@@ -151,14 +154,25 @@ handle(viewerRequests.read, async (event, cursor) => {
     reading = frame
     try {
         const [page, scan, mail] = await Promise.all([
-            readLogPage(cursor),
-            diContainer.getExisting(LibraryScanService),
-            diContainer.getExisting(EmailImportService),
+            Promise.resolve()
+                .then(() => readLogPage(cursor))
+                .catch(() => ({
+                    cursor,
+                    logsUnavailable: true,
+                    records: [],
+                    more: false,
+                    gap: false,
+                    dropped: 0,
+                })),
+            diContainer.getReady(LibraryScanService),
+            diContainer.getReady(EmailImportService),
         ])
         const active: ActiveOperation[] = []
         if (scan?.activity) active.push(scan.activity)
         if (mail?.activity) active.push(mail.activity)
         return { ...page, sessionId, active, pinned: diagnosticsWindow()?.isAlwaysOnTop() ?? false }
+    } catch {
+        throw new Error('Diagnostics unavailable')
     } finally {
         if (reading === frame) reading = null
     }

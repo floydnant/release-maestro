@@ -10,6 +10,8 @@ const mockApp = Object.assign(new EventEmitter(), {
 const mockDestroyAll = jest.fn<Promise<void>, []>()
 
 jest.mock('./app/logging/logging.events', () => ({}))
+const mockCloseDiagnostics = jest.fn<Promise<void>, []>()
+jest.mock('./app/diagnostics-window', () => ({ closeDiagnostics: mockCloseDiagnostics }))
 jest.mock('./environments/environment', () => ({ environment: { version: 'test' } }))
 jest.mock('dotenv/config', () => ({}))
 jest.mock('electron', () => ({
@@ -62,6 +64,8 @@ describe('main-process shutdown', () => {
     })
 
     it('holds repeated quit requests until the shared teardown finishes', async () => {
+        const bounds = deferred()
+        mockCloseDiagnostics.mockReturnValue(bounds.promise)
         const finish = deferred()
         mockDestroyAll.mockReturnValue(finish.promise)
         const event = { preventDefault: jest.fn() }
@@ -77,6 +81,10 @@ describe('main-process shutdown', () => {
         finish.resolve()
         await jest.advanceTimersByTimeAsync(0)
         expect(mockDestroyAll).toHaveBeenCalledTimes(1)
+        expect(mockCloseDiagnostics).toHaveBeenCalledTimes(1)
+        expect(mockApp.quit).not.toHaveBeenCalled()
+        bounds.resolve()
+        await jest.advanceTimersByTimeAsync(0)
         expect(mockApp.quit).toHaveBeenCalledTimes(1)
         expect(finalQuit.preventDefault).not.toHaveBeenCalled()
     })

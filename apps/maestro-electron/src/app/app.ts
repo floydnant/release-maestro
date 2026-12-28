@@ -178,8 +178,8 @@ export default class App {
     private static async resumeImports() {
         const { diContainer } = await import('./di')
         const { EmailImportService } = await import('./services/feed/email-import.service')
-        const service = await diContainer.getExisting(EmailImportService)
-        if (App.mainWindow?.isFocused()) await service?.start('auto')
+        const service = await diContainer.get(EmailImportService)
+        if (App.mainWindow?.isFocused()) await service.start('auto')
     }
 
     static main(app: Electron.App, browserWindow: typeof BrowserWindow) {

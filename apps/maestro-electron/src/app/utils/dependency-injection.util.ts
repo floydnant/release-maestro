@@ -170,6 +170,11 @@ export class DiContainer {
         }
     }
 
+    /** Observe only initialized providers, without joining a pending factory. */
+    getReady<TValue extends object>(token: InjectionToken<TValue>) {
+        return this.initializationOrder.has(token) ? this.getExisting(token) : undefined
+    }
+
     /** Join an existing request without starting a provider just to cancel its work. */
     getExisting<TValue extends object>(injectionToken: InjectionToken<TValue>): Promise<TValue> | undefined {
         return this.instances.get(injectionToken) as Promise<TValue> | undefined

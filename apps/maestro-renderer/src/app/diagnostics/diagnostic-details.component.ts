@@ -16,7 +16,8 @@ export class DiagnosticDetailsComponent {
     async copy(): Promise<void> {
         this.copyStatus.set('')
         try {
-            await navigator.clipboard.writeText(JSON.stringify(this.entry(), null, 2))
+            if (!window.diagnostics) throw new Error('Diagnostics unavailable')
+            await window.diagnostics.copyEvent(this.entry())
             this.copyStatus.set('Copied')
         } catch {
             this.copyStatus.set('Could not copy. Select the text instead.')

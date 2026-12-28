@@ -65,11 +65,14 @@
     <span class="type-body-sm text-content-secondary"
         >{{ visible().length }} events · {{ paused() ? 'Paused' : 'Following newest' }}</span
     >
-    @if (paused()) {
-        <button hlmBtn size="sm" (click)="resume()">Resume · {{ incoming() }} new</button>
-    } @else {
-        <button hlmBtn size="sm" variant="secondary" (click)="pause()">Pause</button>
-    }
+    <button
+        hlmBtn
+        size="sm"
+        [variant]="paused() ? 'default' : 'secondary'"
+        (click)="paused() ? resume() : pause()"
+    >
+        {{ paused() ? 'Resume · ' + incoming() + ' new' : 'Pause' }}
+    </button>
 </div>
 <div
     #viewport

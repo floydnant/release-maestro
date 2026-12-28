@@ -1,16 +1,18 @@
 import { z } from 'zod'
 import { defineIpcRequest, type PayloadArgs, type PayloadOf, type ResponseOf } from '../ipc/ipc-contract'
-import { type DiagnosticRecord, rendererDiagnosticSchema } from './diagnostic-log'
+import { type DiagnosticRecord, rendererDiagnosticSchema, recordSchema } from './diagnostic-log'
 
 const cursor = z.strictObject({
     generation: z.number().int(),
     offset: z.number().int().nonnegative(),
+    before: z.strictObject({ generation: z.int(), end: z.int().nonnegative().optional() }).optional(),
     revision: z.number().int().nonnegative(),
 })
 export type LogCursor = z.infer<typeof cursor>
 export interface LogPage {
     cursor: LogCursor
     records: DiagnosticRecord[]
+    older?: boolean
     more: boolean
     gap: boolean
     dropped: number
@@ -21,7 +23,9 @@ export interface ActiveOperation {
     phase: string
     startedAt: number
 }
-export interface ViewerSnapshot extends LogPage {
+export interface ViewerSnapshot extends Omit<LogPage, 'cursor'> {
+    cursor: LogCursor | null
+    logsUnavailable?: boolean
     active: ActiveOperation[]
     sessionId: string
     pinned: boolean
@@ -31,6 +35,7 @@ export interface ViewerSnapshot extends LogPage {
 // Neither preload should acquire new capabilities when the other one grows.
 export const viewerRequests = {
     read: defineIpcRequest<ViewerSnapshot>()({ channel: 'viewer:read', input: cursor.nullable() }),
+    copyEvent: defineIpcRequest()({ channel: 'viewer:copy-event', input: recordSchema }),
     pin: defineIpcRequest()({ channel: 'viewer:pin', input: z.boolean() }),
     logDiagnostic: defineIpcRequest()({ channel: 'viewer:log', input: rendererDiagnosticSchema }),
 }

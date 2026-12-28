@@ -36,9 +36,10 @@
 }
 @if (state().unavailable) {
     <div role="alert" class="m-auto flex items-center gap-3">
-        Diagnostics unavailable. <button hlmBtn (click)="retry.next()">Retry</button>
+        Log updates unavailable. <button hlmBtn (click)="retry.next()">Retry</button>
     </div>
-} @else if (state().snapshot; as snapshot) {
+}
+@if (state().snapshot; as snapshot) {
     @switch (section()) {
         @case ('Overview') {
             <app-overview [state]="state()" (inspect)="inspect($event)" />
@@ -51,6 +52,6 @@
             />
         }
     }
-} @else {
+} @else if (!state().unavailable) {
     <p role="status" class="m-auto text-content-secondary">Reading local logs…</p>
 }

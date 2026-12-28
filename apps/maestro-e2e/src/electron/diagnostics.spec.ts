@@ -62,6 +62,13 @@ test('Diagnostics is a single isolated observer across focus, pause and reload',
     try {
         const main = await app.firstWindow()
         await expect(main.getByRole('heading', { name: 'Set up your music library' })).toBeVisible()
+        await main.evaluate(() => {
+            let plays = 0
+            HTMLMediaElement.prototype.play = async () => {
+                plays++
+            }
+            Reflect.set(window, 'plays', () => plays)
+        })
         const scan = await main.evaluate(() => window.maestro.getScanStatus())
         const opened = app.waitForEvent('window')
         await main.keyboard.press('ControlOrMeta+Shift+KeyD')
@@ -72,7 +79,7 @@ test('Diagnostics is a single isolated observer across focus, pause and reload',
                 desktop: typeof window.maestro,
                 viewer: Object.keys(Reflect.get(window, 'diagnostics')).sort(),
             })),
-        ).toEqual({ desktop: 'undefined', viewer: ['logDiagnostic', 'pin', 'read'] })
+        ).toEqual({ desktop: 'undefined', viewer: ['copyEvent', 'logDiagnostic', 'pin', 'read'] })
         await main.evaluate(() => window.maestro.openDiagnostics())
         expect(app.windows()).toHaveLength(2)
         const pin = viewer.getByRole('button', { name: 'Always on top' })
@@ -85,6 +92,17 @@ test('Diagnostics is a single isolated observer across focus, pause and reload',
         const entry = viewer.getByRole('button', { name: 'app.start', exact: true })
         await entry.click()
         await expect(viewer.getByRole('complementary', { name: 'Event details' })).toBeVisible()
+        await app.evaluate(({ clipboard }) => {
+            // Exercise the real sandbox bridge without changing the host clipboard.
+            clipboard.writeText = async text => {
+                Reflect.set(globalThis, 'copiedEvent', text)
+            }
+        })
+        await viewer.getByRole('button', { name: 'Copy event' }).click()
+        await expect(viewer.getByText('Copied', { exact: true })).toBeVisible()
+        expect(await app.evaluate(() => JSON.parse(Reflect.get(globalThis, 'copiedEvent')).event)).toBe(
+            'app.start',
+        )
         await search.fill('feed.retry')
         await main.evaluate(() =>
             window.maestro.logDiagnostic({
@@ -101,19 +119,38 @@ test('Diagnostics is a single isolated observer across focus, pause and reload',
         await expect(viewer.getByText('private mail')).toHaveCount(0)
         await viewer.reload()
         await expect(viewer.getByRole('button', { name: 'feed.retry', exact: true })).toHaveCount(1)
+        await main.bringToFront()
+        await viewer.bringToFront()
+        await main.bringToFront()
+        expect(await main.evaluate(() => Reflect.get(window, 'plays')())).toBe(0)
         expect(await main.evaluate(() => window.maestro.getScanStatus())).toEqual(scan)
-        if (process.platform === 'darwin') {
-            await main.close()
-            await expect(viewer.getByRole('heading', { name: 'Diagnostics' })).toBeVisible()
-            const reopened = app.waitForEvent('window')
-            await app.evaluate(({ app }) => {
-                app.emit('activate')
-            })
-            const restored = await reopened
-            await expect(restored.getByRole('heading', { name: 'Set up your music library' })).toBeVisible()
-        }
         await viewer.close()
         expect(app.windows()).toHaveLength(1)
+    } finally {
+        await app.close()
+    }
+})
+
+test('on macOS, closing the main window leaves Diagnostics independent', async ({}, testInfo) => {
+    test.skip(process.platform !== 'darwin', 'Only macOS keeps the app open with no main window')
+    const directory = testInfo.outputPath('profile')
+    await mkdir(directory, { recursive: true })
+    const app = await launchReleaseMaestro(directory, testInfo)
+    try {
+        const main = await app.firstWindow()
+        await expect(main.getByRole('heading', { name: 'Set up your music library' })).toBeVisible()
+        const opened = app.waitForEvent('window')
+        await main.evaluate(() => window.maestro.openDiagnostics())
+        const viewer = await opened
+        await expect(viewer.getByRole('heading', { name: 'Diagnostics' })).toBeVisible()
+        await main.close()
+        await expect(viewer.getByRole('heading', { name: 'Diagnostics' })).toBeVisible()
+        const reopened = app.waitForEvent('window')
+        await app.evaluate(({ app }) => {
+            app.emit('activate')
+        })
+        const restored = await reopened
+        await expect(restored.getByRole('heading', { name: 'Set up your music library' })).toBeVisible()
     } finally {
         await app.close()
     }
