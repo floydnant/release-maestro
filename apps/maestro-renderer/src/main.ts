@@ -1,6 +1,8 @@
 import { rendererErrors } from './app/core/logging/logging-error-handler'
 import { enableProdMode } from '@angular/core'
 import { bootstrapApplication } from '@angular/platform-browser'
+import { AppComponent } from './app/app.component'
+import { appConfig } from './app/app.config'
 import { webEnv } from './environments/environment'
 import { createRendererLogger } from './app/core/logging/logger'
 
@@ -18,10 +20,8 @@ async function start() {
         const { DiagnosticsComponent, viewerConfig } = await import('./app/diagnostics/diagnostics.component')
         return bootstrapApplication(DiagnosticsComponent, viewerConfig)
     }
-    const [{ AppComponent }, { appConfig }] = await Promise.all([
-        import('./app/app.component'),
-        import('./app/app.config'),
-    ])
+    // Start the main renderer with its entry module. IPC subscriptions must be ready
+    // for progress at DOMContentLoaded. Only Diagnostics needs a separate lazy entry.
     return bootstrapApplication(AppComponent, appConfig)
 }
 void rendererErrors.start(start())
