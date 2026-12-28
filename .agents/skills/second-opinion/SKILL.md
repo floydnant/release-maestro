@@ -22,7 +22,7 @@ Prefer a native cross-vendor subagent. If unavailable, use the other vendor's CL
 - From Codex, ask Claude Opus at high effort.
 - From Claude, ask Codex Astra at xhigh effort.
 
-Run `usage` before and after each consultation. Check only the advisor's account, such as `.codex-work`.
+Run `usage` before and after each consultation. Check only the advisor's account, such as `.codex`.
 Skip the call if a window is exhausted or you can't stay within a user-set limit.
 
 For autonomous calls, continue locally if you can't verify the advisor's usage. Skip by default
