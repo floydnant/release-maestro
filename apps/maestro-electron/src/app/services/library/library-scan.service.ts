@@ -17,7 +17,7 @@ import { BrowserWindow } from 'electron'
 import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { PersistentStore } from '../../utils/persistent-store.util'
 import { SettingsBackendService } from '../settings.backend.service'
-import { createMainLogger } from '../../logging/logger'
+import { createMainLogger, scanContext } from '../../logging/logger'
 import { LibraryFoldersService } from './library-folders.service'
 import { LibraryBackendService } from './library.backend.service'
 
@@ -140,6 +140,10 @@ export class LibraryScanService {
             folderCount: configuredFolders.length,
         })
 
+        return scanContext.run(status.scanId, () => this.runScan(status, configuredFolders))
+    }
+
+    private async runScan(status: LibraryScanStatus, configuredFolders: string[]) {
         // Assigned before the first await: `isScanning` already reports this scan, so
         // a Cancel arriving during validation has to reach *this* scan's controller.
         this.abortController = new AbortController()

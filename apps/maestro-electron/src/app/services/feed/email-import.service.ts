@@ -11,7 +11,7 @@ import { BrowserWindow } from 'electron'
 import { lastValueFrom, tap } from 'rxjs'
 import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { PersistentStore } from '../../utils/persistent-store.util'
-import { createMainLogger } from '../../logging/logger'
+import { createMainLogger, importContext } from '../../logging/logger'
 import { EmailBackendRepository } from '../email/email.backend.repository'
 import { FeedBackendService } from './feed.backend.service'
 
@@ -116,7 +116,8 @@ export class EmailImportService {
         }
         this.running = started
         log.info('feed.import.started', { importId: started.importId, trigger })
-        this.settled = this.run(started)
+        this.settled = importContext
+            .run(started.importId, () => this.run(started))
             .catch(error =>
                 log.errorEvent('feed.import.reporting-failed', {
                     importId: started.importId,

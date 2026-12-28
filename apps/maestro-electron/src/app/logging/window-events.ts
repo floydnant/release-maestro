@@ -16,7 +16,13 @@ export function observeWindow(win: BrowserWindow) {
             exitCode: details.exitCode,
         }),
     )
-    const seen = new Map<string, { time: number; count: number }>()
+    const seen = new Map<string, { count: number; timer: ReturnType<typeof setTimeout>; flush: () => void }>()
+    win.once('closed', () => {
+        for (const entry of seen.values()) {
+            clearTimeout(entry.timer)
+            entry.flush()
+        }
+    })
     function report(category: string, level: 'warn' | 'error', repeated: number) {
         writeDiagnosticEntry(
             diagnosticEntry(level, 'chromium', 'renderer.console', { window, category, repeated }),
@@ -35,13 +41,19 @@ export function observeWindow(win: BrowserWindow) {
                   ? 'security'
                   : null
         if (!category) return
-        const now = Date.now()
-        const previous = seen.get(category)
-        if (previous && now - previous.time < 5000) {
+        const key = level + category
+        const previous = seen.get(key)
+        if (previous) {
             previous.count++
             return
         }
-        seen.set(category, { time: now, count: 0 })
-        report(category, level === 'error' ? 'error' : 'warn', previous?.count ?? 0)
+        const severity = level === 'error' ? 'error' : 'warn'
+        report(category, severity, 0)
+        const flush = () => {
+            const count = seen.get(key)?.count
+            seen.delete(key)
+            if (count) report(category, severity, count)
+        }
+        seen.set(key, { count: 0, timer: setTimeout(flush, 5000), flush })
     })
 }

@@ -69,11 +69,11 @@ const lookupRelease = async (
     url: string,
     signal: AbortSignal,
     importId: string,
-): Promise<ResolvedRelease> => {
+): Promise<ResolvedRelease & { parent?: boolean }> => {
     for (let attempt = 0; ; attempt++) {
         try {
             const { parentAlbumUrl, bandcampUrl } = await bandcampApi.scrapeTralbumInfo(url, signal, 'import')
-            return { releaseUrl: parentAlbumUrl ?? bandcampUrl ?? url, bandcampUrl }
+            return { releaseUrl: parentAlbumUrl ?? bandcampUrl ?? url, bandcampUrl, parent: !!parentAlbumUrl }
         } catch (error) {
             if (error instanceof BandcampApiRedirectException) return { releaseUrl: url }
             if (
@@ -287,12 +287,12 @@ export class EmailImportPass {
             if (!this.signal.aborted)
                 log.warn('feed.lookup.failed', {
                     importId: this.importId,
-                    urlId: releaseUrlId(url) ?? null,
+                    urlId: releaseUrlId(bandcampUrl ?? url) ?? null,
                     ...diagnosticErrorSummary(error),
                 })
             throw error
         })
-        if (release.releaseUrl !== url && release.releaseUrl.includes('/album/')) this.parentAlbums++
+        if (release.parent) this.parentAlbums++
         this.queue.resolve(url, {
             releaseUrl: release.releaseUrl,
             bandcampUrl: bandcampUrl ?? release.bandcampUrl,

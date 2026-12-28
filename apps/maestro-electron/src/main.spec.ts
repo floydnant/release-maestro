@@ -117,7 +117,7 @@ describe('main-process shutdown', () => {
         expect(mockApp.quit).toHaveBeenCalledTimes(1)
         expect(report).toHaveBeenCalledWith(
             '[main:app-shutdown] app.cleanup.timed-out',
-            expect.objectContaining({ timeoutMs: 10_000 }),
+            expect.objectContaining({ timeoutMs: 10_000, step: "destroying 'Importer'" }),
         )
         expect(close).not.toHaveBeenCalled()
 

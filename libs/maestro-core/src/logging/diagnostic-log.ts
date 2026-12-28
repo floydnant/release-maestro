@@ -139,7 +139,13 @@ const counts = new Set([
     'epoch',
     'exported',
 ])
+const providerNames =
+    /^(?:DatabaseClient|SettingsBackendService|EmailBackendRepository|FeedBackendRepository|BandcampHttpClient|BandcampApiBackendService|WebScrapingService|FeedBackendService|EmailImportService|SidecarProcessService|MetadataBackendService|LibraryBackendRepository|LibraryBrowseRepository|LibraryBackendService|LibraryFoldersService|LibraryScanService|Importer|Resource|Database)$/
 const options: Record<string, RegExp> = {
+    provider: providerNames,
+    step: new RegExp(
+        `^(?:loading the DI container|running global cleanup|destroying '${providerNames.source.slice(1, -1)}'|waiting for '${providerNames.source.slice(1, -1)}' to initialize)$`,
+    ),
     trigger: /^(auto|startup|manual|debug|onboarding)$/,
     outcome: /^(completed|cancelled|failed)$/,
     platform: /^(darwin|win32|linux)$/,
@@ -148,7 +154,7 @@ const options: Record<string, RegExp> = {
     signal: /^(none|SIG[A-Z]{1,8})$/,
     reason: /^(clean-exit|abnormal-exit|killed|crashed|oom|launch-failed|integrity-failure|unknown|idle|success|rate-limit)$/,
     errorName:
-        /^(Unknown|Error|TypeError|RangeError|SyntaxError|ReferenceError|AbortError|DOMException|NotAllowedError|NotSupportedError|TimeoutError)$/,
+        /^(Unknown|Error|AppleMailExportError|TypeError|RangeError|SyntaxError|ReferenceError|AbortError|DOMException|NotAllowedError|NotSupportedError|TimeoutError)$/,
     errorCode:
         /^(EACCES|EIO|ENOENT|ENOSPC|EPERM|EBUSY|ECONNRESET|ETIMEDOUT|EPIPE|SCAN_ERROR|APPLE_MAIL_EXPORT_FAILED|SQLITE_[A-Z_]{1,24})$/,
     method: /^(ping|cancel|scan|prescan|read_file|write_tags|read_files)$/,

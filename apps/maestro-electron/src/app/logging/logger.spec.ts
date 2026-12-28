@@ -64,6 +64,22 @@ describe('diagnostic files', () => {
         files.finalWrite(event(3))
         expect(readRecord(fs.readFileSync(current, 'utf8').trim().split('\n').at(-1) ?? '')?.seq).toBe(3)
     })
+    it('retains startup failures and resumes after a monitor callback without replaying pending entries', async () => {
+        files = start()
+        files.enqueue(event(1))
+        files.finalWrite(event(2))
+        files.finalWrite(event(3))
+        files.enqueue(event(4))
+        await files.flush()
+        expect(
+            fs
+                .readFileSync(current, 'utf8')
+                .trim()
+                .split('\n')
+                .filter(Boolean)
+                .map(line => readRecord(line)?.seq),
+        ).toEqual([1, 2, 3, 4])
+    })
     it('uses the same key on restart, scoped to this installation and normalized release address', async () => {
         const identify = await releaseIdentity(directory)
         const id = identify('https://artist.bandcamp.com/track/test')
@@ -106,4 +122,28 @@ describe('diagnostic files', () => {
             Attributes: { source, sessionId: session, seq: 1, v: 1, importId: id, attempt: 1 },
         })
     })
+})
+
+it('groups console bursts by severity and category without keeping message text', async () => {
+    const { EventEmitter } = await import('node:events')
+    const { fromPartial } = await import('@total-typescript/shoehorn')
+    const { observeWindow } = await import('./window-events')
+    const logger = await import('./logger')
+    const log = jest.spyOn(logger, 'writeDiagnosticEntry').mockImplementation()
+    const win = Object.assign(new EventEmitter(), { webContents: new EventEmitter() })
+    jest.useFakeTimers()
+    try {
+        observeWindow(fromPartial(win))
+        for (const level of ['warning', 'warning', 'error']) {
+            win.webContents.emit('console-message', { level, message: 'NG0913: private' })
+        }
+        win.webContents.emit('console-message', { level: 'warning', message: '[feed] feed.retry' })
+        expect(log).toHaveBeenCalledTimes(2)
+        jest.advanceTimersByTime(5000)
+        expect(log.mock.calls[2]?.[0].fields).toEqual({ window: 'main', category: 'angular', repeated: 1 })
+        expect(JSON.stringify(log.mock.calls)).not.toContain('private')
+    } finally {
+        jest.useRealTimers()
+        log.mockRestore()
+    }
 })

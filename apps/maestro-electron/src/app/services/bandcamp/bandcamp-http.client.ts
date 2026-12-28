@@ -1,3 +1,4 @@
+import { createMainLogger, releaseUrlId } from '../../logging/logger'
 // Use the patched package rather than Electron's independently versioned built-in client.
 import { Agent, fetch, Response } from 'undici'
 import { FetchFailedException } from '@release-maestro/core'
@@ -12,6 +13,7 @@ import { BandcampRequestGate, BandcampRequestPurpose } from './bandcamp-request-
 import { BandcampRequestDetails, BandcampRequestJournal } from './bandcamp-request-journal'
 export type { BandcampRequestPurpose } from './bandcamp-request-gate'
 
+const log = createMainLogger('bandcamp')
 const REQUEST_TIMEOUT_MS = 15_000
 const PREVIEW_TIMEOUT_MS = 5000
 const MAX_REDIRECTS = 10
@@ -220,6 +222,15 @@ export class BandcampHttpClient {
                     retryAfterDelay(response.headers.get('Retry-After')),
                     rateLimitEpochAtStart,
                 )
+                log.warn('bandcamp.http.rate-limited', {
+                    purpose,
+                    chainId: request.chainId,
+                    hop: request.hop,
+                    httpStatus: 429,
+                    cooldownUntil,
+                    retry: purpose === 'import',
+                    urlId: releaseUrlId(url) ?? null,
+                })
                 this.journal.rateLimited(this.gate.state)
                 throw new BandcampApiRateLimitedException(url, new Date(cooldownUntil))
             }

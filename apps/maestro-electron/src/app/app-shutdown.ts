@@ -1,4 +1,4 @@
-import { createMainLogger, flushLogging } from './logging/logger'
+import { createMainLogger, flushLogging, writeShutdownTimeout } from './logging/logger'
 
 const log = createMainLogger('app-shutdown')
 const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -17,7 +17,7 @@ async function waitForCleanup(): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
     const deadline = new Promise<void>(resolve => {
         timer = setTimeout(() => {
-            log.errorEvent('app.cleanup.timed-out', { timeoutMs: SHUTDOWN_TIMEOUT_MS, step })
+            writeShutdownTimeout(SHUTDOWN_TIMEOUT_MS, step)
             resolve()
         }, SHUTDOWN_TIMEOUT_MS)
     })

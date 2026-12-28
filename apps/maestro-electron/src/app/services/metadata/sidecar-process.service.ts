@@ -11,7 +11,12 @@ import {
     MetadataWorkerMessage,
 } from '@release-maestro/core'
 import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
-import { createMainLogger, isDebugLoggingEnabled, writeDiagnosticEntry } from '../../logging/logger'
+import {
+    createMainLogger,
+    scanContext,
+    isDebugLoggingEnabled,
+    writeDiagnosticEntry,
+} from '../../logging/logger'
 
 const workerDiagnostic = z.strictObject({
     level: z.enum(['info', 'debug', 'warn', 'error']),
@@ -31,6 +36,8 @@ const log = createMainLogger('metadata-worker')
 type EventListener = (event: MetadataEvent) => void
 
 interface PendingRequest {
+    scanId: number | null
+    method: MetadataMethod
     resolve: (response: MetadataResponse) => void
     reject: (error: Error) => void
     onEvent?: EventListener
@@ -152,6 +159,12 @@ export class SidecarProcessService {
             const pending = this.pending.get(message.id)
             if (!pending) return
             this.pending.delete(message.id)
+            if (!message.ok)
+                log.warn('worker.request.failed', {
+                    requestId: message.id,
+                    method: pending.method,
+                    scanId: pending.scanId,
+                })
             pending.resolve(message)
         }
     }
@@ -165,10 +178,16 @@ export class SidecarProcessService {
         this.process = null
 
         if (this.pending.size === 0) return
-        log.error('worker.request.interrupted', error, { pendingRequests: this.pending.size })
 
         // Fail any in-flight requests so callers don't hang forever.
-        for (const [, pending] of this.pending) pending.reject(error)
+        for (const [requestId, pending] of this.pending) {
+            log.error('worker.request.interrupted', error, {
+                requestId,
+                method: pending.method,
+                scanId: pending.scanId,
+            })
+            pending.reject(error)
+        }
         this.pending.clear()
     }
 
@@ -183,6 +202,7 @@ export class SidecarProcessService {
         onEvent?: EventListener,
     ): { id: string; done: Promise<MetadataResponse<TResult>> } {
         const id = randomUUID()
+        const scanId = scanContext.getStore() ?? null
         const done = new Promise<MetadataResponse<TResult>>((resolve, reject) => {
             let child: ChildProcessWithoutNullStreams
             try {
@@ -193,16 +213,19 @@ export class SidecarProcessService {
             }
 
             this.pending.set(id, {
+                scanId,
+                method,
                 resolve: resolve as (response: MetadataResponse) => void,
                 reject,
                 onEvent,
             })
 
-            log.debug('worker.request.started', { requestId: id, method })
+            log.debug('worker.request.started', { requestId: id, method, scanId })
             const request: MetadataRequest = { type: 'request', id, method, params }
             child.stdin.write(`${JSON.stringify(request)}\n`, error => {
                 if (error) {
-                    this.pending.delete(id)
+                    if (this.pending.delete(id))
+                        log.error('worker.request.write-failed', error, { requestId: id, method, scanId })
                     reject(error)
                 }
             })

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import {
     type DiagnosticEntry,
     type DiagnosticFields,
@@ -9,6 +10,10 @@ import { DiagnosticFiles } from './diagnostic-files'
 import { releaseIdentity } from './identity'
 import { localRecord } from './records'
 
+// Capture IDs at the start of each operation. Long-lived worker streams must
+// read the request's saved context, never the context that spawned the worker.
+export const scanContext = new AsyncLocalStorage<number>()
+export const importContext = new AsyncLocalStorage<string>()
 export const sessionId = randomUUID()
 let seq = 0
 let files: DiagnosticFiles | undefined
@@ -58,6 +63,12 @@ export function writeDiagnosticEntry(entry: DiagnosticEntry, source: DiagnosticR
     files.enqueue(record(entry, source))
 }
 
+export function writeShutdownTimeout(timeoutMs: number, step: string) {
+    const entry = diagnosticEntry('error', 'app-shutdown', 'app.cleanup.timed-out', { timeoutMs, step })
+    console.error('[main:app-shutdown] app.cleanup.timed-out', entry.fields)
+    files?.finalWrite(record(entry))
+}
+
 export function createMainLogger(scope: string) {
     const emit = (
         level: DiagnosticEntry['level'],
@@ -65,7 +76,11 @@ export function createMainLogger(scope: string) {
         fields?: DiagnosticFields,
         error?: unknown,
     ) => {
-        writeDiagnosticEntry(diagnosticEntry(level, scope, event, fields, error), 'main')
+        const importId = scope === 'apple-mail' || scope === 'bandcamp' ? importContext.getStore() : undefined
+        writeDiagnosticEntry(
+            diagnosticEntry(level, scope, event, importId ? { ...fields, importId } : fields, error),
+            'main',
+        )
     }
     return {
         debug: (event: string, fields?: DiagnosticFields) => emit('debug', event, fields),

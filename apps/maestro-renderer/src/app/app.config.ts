@@ -4,7 +4,6 @@ import {
     ApplicationConfig,
     ErrorHandler,
     importProvidersFrom,
-    provideBrowserGlobalErrorListeners,
     provideZoneChangeDetection,
 } from '@angular/core'
 import { provideRouter } from '@angular/router'
@@ -17,7 +16,6 @@ import { SharedModule } from './shared/shared.module'
 
 export const appConfig: ApplicationConfig = {
     providers: [
-        provideBrowserGlobalErrorListeners(),
         { provide: ErrorHandler, useClass: LoggingErrorHandler },
         provideZoneChangeDetection({ eventCoalescing: true }),
         provideHttpClient(withXhr(), withInterceptorsFromDi()),

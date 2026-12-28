@@ -97,3 +97,28 @@ it.each<[{ exitCode: number | null; signalCode: NodeJS.Signals | null }]>([
 
     service.stop()
 })
+
+it('correlates a failed request with the scan that issued it on a reused worker', async () => {
+    const child = worker()
+    mockSpawn.mockReturnValueOnce(child)
+    const service = new SidecarProcessService('metadata-engine')
+    const { scanContext } = await import('../../logging/logger')
+    const warn = jest.spyOn(console, 'warn').mockImplementation()
+    try {
+        for (const scanId of [1, 2]) {
+            const { id, done } = scanContext.run(scanId, () => service.startRequest('prescan', {}))
+            child.stdout.write(
+                JSON.stringify({ type: 'response', id, ok: false, error: { message: 'private' } }) + '\n',
+            )
+            await done
+            expect(warn).toHaveBeenLastCalledWith('[main:metadata-worker] worker.request.failed', {
+                requestId: id,
+                method: 'prescan',
+                scanId,
+            })
+        }
+    } finally {
+        warn.mockRestore()
+        service.stop()
+    }
+})

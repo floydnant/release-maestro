@@ -1,4 +1,4 @@
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, lstatSync, chmodSync } from 'node:fs'
 import { appendFile, chmod, lstat, mkdir, open, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DiagnosticRecord } from '@release-maestro/core'
@@ -27,7 +27,6 @@ export class DiagnosticFiles {
     private lost = 0
     private prepared = false
     private readonly ready: Promise<void>
-    private fatal = false
 
     constructor(
         private readonly directory: string,
@@ -36,10 +35,19 @@ export class DiagnosticFiles {
     ) {
         this.current = join(directory, 'main.log')
         this.backup = join(directory, 'main.old.log')
-        this.ready = this.prepare(guide).catch(() => this.noteLoss(1))
+        this.ready = this.prepare()
+            .then(async () => {
+                if (!guide) return
+                const path = join(this.directory, 'README.md')
+                await inspect(path)
+                const content = await readFile(guide)
+                if (!(await readFile(path).catch(() => undefined))?.equals(content))
+                    await writeFile(path, content, { mode: 0o600 })
+            })
+            .catch(() => console.warn('Could not prepare the diagnostics folder'))
     }
 
-    private async prepare(guide?: string) {
+    private async prepare() {
         await mkdir(this.directory, { recursive: true, mode: 0o700 })
         await inspect(this.backup)
         const size = await inspect(this.current)
@@ -54,11 +62,6 @@ export class DiagnosticFiles {
             }
         }
         this.prepared = true
-        if (guide) {
-            const path = join(this.directory, 'README.md')
-            await inspect(path)
-            await writeFile(path, await readFile(guide), { mode: 0o600 })
-        }
     }
 
     private noteLoss(count: number) {
@@ -67,7 +70,6 @@ export class DiagnosticFiles {
     }
 
     enqueue(record: DiagnosticRecord) {
-        if (this.fatal) return
         const line = JSON.stringify(record) + '\n'
         const bytes = Buffer.byteLength(line)
         if (this.bytes + bytes > MAX_PENDING) {
@@ -85,14 +87,14 @@ export class DiagnosticFiles {
         this.timer = undefined
         this.active ??= this.drain().finally(() => {
             this.active = undefined
-            if (this.pending && !this.fatal) void this.flush()
+            if (this.pending) void this.flush()
         })
         return this.active
     }
 
     private async drain() {
         await this.ready
-        while (this.pending && !this.fatal) {
+        while (this.pending) {
             let batch = this.pending
             this.pending = ''
             this.bytes = 0
@@ -113,17 +115,29 @@ export class DiagnosticFiles {
         }
     }
 
-    /** Only the fatal monitor can bypass normal batching. Do not retry in-flight bytes. */
+    /** Electron can continue after an exception. Consume pending bytes once, leave
+     * the in-flight batch alone, and allow the ordinary writer to resume. */
     finalWrite(record: DiagnosticRecord) {
-        this.fatal = true
         clearTimeout(this.timer)
+        this.timer = undefined
+        const dropped = this.lost
+        const batch =
+            this.pending +
+            JSON.stringify(record) +
+            '\n' +
+            (dropped ? JSON.stringify(this.lossRecord(dropped)) + '\n' : '')
+        this.pending = ''
+        this.bytes = 0
+        this.lost = 0
         try {
-            if (this.prepared)
-                appendFileSync(this.current, '\n' + this.pending + JSON.stringify(record) + '\n', {
-                    mode: 0o600,
-                })
+            mkdirSync(this.directory, { recursive: true, mode: 0o700 })
+            const stat = lstatSync(this.current, { throwIfNoEntry: false })
+            if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('Invalid diagnostic file')
+            if (stat && process.platform !== 'win32') chmodSync(this.current, 0o600)
+            appendFileSync(this.current, (stat?.size ? '\n' : '') + batch, { mode: 0o600 })
         } catch {
-            /* The process is about to exit. */
+            this.prepared = false
+            this.noteLoss(dropped + batch.split('\n').length - 1 - (dropped ? 1 : 0))
         }
     }
 
