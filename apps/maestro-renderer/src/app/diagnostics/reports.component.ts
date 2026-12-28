@@ -14,9 +14,8 @@ import {
     Injector,
     DestroyRef,
 } from '@angular/core'
-import { readTraffic } from './viewer-state'
 import type {
-    DiagnosticRecord,
+    ReportImport,
     ImportSummary,
     ReportSelection,
     ReportPreview,
@@ -32,7 +31,6 @@ const choices = {
     range: 'Time range',
     all: 'All available',
 }
-type ImportChoice = Pick<ImportSummary, 'start' | 'importId'> & { summary?: ImportSummary }
 type Choice = ReportSelection['scope']['type']
 const outcomes: Record<SaveOutcome, string> = {
     saved: 'Report saved locally.',
@@ -69,13 +67,12 @@ export class ReportSave {
     host: { class: 'min-h-0 flex-1 overflow-y-auto' },
 })
 export class ReportsComponent {
-    readonly entries = input.required<DiagnosticRecord[]>()
     readonly target = input.required<ImportSummary | null>()
     readonly choices = choices
     readonly types: Choice[] = ['session', 'import', 'range', 'all']
     readonly type = linkedSignal<Choice>(() => (this.target() ? 'import' : 'session'))
-    readonly selected = linkedSignal<ImportChoice | null>(() => this.target())
-    readonly imports = signal<ImportChoice[] | null>(null)
+    readonly selected = linkedSignal<ReportImport | null>(() => this.target())
+    readonly imports = signal<ReportImport[] | null>(null)
     readonly offset = signal(0)
     readonly from = signal('')
     readonly until = signal('')
@@ -134,19 +131,9 @@ export class ReportsComponent {
         if (type !== 'import' || !this.api) return
         this.busy.set('Reading import history…')
         try {
-            const view = await readTraffic(this.api, null)
-            const choices = new Map<string, ImportChoice>()
-            // An event may have reached disk before the history snapshot on a crash.
-            for (const row of this.entries()) {
-                const id = row.fields['importId']
-                if (typeof id === 'string' && row.time < (choices.get(id)?.start ?? Infinity))
-                    choices.set(id, { importId: id, start: row.time })
-            }
-            for (const row of [...(view.data?.history ?? []), view.active]) {
-                if (row?.kind === 'import')
-                    choices.set(row.importId, { start: row.start, importId: row.importId, summary: row })
-            }
-            const history = [...choices.values()].sort((a, b) => b.start - a.start)
+            const { rows: history, partial } = await this.api.reportImports()
+            if (this.destroy.destroyed) return
+            if (partial) this.message.set('Some history is missing or could not be read.')
             this.offset.set(0)
             const selected = this.selected()
             if (selected) this.selected.set(history.find(row => row.importId === selected.importId) ?? null)
@@ -155,6 +142,7 @@ export class ReportsComponent {
             if (focus && !this.destroy.destroyed)
                 afterNextRender(() => this.list()?.nativeElement.focus(), { injector: this.injector })
         } catch {
+            this.selected.set(null)
             this.imports.set(null)
             this.message.set('Could not read history. Select One import to try again.')
         } finally {

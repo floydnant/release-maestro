@@ -6,7 +6,7 @@ import { fromPartial } from '@total-typescript/shoehorn'
 import type { BandcampView, ImportSummary, RecentRequest, ReportSelection } from '@release-maestro/core'
 import { ImportMeasurements } from '../services/bandcamp/import-measurements'
 import { releaseIdentity } from './identity'
-import { buildReport } from './support-report'
+import { buildReport, reportImports } from './support-report'
 import { safeReportPath, writeReport } from './report-destination'
 
 const sessionId = randomUUID(),
@@ -205,6 +205,31 @@ describe('local report', () => {
         expect(preview.manifest.events).toBe(2)
         expect(preview.manifest.gaps.join(' ')).toContain('vocabulary')
         expect(preview.manifest.gaps.join(' ')).not.toContain('sequences')
+    })
+    it('lists only retained and exportable imports and includes attempts before the lone completion event', async () => {
+        const data = records()
+        if (!data.traffic.data) throw new Error('Expected detail')
+        data.traffic.data.history = []
+        data.logs.buffers = [
+            buffer(event(1, start + 600000, sessionId, { importId })),
+            buffer({
+                ...event(2, start + 600001, sessionId, { importId: other }),
+                event: 'unsupported.event',
+            }),
+        ]
+        expect(await reportImports(data.logs, data.traffic)).toEqual({
+            rows: [{ importId, start: start + 600000 }],
+            partial: true,
+        })
+        const { preview } = await make({ type: 'import', importId }, data, true)
+        expect(preview.manifest).toMatchObject({
+            requests: 1,
+            events: 1,
+            imports: 0,
+            from: request.startedAt - 300000,
+        })
+        data.logs.buffers.shift()
+        expect((await reportImports(data.logs, data.traffic)).rows).toEqual([])
     })
     it('marks a restart with only a summary and unavailable request detail', async () => {
         const data = records()

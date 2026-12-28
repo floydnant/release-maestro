@@ -53,6 +53,7 @@ for (const [width, height] of [
                     copyEvent: async () => {
                         throw new Error('Clipboard unavailable')
                     },
+                    reportImports: async () => ({ rows: [], partial: false }),
                     prepareReport: async () => {
                         throw new Error('Unavailable')
                     },
@@ -188,6 +189,7 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
             pin: async () => undefined,
             logDiagnostic: async () => undefined,
             copyEvent: async () => undefined,
+            reportImports: async () => ({ rows: [], partial: false }),
             prepareReport: async () => {
                 throw new Error('Unavailable')
             },
@@ -254,7 +256,6 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
         const now = Date.parse('2026-10-12T15:26:34Z')
         let first = true
         let block = false
-        let reading = false
         Reflect.set(window, 'slowRead', () => {
             block = true
         })
@@ -314,22 +315,12 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
                             scope: 'bandcamp',
                             event: 'bandcamp.http.rate-limited',
                             level: 'warn' as const,
-                            fields: {
-                                chainId,
-                                importId: chainId === 1 ? importId : 'cebc66bd-3f2a-4710-a15f-78378d07d25e',
-                            },
+                            fields: { chainId, importId },
                         }))
                         .slice(cursor?.offset ?? 0),
                 }
             },
             traffic: async () => {
-                if (reading) throw new Error('Concurrent traffic read')
-                if (block) {
-                    reading = true
-                    await new Promise<void>(resolve => Reflect.set(window, 'finishRead', resolve))
-                    block = false
-                    reading = false
-                }
                 if (single && first) throw new Error('Second traffic read')
                 if (single) first = true
                 else if (first) {
@@ -460,6 +451,28 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
             pin: async () => undefined,
             logDiagnostic: async () => undefined,
             copyEvent: async () => undefined,
+            reportImports: async () => {
+                if (block) {
+                    await new Promise<void>(resolve => Reflect.set(window, 'finishRead', resolve))
+                    block = false
+                }
+                return {
+                    rows: [
+                        {
+                            importId,
+                            start: now,
+                            summary: {
+                                mode: 'incremental',
+                                trigger: 'manual',
+                                outcome: 'running',
+                                exported: 20,
+                            },
+                        },
+                        { importId: 'cebc66bd-3f2a-4710-a15f-78378d07d25e', start: now - 600000 },
+                    ],
+                    partial: false,
+                }
+            },
             prepareReport: async () => {
                 throw new Error('Unavailable')
             },

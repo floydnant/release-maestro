@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { viewerRequests, type ViewerApi } from '@release-maestro/core/desktop-api'
 
 contextBridge.exposeInMainWorld('diagnostics', {
+    reportImports: () => ipcRenderer.invoke(viewerRequests.reportImports.channel),
     prepareReport: scope => ipcRenderer.invoke(viewerRequests.prepareReport.channel, scope),
     reportPage: page => ipcRenderer.invoke(viewerRequests.reportPage.channel, page),
     saveReport: id => ipcRenderer.invoke(viewerRequests.saveReport.channel, id),

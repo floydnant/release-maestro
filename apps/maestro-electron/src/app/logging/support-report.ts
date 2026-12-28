@@ -8,6 +8,7 @@ import {
     type BandcampRecord,
     type BandcampView,
     type DiagnosticRecord,
+    type ReportImport,
     type ReportManifest,
     type ReportSelection,
     type ReportPreview,
@@ -29,56 +30,25 @@ export interface FrozenReport {
     pages: string[]
 }
 
-const margin = 5 * 60 * 1000
-const pageSize = 32768
-/** Preview and save share these exact UTF-8 lines. No path, unvalidated
- * diagnostic text or renderer-provided content is copied to the report. */
-export async function buildReport(
-    input: ReportSelection,
-    source: Sources,
-    signal: AbortSignal,
-): Promise<FrozenReport> {
-    signal.throwIfAborted()
-    const selection = reportSelectionSchema.parse(input)
-    const { scope } = selection
-    const { sessionId, logs, traffic } = source
-    const exportedAt = Date.now()
-    const gaps = new Set<string>()
-    const manifest: ReportManifest = {
-        v: 1,
-        kind: 'report',
-        selection,
-        exportedAt,
-        version: source.version,
-        platform: source.platform,
-        from: null,
-        until: null,
-        events: 0,
-        imports: 0,
-        intervals: 0,
-        requests: 0,
-        decisions: 0,
-        gaps: [],
+const invalid = 'Skipped damaged or unsupported records.'
+// The picker and the preview use the same validated file and history records.
+// The viewer may still be backfilling, or may retain records rotated off disk.
+async function retainedRecords(
+    logs: Sources['logs'],
+    traffic: BandcampView,
+    gaps: Set<string>,
+    signal?: AbortSignal,
+) {
+    let nextYield = performance.now() + 5
+    const pause = async () => {
+        await yieldTurn()
+        signal?.throwIfAborted()
+        nextYield = performance.now() + 5
     }
-    if (logs.advanced)
-        gaps.add(
-            'Events arrived while reading logs. Traffic and import summaries may include newer activity.',
-        )
-    if (logs.gap) gaps.add('One or more log files could not be read.')
-    if (logs.dropped) gaps.add('The current writer reports dropped events.')
-    if (traffic.gap) gaps.add('Some history or release decisions are unavailable.')
-    if (selection.includeRequests && traffic.evicted) gaps.add('Older request details were evicted.')
     const events: DiagnosticRecord[] = []
     const history: BandcampRecord[] = []
     const previous = new Map<string, number>()
     const missingSequence = new Set<string>()
-    let nextYield = performance.now() + 5
-    const pause = async () => {
-        await yieldTurn()
-        signal.throwIfAborted()
-        nextYield = performance.now() + 5
-    }
-    const invalid = 'Skipped damaged or unsupported records.'
     const retainedImports = new Set<string>()
     const retainedLogs = new Set<string>()
     const retainedSessions = new Set<string>()
@@ -123,6 +93,85 @@ export async function buildReport(
                 retainedImports.add(result.data.sessionId + ':' + result.data.importId)
         } else gaps.add(invalid)
     }
+    return { events, history, missingSequence, retainedSessions, retainedImports, retainedLogs }
+}
+
+export async function reportImports(logs: Sources['logs'], traffic: BandcampView) {
+    const choices = new Map<string, ReportImport>()
+    const gaps = new Set<string>()
+    const { events, history } = await retainedRecords(logs, traffic, gaps)
+    for (const row of events) {
+        const id = row.fields.importId
+        if (typeof id === 'string' && row.time < (choices.get(id)?.start ?? Infinity))
+            choices.set(id, { importId: id, start: row.time })
+    }
+    for (const row of history) {
+        if (row.kind !== 'import') continue
+        const { importId, start, mode, trigger, outcome, exported } = row
+        choices.set(importId, { start, importId, summary: { mode, trigger, outcome, exported } })
+    }
+    return {
+        rows: [...choices.values()].sort((a, b) => b.start - a.start),
+        partial: logs.gap || !!logs.dropped || traffic.gap || !!gaps.size,
+    }
+}
+
+const margin = 5 * 60 * 1000
+const pageSize = 32768
+/** Preview and save share these exact UTF-8 lines. No path, unvalidated
+ * diagnostic text or renderer-provided content is copied to the report. */
+export async function buildReport(
+    input: ReportSelection,
+    source: Sources,
+    signal: AbortSignal,
+): Promise<FrozenReport> {
+    signal.throwIfAborted()
+    const selection = reportSelectionSchema.parse(input)
+    const { scope } = selection
+    const { sessionId, logs, traffic } = source
+    const exportedAt = Date.now()
+    const gaps = new Set<string>()
+    const manifest: ReportManifest = {
+        v: 1,
+        kind: 'report',
+        selection,
+        exportedAt,
+        version: source.version,
+        platform: source.platform,
+        from: null,
+        until: null,
+        events: 0,
+        imports: 0,
+        intervals: 0,
+        requests: 0,
+        decisions: 0,
+        gaps: [],
+    }
+    if (logs.advanced)
+        gaps.add(
+            'Events arrived while reading logs. Traffic and import summaries may include newer activity.',
+        )
+    if (logs.gap) gaps.add('One or more log files could not be read.')
+    if (logs.dropped) gaps.add('The current writer reports dropped events.')
+    if (traffic.gap) gaps.add('Some history or release decisions are unavailable.')
+    if (selection.includeRequests && traffic.evicted) gaps.add('Older request details were evicted.')
+    let nextYield = performance.now() + 5
+    const pause = async () => {
+        await yieldTurn()
+        signal.throwIfAborted()
+        nextYield = performance.now() + 5
+    }
+    const { events, history, missingSequence, retainedSessions, retainedImports, retainedLogs } =
+        await retainedRecords(logs, traffic, gaps, signal)
+    const requests = []
+    if (selection.includeRequests) {
+        for (const raw of traffic.data?.requests ?? []) {
+            if (performance.now() >= nextYield) await pause()
+            const parsed = requestSchema.safeParse(raw)
+            if (parsed.success) requests.push(parsed.data)
+            else gaps.add(invalid)
+        }
+    }
     let from = Infinity,
         until = -Infinity
     let session: string | undefined
@@ -146,6 +195,10 @@ export async function buildReport(
             if (row.sessionId === session)
                 cover(Math.min(row.time, row.observed), Math.max(row.time, row.observed))
         }
+        // A terminal event may outlive both the summary and earlier logs.
+        // Include directly linked attempts before computing the surrounding margin.
+        if (session === sessionId)
+            for (const row of requests) if (row.importId === scope.importId) cover(row.startedAt)
         if (!session) throw new Error('Import unavailable')
         from = Math.max(0, from - margin)
         until = Math.min(until + margin, Math.max(exportedAt + 1, until))
@@ -199,14 +252,8 @@ export async function buildReport(
         add(row)
     }
     if (selection.includeRequests && same(sessionId)) {
-        for (const raw of traffic.data?.requests ?? []) {
+        for (const row of requests) {
             if (performance.now() >= nextYield) await pause()
-            const parsed = requestSchema.safeParse(raw)
-            if (!parsed.success) {
-                gaps.add(invalid)
-                continue
-            }
-            const row = parsed.data
             if ((scope.type === 'range' || scope.type === 'import') && !overlaps(row.startedAt)) continue
             if (scope.type === 'import' && row.importId && row.importId !== scope.importId) continue
             if (scope.type === 'all' || scope.type === 'session') cover(row.startedAt)

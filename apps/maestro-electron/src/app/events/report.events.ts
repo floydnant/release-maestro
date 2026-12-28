@@ -2,7 +2,7 @@ import { dialog, type WebFrameMain } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { viewerRequests, type SaveOutcome } from '@release-maestro/core'
-import { buildReport, type FrozenReport } from '../logging/support-report'
+import { buildReport, reportImports, type FrozenReport } from '../logging/support-report'
 import { releaseUrlId, sessionId, snapshotLogs, latestSequence } from '../logging/logger'
 import { diagnosticsWindow } from '../diagnostics-window'
 import { bandcamp } from '../di'
@@ -43,6 +43,19 @@ function claim(owner: WebFrameMain): Preview {
     current = { owner, dispose, signal: abort.signal, saving: false }
     return current
 }
+
+let listing: ReturnType<typeof reportImports> | undefined
+handle(viewerRequests.reportImports, () => {
+    listing ??= Promise.all([snapshotLogs(), bandcamp.diagnostics(null)])
+        .then(([logs, traffic]) => reportImports(logs, traffic))
+        .catch(() => {
+            throw new Error('Import history unavailable')
+        })
+        .finally(() => {
+            listing = undefined
+        })
+    return listing
+})
 
 handle(viewerRequests.prepareReport, async (event, selection) => {
     if (!event.senderFrame) throw new Error('Reports unavailable')

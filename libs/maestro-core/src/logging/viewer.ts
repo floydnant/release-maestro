@@ -1,4 +1,4 @@
-import type { BandcampView } from './traffic'
+import type { BandcampView, ImportSummary } from './traffic'
 import { z } from 'zod'
 import { defineIpcRequest, type PayloadArgs, type PayloadOf, type ResponseOf } from '../ipc/ipc-contract'
 import { type DiagnosticRecord, rendererDiagnosticSchema, recordSchema } from './diagnostic-log'
@@ -73,12 +73,18 @@ export interface ReportPreview {
     bytes: number
     first: string
 }
+export type ReportImport = Pick<ImportSummary, 'start' | 'importId'> & {
+    summary?: Pick<ImportSummary, 'mode' | 'trigger' | 'outcome' | 'exported'>
+}
 export type SaveOutcome = 'cancelled' | 'saved' | 'unavailable' | 'failed'
 const reportPage = z.strictObject({ id: z.uuid(), index: z.int().nonnegative() })
 
 // These requests are deliberately separate from the desktop channel table.
 // Neither preload should acquire new capabilities when the other one grows.
 export const viewerRequests = {
+    reportImports: defineIpcRequest<{ rows: ReportImport[]; partial: boolean }>()({
+        channel: 'viewer:report-imports',
+    }),
     prepareReport: defineIpcRequest<ReportPreview>()({
         channel: 'viewer:report-preview',
         input: reportSelectionSchema,
