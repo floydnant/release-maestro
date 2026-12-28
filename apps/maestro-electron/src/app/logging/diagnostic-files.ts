@@ -38,6 +38,59 @@ async function rotationLock(path: string) {
         }
     }
 }
+
+interface FileStamp {
+    id?: string
+    size: number
+    unavailable?: boolean
+}
+interface FilePair {
+    current: FileStamp
+    backup: FileStamp
+}
+interface LogView extends FilePair {
+    generation: number
+    revision: number
+}
+
+// Only a reader needs the identity of both files. A second app launch can
+// append or rotate without notifying this process.
+async function stamp(path: string): Promise<FileStamp> {
+    try {
+        const stat = await lstat(path, { bigint: true })
+        if (!stat.isFile() || stat.nlink !== 1n) return { size: 0, unavailable: true }
+        return { id: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`, size: Number(stat.size) }
+    } catch (error) {
+        return { size: 0, unavailable: (error as NodeJS.ErrnoException).code !== 'ENOENT' }
+    }
+}
+
+function sameFile(a: FileStamp, b: FileStamp) {
+    return a.id === b.id && !!a.unavailable === !!b.unavailable
+}
+
+function sameHistory(a: FilePair, b: FilePair) {
+    return sameFile(a.backup, b.backup) && a.backup.size === b.backup.size
+}
+
+function follow(previous: LogView | undefined, pair: FilePair): LogView {
+    if (!previous) return { ...pair, revision: 1, generation: 0 }
+    const { current, backup } = pair
+    const { generation, revision } = previous
+    if (
+        sameHistory(previous, pair) &&
+        (!previous.current.id || sameFile(previous.current, current)) &&
+        current.size >= previous.current.size
+    )
+        return { ...pair, generation, revision: revision + Number(current.size !== previous.current.size) }
+
+    // The old offset can follow one rename. A replaced or truncated file,
+    // including a late write to the backup, invalidates the cursor.
+    const retained =
+        previous.current.id && sameFile(previous.current, backup) && backup.size >= previous.current.size
+    return { ...pair, generation: generation + (retained ? 1 : 2), revision: revision + 1 }
+}
+
 const PAGE_SIZE = 96 * 1024
 async function readBytes(path: string, start: number, length: number) {
     const buffer = Buffer.alloc(length)
@@ -72,9 +125,7 @@ export class DiagnosticFiles {
     private active?: Promise<void>
     private lost = 0
     private prepared = false
-    private rotation?: Promise<void>
-    private generation = 0
-    private revision = 1
+    private observed?: LogView
     private readonly ready: Promise<void>
 
     constructor(
@@ -186,20 +237,13 @@ export class DiagnosticFiles {
                             // The backup will never receive our next batch. Finish
                             // a recoverable final record before readers switch files.
                             await this.tryAppend('', true)
-                            this.rotation = rename(this.current, this.backup)
-                            try {
-                                await this.rotation
-                                this.generation++
-                            } finally {
-                                this.rotation = undefined
-                            }
+                            await rename(this.current, this.backup)
                         }
                     } finally {
                         lock.close()
                     }
                 }
                 await this.append(batch)
-                this.revision++
             } catch {
                 this.prepared = false
                 this.noteLoss(lost + batch.split('\n').length - 1 - (lost ? 1 : 0))
@@ -227,11 +271,15 @@ export class DiagnosticFiles {
             if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('Invalid diagnostic file')
             if (stat && process.platform !== 'win32') chmodSync(this.current, 0o600)
             appendFileSync(this.current, (stat?.size ? '\n' : '') + batch, { mode: 0o600 })
-            this.revision++
         } catch {
             this.prepared = false
             this.noteLoss(dropped + batch.split('\n').length - 1 - (dropped ? 1 : 0))
         }
+    }
+
+    private async pair(): Promise<FilePair> {
+        const [current, backup] = await Promise.all([stamp(this.current), stamp(this.backup)])
+        return { current, backup }
     }
 
     /** Tail first. The live cursor follows appends while a separate position
@@ -239,26 +287,36 @@ export class DiagnosticFiles {
     async read(cursor: LogCursor | null): Promise<LogPage> {
         await this.ready
         for (let attempt = 0; attempt < 3; attempt++) {
-            await this.rotation?.catch(() => undefined)
-            const current = this.generation
-            const revision = this.revision
-            try {
-                const live = cursor?.generation === current && cursor.revision === revision
-                if (live && !cursor.before)
-                    return { cursor, records: [], gap: false, more: false, dropped: this.lost }
-                const result =
-                    !cursor || live
-                        ? await this.older(cursor, current, revision)
-                        : await this.newer(cursor, current, revision)
-                if (!this.rotation && current === this.generation) return result
-            } catch (error) {
-                if (!this.rotation && current === this.generation) throw error
-            }
+            const previous = this.observed
+            const view = follow(previous, await this.pair())
+            if (view.current.unavailable) throw new Error('Logs unavailable')
+            const live = cursor?.generation === view.generation && cursor.revision === view.revision
+            if (live && !cursor.before)
+                return {
+                    cursor,
+                    records: [],
+                    gap: !!view.backup.unavailable,
+                    more: false,
+                    dropped: this.lost,
+                }
+            const result = !cursor || live ? await this.older(cursor, view) : await this.newer(cursor, view)
+            const after = await this.pair()
+            if (
+                previous !== this.observed ||
+                !sameHistory(view, after) ||
+                !sameFile(view.current, after.current) ||
+                after.current.size < view.current.size
+            )
+                continue
+            this.observed = view
+            if (view.backup.unavailable) result.gap = true
+            return result
         }
         throw new Error('Logs rotated during every read')
     }
 
-    private async older(cursor: LogCursor | null, current: number, revision: number): Promise<LogPage> {
+    private async older(cursor: LogCursor | null, view: LogView): Promise<LogPage> {
+        const { generation: current, revision } = view
         const generation = cursor?.before?.generation ?? current
         if (cursor && (generation < current - 1 || generation > current))
             return {
@@ -269,20 +327,19 @@ export class DiagnosticFiles {
                 dropped: this.lost,
             }
         const path = generation === current ? this.current : this.backup
-        const size = await inspect(path)
+        const size = generation === current ? view.current.size : view.backup.size
         const end = Math.min(cursor?.before?.end ?? size, size)
         const start = Math.max(0, end - PAGE_SIZE)
         const bytes = await readBytes(path, start, end - start)
         const first = start ? bytes.indexOf(10) + 1 : 0
         const last = bytes.lastIndexOf(10) + 1
-        const partial = last < bytes.length && !cursor && (this.active || revision !== this.revision)
+        const partial = last < bytes.length && !cursor
         const { records, gap } = parsePage(bytes.subarray(first, last))
         // Even if the oldest delimiter is the only byte ending a damaged
         // overlong line, continue walking backwards to its valid neighbours.
         const olderEnd = start + (first === bytes.length ? 0 : first)
         // Remember the original backup even if we rotate before reaching it.
-        const oldest =
-            cursor?.before?.oldest ?? ((await inspect(this.backup).catch(() => 1)) ? current - 1 : current)
+        const oldest = cursor?.before?.oldest ?? (view.backup.size ? current - 1 : current)
         const before =
             olderEnd && olderEnd < end
                 ? { oldest, generation, end: olderEnd }
@@ -308,12 +365,13 @@ export class DiagnosticFiles {
         }
     }
 
-    private async newer(cursor: LogCursor, current: number, revision: number): Promise<LogPage> {
+    private async newer(cursor: LogCursor, view: LogView): Promise<LogPage> {
+        const { generation: current, revision } = view
         let { generation, offset } = cursor
         if (generation < current - 1 || generation > current)
-            return { ...(await this.older(null, current, revision)), reset: true, gap: true }
+            return { ...(await this.older(null, view)), reset: true, gap: true }
         const path = generation === current ? this.current : this.backup
-        const size = await inspect(path)
+        const size = generation === current ? view.current.size : view.backup.size
         const truncated = offset > size
         if (truncated) offset = 0
         const bytes = await readBytes(path, offset, Math.min(size - offset, PAGE_SIZE))
@@ -321,7 +379,10 @@ export class DiagnosticFiles {
         const { records, gap } = parsePage(bytes.subarray(0, end))
         // A short append may still be in flight. Leave its partial line for the next pull.
         const partial =
-            !end && bytes.length > 0 && generation === current && (this.active || revision !== this.revision)
+            !end &&
+            bytes.length > 0 &&
+            generation === current &&
+            (this.active || (cursor.revision !== 0 && bytes.length < PAGE_SIZE))
         if (!partial) offset += end || bytes.length
         const caughtUp = offset >= size && generation === current
         if (offset >= size && generation < current) {
