@@ -95,6 +95,13 @@ export class FeedService {
                 if (!reason) return of(null)
                 const label = delayLabels[reason.phase]
                 const until = reason.until
+                const deadline =
+                    until && until - Date.now() >= 120_000
+                        ? new Date(until).toLocaleString(undefined, {
+                              dateStyle: 'short',
+                              timeStyle: 'short',
+                          })
+                        : null
                 return until
                     ? timer(0, 1000).pipe(
                           map(() => {
@@ -102,7 +109,11 @@ export class FeedService {
                               return {
                                   id: reason.importId,
                                   label:
-                                      seconds > 0 ? label + ' · ' + seconds + 's' : 'Checking availability',
+                                      seconds <= 0
+                                          ? 'Checking availability'
+                                          : seconds >= 120 && deadline
+                                            ? label + ' · until ' + deadline
+                                            : label + ' · ' + seconds + 's',
                               }
                           }),
                       )

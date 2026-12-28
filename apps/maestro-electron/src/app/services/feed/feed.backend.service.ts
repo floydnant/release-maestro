@@ -71,7 +71,10 @@ export class FeedBackendService {
     }
 
     // @TODO: error handling
-    async hydrateBandcampFeedItem(item: FeedItemWithPurchases): Promise<HydratedBandcampReleaseFeedItem> {
+    async hydrateBandcampFeedItem(
+        item: FeedItemWithPurchases,
+        action: 'load' | 'retry' = 'load',
+    ): Promise<HydratedBandcampReleaseFeedItem> {
         const { tralbumUrl } = item.data
         if (!tralbumUrl) {
             log.warn('feed.release.missing-url', { itemId: item.id })
@@ -80,7 +83,9 @@ export class FeedBackendService {
         const itemId = this.feedBackendRepository.currentItemId(item.id)
         const complete = this.journal?.hydrating(itemId, tralbumUrl)
         const tralbum = await requestContext
-            .run({ itemId }, async () => this.bandcampApiService.scrapeTralbumInfo(tralbumUrl))
+            .run({ itemId, retry: action === 'retry' ? 1 : 0 }, async () =>
+                this.bandcampApiService.scrapeTralbumInfo(tralbumUrl),
+            )
             .catch((error: unknown) => toHydrationError(tralbumUrl, error))
             .catch((error: unknown) => {
                 complete?.(undefined)
@@ -112,6 +117,7 @@ export class FeedBackendService {
         items: FeedItemWithPurchases[],
         hideUnplayableReleases = resolveFeedSettings(this.settingsService.getSettings().feed)
             .hideUnplayableReleases,
+        action: 'load' | 'retry' = 'load',
     ): Promise<HydratedFeedItem[]> {
         const start = Date.now()
         const promises = items.map(async item => {
@@ -124,7 +130,7 @@ export class FeedBackendService {
                 return null
 
             if (item.type == 'BANDCAMP.TRALBUM') {
-                const hydrated = await this.hydrateBandcampFeedItem(item)
+                const hydrated = await this.hydrateBandcampFeedItem(item, action)
                 this.unplayableReleaseChecks.delete(item.data.tralbumUrl)
                 if (!hydrated.error && !hydrated.data.tracks.some(track => !!track.streamUrl)) {
                     this.unplayableReleaseChecks.set(item.data.tralbumUrl, Date.now())
@@ -192,7 +198,7 @@ export class FeedBackendService {
             log.info('feed.hydration.retry', { count: ids.length })
             const items = await this.feedBackendRepository.getFeedItems(ids)
             // Retry the requested entries even if they are now viewed or previously looked unplayable.
-            return await this.hydrateFeed(items, false)
+            return await this.hydrateFeed(items, false, 'retry')
         } finally {
             release()
         }

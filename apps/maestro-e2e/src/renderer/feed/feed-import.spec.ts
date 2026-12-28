@@ -184,6 +184,12 @@ test.describe('manual import', () => {
             until: Date.now() + 60000,
         })
         await expect(page.getByText(/Waiting for app capacity · [0-9]+s/)).toHaveCount(2)
+        await controller.emit('email-import-delay', {
+            importId,
+            phase: 'cooldown',
+            until: Date.now() + 30 * 24 * 60 * 60 * 1000,
+        })
+        await expect(page.getByText(/Rate limited · waiting to retry · until .+\d/)).toHaveCount(2)
         await controller.emit('email-import-delay', { importId, phase: 'network' })
         const detail = settingsPage.getByRole('button', {
             name: 'Waiting for a response · Open import in Diagnostics',

@@ -1,4 +1,5 @@
 import { AppSettings, DEFAULT_FEED_SNOOZE_HOURS, FetchFailedException } from '@release-maestro/core'
+import undici, { Response } from 'undici'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { createMigratedTestDatabase } from '../../../test/fixtures/database.fixture'
 import { bandcampFeedItem, scrapedRelease } from '../../../test/fixtures/feed.fixture'
@@ -10,6 +11,7 @@ import {
 } from '../bandcamp/bandcamp-api.exceptions'
 import { EmailBackendRepository } from '../email/email.backend.repository'
 import { SettingsBackendService } from '../settings.backend.service'
+import { BandcampHttpClient } from '../bandcamp/bandcamp-http.client'
 import { BandcampRequestGate } from '../bandcamp/bandcamp-request-gate'
 import { BandcampRequestJournal } from '../bandcamp/bandcamp-request-journal'
 import { requestContext } from '../bandcamp/import-measurements'
@@ -264,6 +266,42 @@ describe('feed hydration playable-track filter', () => {
             'https://audio.example/preview.mp3',
         )
         expect((await result).find(item => item.id === 'broken')?.error).not.toBeNull()
+    })
+
+    it('counts only network starts on feed retries across a cooldown and a cache hit', async () => {
+        await seed('first')
+        const gate = new BandcampRequestGate()
+        const http = new BandcampHttpClient(gate, journal)
+        const feed = new FeedBackendService(
+            fromPartial<EmailBackendRepository>({}),
+            new BandcampApiBackendService(http),
+            repository,
+            settings,
+            journal,
+        )
+        const html = `<div data-tralbum='${JSON.stringify({
+            current: { title: 'Album', type: 'album', id: 1 },
+            trackinfo: [],
+        })}'></div>`
+        const fetch = jest
+            .spyOn(undici, 'fetch')
+            .mockResolvedValueOnce(new Response(null, { status: 429 }))
+            .mockImplementation(async () => new Response(html))
+        await feed.loadFeed(0, 1)
+        await feed.reloadFeedItems(['first'])
+        jest.spyOn(Date, 'now').mockReturnValue(gate.cooldownUntil + 1)
+        await feed.reloadFeedItems(['first'])
+        await feed.reloadFeedItems(['first'])
+        expect(fetch).toHaveBeenCalledTimes(2)
+        const { data } = await http.diagnostics(null)
+        expect(data?.requests).toMatchObject([
+            { itemId: 'first', retry: 0, status: 429 },
+            { itemId: 'first', retry: 1, status: 200 },
+        ])
+        const traffic = data?.history.filter(row => row.kind === 'traffic') ?? []
+        expect(traffic.reduce((count, row) => count + row.retries, 0)).toBe(1)
+        expect(traffic.reduce((count, row) => count + row.refused, 0)).toBe(1)
+        expect(traffic.reduce((count, row) => count + row.cacheHits, 0)).toBe(1)
     })
 
     it('reloads requested items in place even after a view, without loading unrelated releases', async () => {
