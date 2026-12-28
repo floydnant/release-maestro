@@ -2,6 +2,9 @@ import { DatePipe, DecimalPipe } from '@angular/common'
 import {
     ChangeDetectionStrategy,
     effect,
+    afterNextRender,
+    inject,
+    Injector,
     viewChild,
     ElementRef,
     Component,
@@ -66,8 +69,8 @@ export class BandcampComponent {
     readonly inspect = output<{ session: string; operation: string; query?: string }>()
     readonly tabs = tabs
     readonly tab = linkedSignal<Tab>(() => (this.target() ? 'Imports' : 'Gate'))
-    readonly pinned = linkedSignal(() => this.target()?.id ?? '')
-    readonly selected = linkedSignal(() => this.pinned())
+    readonly pinned = linkedSignal(() => this.target())
+    readonly selected = linkedSignal(() => this.pinned()?.id ?? '')
     readonly query = signal('')
     readonly limit = signal(30)
     readonly retry = new Subject<void>()
@@ -79,7 +82,49 @@ export class BandcampComponent {
     )
     private readonly retryButton = viewChild<ElementRef<HTMLButtonElement>>('retryButton')
     private readonly navigation = viewChild.required<ElementRef<HTMLElement>>('tabsNav')
+    private readonly host = inject<ElementRef<HTMLElement>>(ElementRef)
+    private readonly injector = inject(Injector)
+    private focusAfterRender(tab: Tab) {
+        afterNextRender(
+            () => {
+                if (this.tab() !== tab) return
+                const host = this.host.nativeElement
+                host.scrollTop = 0
+                const destination =
+                    host.querySelector<HTMLElement>(
+                        tab === 'Requests' ? 'input[type=search]' : '[aria-expanded=true]',
+                    ) ?? host.querySelector<HTMLElement>('h2')
+                destination?.focus()
+            },
+            { injector: this.injector },
+        )
+    }
     constructor() {
+        // Each explicit navigation, including a second click on the same import,
+        // gets one focus transfer once data is available. Polls must leave focus alone.
+        const loaded = computed(() => !!this.state())
+        effect(() => {
+            if (this.pinned() && loaded()) this.focusAfterRender('Imports')
+        })
+        effect(() => {
+            const page = this.state()
+            const focus = document.activeElement
+            if (!(focus instanceof HTMLElement) || !this.host.nativeElement.contains(focus)) return
+            const request = focus.closest<HTMLElement>('[data-attempt]')?.dataset['attempt']
+            const report = focus.closest<HTMLElement>('[data-import]')?.dataset['import']
+            if (
+                (focus.hasAttribute('data-open-import') && !page?.delay) ||
+                (request &&
+                    !this.requests()
+                        .slice(0, this.limit())
+                        .some(row => String(row.id) === request)) ||
+                (report &&
+                    !this.imports()
+                        .slice(0, this.limit())
+                        .some(row => row.importId === report))
+            )
+                this.navigation().nativeElement.querySelector<HTMLElement>('[aria-current]')?.focus()
+        })
         effect(() => {
             const retry = this.retryButton()?.nativeElement
             if (this.state() && retry && retry === document.activeElement)
@@ -120,7 +165,7 @@ export class BandcampComponent {
         return totals
     })
     readonly imports = computed(() => {
-        const selected = this.pinned()
+        const selected = this.pinned()?.id
         const rows = this.history()
             .filter((r): r is ImportSummary => r.kind === 'import')
             .reverse()
@@ -134,8 +179,7 @@ export class BandcampComponent {
         () => !!this.selected() && !this.imports().some(r => r.importId === this.selected()),
     )
     openImport(id: string) {
-        this.pinned.set(id)
-        this.selected.set(id)
+        this.pinned.set({ id })
         this.show('Imports')
     }
     readonly decisions = computed(
@@ -156,11 +200,17 @@ export class BandcampComponent {
     find(id: string) {
         this.query.set(id)
         this.show('Requests')
+        this.focusAfterRender('Requests')
     }
     related(row: RecentRequest) {
         this.inspect.emit({
             session: this.session(),
-            operation: 'chain ' + row.chainId,
+            // 429 warnings identify the exact chain. Other failures belong to
+            // the enclosing import or to the feed card that failed to hydrate.
+            operation:
+                row.status === 429
+                    ? 'chain ' + row.chainId
+                    : (row.importId ?? row.itemId ?? 'chain ' + row.chainId),
         })
     }
 }

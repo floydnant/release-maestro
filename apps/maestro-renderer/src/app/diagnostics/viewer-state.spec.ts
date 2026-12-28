@@ -81,6 +81,9 @@ describe('Diagnostics viewer', () => {
         const chain = { ...emptyFilters, operation: 'chain 1' }
         expect(matches({ ...entry, fields: { chainId: 1 } }, chain)).toBe(true)
         expect(matches({ ...entry, fields: { chainId: 10 } }, chain)).toBe(false)
+        expect(
+            matches({ ...entry, fields: { itemId: 'release' } }, { ...emptyFilters, operation: 'release' }),
+        ).toBe(true)
         expect(matches(entry, { ...filter, operation: 'scan 1' })).toBe(false)
         expect(matches(entry, { ...filter, Session: 'b' })).toBe(false)
     })

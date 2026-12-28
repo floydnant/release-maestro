@@ -13,6 +13,8 @@ import {
     EmailImportState,
 } from './services/feed/email-import.service'
 import { BandcampApiBackendService } from './services/bandcamp/bandcamp-api.backend.service'
+import { BandcampHistory } from './services/bandcamp/bandcamp-history'
+import { BandcampRequestJournal } from './services/bandcamp/bandcamp-request-journal'
 import { BandcampHttpClient } from './services/bandcamp/bandcamp-http.client'
 import { WebScrapingService } from './services/web-scraping/web-scraping.service'
 import { MetadataBackendService } from './services/metadata/metadata.backend.service'
@@ -29,8 +31,6 @@ import { LibraryScanService, LibraryScanState } from './services/library/library
 const confStore = <T extends Record<string, unknown>>(cwd: string, configName: string) =>
     new Conf<T>({ cwd, configName }) as unknown as PersistentStore<T>
 
-import { BandcampHistory } from './services/bandcamp/bandcamp-history'
-import { BandcampRequestJournal } from './services/bandcamp/bandcamp-request-journal'
 const journal = new BandcampRequestJournal(new BandcampHistory(appPaths.log))
 export const bandcamp = new BandcampHttpClient(undefined, journal)
 export const diContainer = new DiContainer({
@@ -131,4 +131,4 @@ export const diContainer = new DiContainer({
     ],
 })
 
-diContainer.registerOnDestroy(() => journal.history.flush())
+diContainer.registerOnDestroy(() => journal.history.close())

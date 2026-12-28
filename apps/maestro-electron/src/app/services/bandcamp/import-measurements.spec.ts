@@ -40,6 +40,37 @@ describe('Import delay', () => {
         expect(notify).toHaveBeenLastCalledWith(null)
         expect(jest.getTimerCount()).toBe(0)
     })
+    it('preserves resolved reuse after the original decision left the last thousand', () => {
+        const remember = jest.fn()
+        const run = new ImportMeasurements(randomUUID(), 'manual', remember, jest.fn())
+        run.notification(
+            ['a'],
+            ['a'],
+            () => 1,
+            () => false,
+        )
+        run.resolved('a', 'parent')
+        run.notification(
+            Array.from({ length: 1000 }, (_, i) => 'other' + i),
+            [],
+            () => undefined,
+            () => false,
+        )
+        run.notification(
+            ['a'],
+            [],
+            () => 1,
+            () => true,
+        )
+        run.committed('retained', ['a'])
+        run.progress(
+            { phase: 'completed', totalProcessed: 1002, totalImported: 1002, newlyImported: 1001 },
+            'manual',
+        )
+        expect(remember).toHaveBeenLastCalledWith(
+            expect.objectContaining({ lookup: 1, itemId: 'retained', result: 'shared' }),
+        )
+    })
     it('re-arms the five-second explanation after progress and preserves whole elapsed milliseconds', () => {
         const notify = jest.fn()
         const run = new ImportMeasurements(randomUUID(), 'manual', jest.fn(), notify)

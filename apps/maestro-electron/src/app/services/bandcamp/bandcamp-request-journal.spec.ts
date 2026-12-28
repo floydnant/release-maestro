@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import { mkdtemp, readFile, rm, appendFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -138,11 +139,11 @@ it('retains summaries and aggregates independently, rejects private fields, then
         journal.finish(entry)
         run.progress({ phase: 'cancelled' }, 'manual')
         journal.complete(run)
-        await journal.history.flush()
+        await journal.history.close()
         const text = await readFile(path, 'utf8')
         expect(text).not.toMatch(/secret|https|urlId|chainId/)
         await appendFile(path, '{"v":1,"private":"never"}\n')
-        const interrupted = join(directory, '.traffic-' + randomUUID())
+        const interrupted = join(directory, '.bandcamp-pending-v1')
         const other = join(directory, '.traffic-other')
         await appendFile(interrupted, text)
         await appendFile(other, 'unrelated')
@@ -154,11 +155,75 @@ it('retains summaries and aggregates independently, rejects private fields, then
         expect(view.data?.history).toMatchObject([{ outcome: 'cancelled' }, { starts: 1, rateLimited: 1 }])
         expect(view.data?.requests).toEqual([])
         clock.mockReturnValue(1700000000000 + 30 * 86400000)
-        expect(await restarted.history.read()).toEqual([])
         await restarted.history.flush()
+        const expired = await restarted.view(gate.state, view.revision)
+        expect(expired.data?.history).toEqual([])
+        expect(expired.data?.updateIntervals).toBe(false)
         expect(await readFile(path, 'utf8')).toBe('')
+        await restarted.history.close()
     } finally {
         clock.mockRestore()
+        await rm(directory, { force: true, recursive: true })
+    }
+})
+
+it('drains queued writes before yielding ownership and keeps a second launch in memory', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'bandcamp-owner-'))
+    const primary = new BandcampHistory(directory)
+    const rename = fs.promises.rename
+    const blocked = () => {
+        let signal = () => undefined as void
+        const promise = new Promise<void>(resolve => {
+            signal = resolve
+        })
+        return { signal, promise }
+    }
+    const waiting = blocked(),
+        resume = blocked(),
+        final = blocked(),
+        commit = blocked()
+    const move = jest
+        .spyOn(fs.promises, 'rename')
+        .mockImplementationOnce(async (a, b) => {
+            waiting.signal()
+            await resume.promise
+            await rename(a, b)
+        })
+        .mockImplementationOnce(async (a, b) => {
+            final.signal()
+            await commit.promise
+            await rename(a, b)
+        })
+    try {
+        primary.increment('feed', 'starts')
+        const first = primary.flush()
+        await waiting.promise
+        const another = new BandcampHistory(directory)
+        another.increment('feed', 'starts', 20)
+        await another.close()
+        expect(another.gap).toBe(true)
+        expect(await another.read()).toMatchObject([{ starts: 20 }])
+        primary.increment('feed', 'starts')
+        const scheduled = primary.flush()
+        let closed = false
+        const quit = primary.close().then(() => {
+            closed = true
+        })
+        resume.signal()
+        await final.promise
+        await new Promise<void>(resolve => setImmediate(resolve))
+        expect(closed).toBe(false)
+        commit.signal()
+        await Promise.all([first, scheduled, quit])
+        expect(await fs.promises.readdir(directory)).toEqual(['bandcamp.jsonl'])
+        expect(JSON.parse(await readFile(join(directory, 'bandcamp.jsonl'), 'utf8'))).toMatchObject({
+            starts: 2,
+        })
+    } finally {
+        resume.signal()
+        commit.signal()
+        move.mockRestore()
+        await primary.close()
         await rm(directory, { force: true, recursive: true })
     }
 })

@@ -272,7 +272,12 @@ export class EmailImportPass {
                     else summary.purchases++
                 }
                 return this.queue.enqueue(parsed, (urls, lookups) =>
-                    this.measurement?.notification(urls, lookups, url => this.queue.lookup(url)),
+                    this.measurement?.notification(
+                        urls,
+                        lookups,
+                        url => this.queue.lookup(url),
+                        url => this.queue.resolved(url),
+                    ),
                 )
             }),
             // Share each email's lookups between the queue, the lookups, and the end of the export.

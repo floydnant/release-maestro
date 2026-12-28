@@ -30,6 +30,7 @@
                             variant="navigation"
                             size="none"
                             class="justify-start rounded-lg bg-background-surface p-3"
+                            data-open-import
                             (click)="openImport(reason.importId)"
                         >
                             Email import · {{ delayLabels[reason.phase] }} · View import
@@ -145,13 +146,13 @@
                 </section>
             }
             @case ('Imports') {
-                <h2 class="type-section-title">Email imports · up to 30 days</h2>
+                <h2 tabindex="-1" class="type-section-title">Email imports · up to 30 days</h2>
                 @if (missing()) {
                     <p role="status">That import is no longer available.</p>
                 }
                 <section class="grid gap-2">
                     @for (row of imports().slice(0, limit()); track row.importId) {
-                        <article class="rounded-lg bg-background-surface">
+                        <article [attr.data-import]="row.importId" class="rounded-lg bg-background-surface">
                             <button
                                 hlmBtn
                                 size="none"
@@ -206,7 +207,10 @@
                 </p>
                 <section>
                     @for (r of requests().slice(0, limit()); track r.id) {
-                        <article class="grid gap-2 border-b border-border-subtle py-3">
+                        <article
+                            [attr.data-attempt]="r.id"
+                            class="grid gap-2 border-b border-border-subtle py-3"
+                        >
                             <div class="flex flex-wrap items-center gap-3 type-body-sm">
                                 <time>{{ r.startedAt | date: 'HH:mm:ss.SSS' }}</time>
                                 <strong [class.text-content-warning]="r.failed"

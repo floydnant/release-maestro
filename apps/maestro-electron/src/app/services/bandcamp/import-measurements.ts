@@ -139,7 +139,10 @@ export class ImportMeasurements {
             this.notify(next ?? null)
         }
         const at = visible ? delay.until : this.visibleAt + 5000
-        if (at === this.timerAt) return
+        // An earlier check can cheaply re-evaluate a moving five-second threshold.
+        // Pull a distant policy timer forward as soon as visible progress resumes.
+        if (at === this.timerAt || (at !== undefined && this.timerAt !== undefined && this.timerAt < at))
+            return
         this.timerAt = at
         if (at === undefined) {
             clearTimeout(this.timer)
@@ -177,7 +180,7 @@ export class ImportMeasurements {
         if (this.summary.checkpoint === 'pending') this.summary.checkpoint = 'withheld'
         for (const decisions of this.decisions.values())
             for (const item of decisions)
-                if (item.result === 'pending' || item.result === 'shared')
+                if (item.result === 'pending')
                     item.result = update.phase === 'cancelled' ? 'cancelled' : 'stopped'
         this.decisions.clear()
         this.recentLinks.length = 0
@@ -215,7 +218,12 @@ export class ImportMeasurements {
         this.saving = active
         this.publish()
     }
-    notification(urls: string[], lookups: string[], idOf: (url: string) => number | undefined) {
+    notification(
+        urls: string[],
+        lookups: string[],
+        idOf: (url: string) => number | undefined,
+        resolved: (url: string) => boolean,
+    ) {
         const previous = this.summary.lookups
         this.summary.lookups += lookups.length
         for (const url of urls) {
@@ -234,8 +242,7 @@ export class ImportMeasurements {
                 importId: this.importId,
                 notification: this.summary.exported,
                 lookup,
-                result:
-                    related[0]?.result ?? (lookup ? (lookup <= previous ? 'shared' : 'pending') : 'direct'),
+                result: related[0]?.result ?? (lookup ? (resolved(url) ? 'shared' : 'pending') : 'direct'),
             }
             related.push(item)
             this.recentLinks.push(url)

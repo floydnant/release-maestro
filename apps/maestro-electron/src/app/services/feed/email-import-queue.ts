@@ -99,6 +99,9 @@ export class EmailImportQueue {
     private readonly ready: FeedItemWithPurchases[][] = []
     /** The lookup number belongs to the existing per-pass deduplication index. */
     private readonly releases = new Map<string, { lookup: number; release?: ResolvedRelease }>()
+    resolved(url: string) {
+        return !!this.releases.get(url)?.release
+    }
     lookup(url: string) {
         return this.releases.get(url)?.lookup
     }

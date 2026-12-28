@@ -237,6 +237,10 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
         const sessionId = 'cd08a93f-c86b-4d4a-9b1d-3d33237d2954'
         const now = Date.now()
         let first = true
+        let target: string | undefined
+        Reflect.set(window, 'inspectCurrent', () => {
+            target = importId
+        })
         const diagnostics: ViewerApi = {
             read: async cursor => ({
                 sessionId,
@@ -245,6 +249,11 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
                 more: false,
                 gap: false,
                 dropped: 0,
+                focusImport: (() => {
+                    const current = target
+                    target = undefined
+                    return current
+                })(),
                 cursor: { generation: 0, offset: 2, revision: 1 },
                 records: [1, 10]
                     .map(chainId => ({
@@ -399,8 +408,19 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await expect(page.getByRole('button', { name: /2 starts · 1 HTTP 429s/ })).toBeVisible()
     await page.getByRole('button', { name: 'Gate' }).click()
     await page.getByRole('button', { name: /Rate limited/ }).click()
+    const disclosure = page.getByRole('button', { name: /incremental · manual/ })
+    await expect(disclosure).toBeFocused()
+    await disclosure.press('Enter')
+    await page.evaluate(() => Reflect.get(window, 'inspectCurrent')())
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByText('Up to 19 later emails held')).toBeVisible()
+    await page.getByRole('button', { name: 'Search requests' }).focus()
+    await expect(disclosure).not.toBeInViewport()
+    await page.evaluate(() => Reflect.get(window, 'inspectCurrent')())
+    await expect(disclosure).toBeFocused()
+    await expect(disclosure).toBeInViewport()
     await page.getByRole('button', { name: 'Search requests' }).click()
+    await expect(page.getByRole('searchbox')).toBeFocused()
     await expect(page.getByText(/demo.invalid/)).toBeVisible()
     await page.getByRole('searchbox').fill('429')
     await expect(page.getByText('Retry-After 10000 ms')).toBeVisible()

@@ -16,6 +16,7 @@ const retention = 30 * 24 * HOUR
 const MAX_ROWS = 6000
 const MAX_BYTES = 8 * 1024 * 1024
 const fileName = 'bandcamp.jsonl'
+const pending = '.bandcamp-pending-v1'
 type Key = Exclude<keyof TrafficInterval, 'v' | 'sessionId' | 'purpose' | 'kind' | 'start' | 'end'>
 
 /** Non-empty hourly intervals. Attribute each measurement to the time it
@@ -28,6 +29,7 @@ export class BandcampHistory {
     private dirty = false
     private readonly ready: Promise<void>
     private writable = true
+    private claim?: string
     gap = false
     revision = 0
     // Between structural changes only the latest interval for a purpose can mutate.
@@ -37,25 +39,49 @@ export class BandcampHistory {
     }
     constructor(private readonly directory?: string) {
         this.ready = directory
-            ? this.restore(directory).catch(() => {
+            ? this.restore(directory).catch(async () => {
                   this.gap = true
                   this.writable = false
+                  await this.release()
               })
             : Promise.resolve()
     }
+    private async release() {
+        if (this.claim) await rm(this.claim, { force: true }).catch(() => undefined)
+        this.claim = undefined
+    }
+    async close() {
+        await this.flush()
+        this.writable = false
+        clearTimeout(this.timer)
+        await this.writing
+        await this.release()
+    }
     private async restore(directory: string) {
-        // A killed process cannot run replace's finally block. Restore precedes
-        // all writes from this instance. Never follow links or remove directories.
-        const names = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
-            if (error.code === 'ENOENT') return []
-            throw error
-        })
-        for (const name of names) {
-            if (!/^\.traffic-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(name)) continue
-            await rm(join(directory, name), { force: true }).catch(() => {
-                this.gap = true
-            })
+        // Publish a unique claim before looking for concurrent local launches.
+        // On contention prefer a visible gap to overwriting another session.
+        await mkdir(directory, { recursive: true, mode: 0o700 })
+        const own = '.bandcamp-owner-' + process.pid + '-' + randomUUID()
+        const claim = join(directory, own)
+        await writeFile(claim, '', { flag: 'wx', mode: 0o600 })
+        this.claim = claim
+        for (const name of await readdir(directory)) {
+            if (name === own) continue
+            const match = /^\.bandcamp-owner-([1-9]\d*)-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.exec(
+                name,
+            )
+            if (!match) continue
+            try {
+                process.kill(Number(match[1]), 0)
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+                await rm(join(directory, name), { force: true })
+                continue
+            }
+            throw new Error('Another process owns Bandcamp history')
         }
+        // Only the owner can discard a partial replacement left after a crash.
+        await rm(join(directory, pending), { force: true })
         const path = join(directory, fileName)
         const stat = await lstat(path).catch((err: NodeJS.ErrnoException) => {
             if (err.code !== 'ENOENT') throw err
@@ -98,6 +124,7 @@ export class BandcampHistory {
         for (const [purpose, bucket] of this.buckets)
             if (!this.records.includes(bucket)) this.buckets.delete(purpose)
         this.structure++
+        this.revision++
         return true
     }
     increment(purpose: TrafficPurpose, key: Key, by = 1) {
@@ -160,14 +187,20 @@ export class BandcampHistory {
         await this.ready
         clearTimeout(this.timer)
         this.timer = undefined
-        if (this.writing) await this.writing
+        // Several callers can resume together after a slow write. Recheck
+        // ownership after every await so quit also waits for a queued replacement.
+        while (this.writing) await this.writing
         if (!this.directory || !this.dirty || !this.writable) return
         this.dirty = false
         this.prune()
-        this.writing = this.replace(this.directory).catch(() => {
-            this.gap = true
-            this.dirty = true
-        })
+        this.writing = this.replace(this.directory)
+            .catch(() => {
+                this.gap = true
+                this.dirty = true
+            })
+            .finally(() => {
+                this.writing = undefined
+            })
         await this.writing
     }
     private async replace(directory: string) {
@@ -179,7 +212,7 @@ export class BandcampHistory {
             if (lines.length % 100 === 0) await yieldTurn()
         }
         await mkdir(directory, { recursive: true, mode: 0o700 })
-        const temp = join(directory, '.traffic-' + randomUUID())
+        const temp = join(directory, pending)
         try {
             await writeFile(temp, lines.join(''), { flag: 'wx', mode: 0o600 })
             await rename(temp, join(directory, fileName))
