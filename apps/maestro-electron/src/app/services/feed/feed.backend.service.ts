@@ -78,7 +78,7 @@ export class FeedBackendService {
             return mapBandcampReleaseFeedItemToHydratedFeedItem(item, null, null)
         }
         const itemId = this.feedBackendRepository.currentItemId(item.id)
-        const complete = this.journal?.hydrating(itemId)
+        const complete = this.journal?.hydrating(itemId, tralbumUrl)
         const tralbum = await requestContext
             .run({ itemId }, async () => this.bandcampApiService.scrapeTralbumInfo(tralbumUrl))
             .catch((error: unknown) => toHydrationError(tralbumUrl, error))

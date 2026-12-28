@@ -18,13 +18,30 @@ describe(BandcampRequestJournal.name, () => {
             journal.cooldown('feed')
             for (const id of ['one', 'one', 'two']) {
                 journal.admitted('feed', false)
-                journal.hydrating(id)('rate limited')
+                journal.hydrating(id, `https://test.bandcamp.com/album/${id}`)('rate limited')
             }
         }
         expect(await journal.history.read()).toMatchObject([
             { affected: 4, refused: 6, cooldowns: 2, rateLimited: 0 },
         ])
     })
+    it.each(['single', 'album'])(
+        'counts the pages hit by a cooldown across a merge into the %s ID',
+        async retained => {
+            const journal = new BandcampRequestJournal()
+            const album = 'https://test.bandcamp.com/album/one'
+            const single = 'https://test.bandcamp.com/track/one'
+            const late = journal.hydrating('single', single)
+            journal.cooldown('feed')
+            journal.hydrating('album', album)('rate limited')
+            journal.merged(id => ({ id: retained, changed: id === 'single' }))
+            journal.admitted('feed', false)
+            journal.hydrating(retained, album + '/?from=feed')('rate limited')
+            expect(await journal.history.read()).toMatchObject([{ affected: 1, refused: 1 }])
+            late('rate limited')
+            expect(await journal.history.read()).toMatchObject([{ affected: 2, cooldowns: 1 }])
+        },
+    )
     it('only resends stable history when rows change or the viewer reconnects', async () => {
         const journal = new BandcampRequestJournal()
         const gate = new BandcampRequestGate().state

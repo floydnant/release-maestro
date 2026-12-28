@@ -158,12 +158,29 @@ export class BandcampRequestJournal {
     private readonly loading = new Set<{ id: string; changed: boolean }>()
     /** Follow album loads across a merge. A late track response must not
      * overwrite the album's status, even if the track ID survived. */
-    hydrating(id: string) {
+    hydrating(id: string, url: string) {
         const target = { id, changed: false }
         this.loading.add(target)
         return (result: ReleaseDecision['hydration']) => {
             this.loading.delete(target)
-            if (result) this.hydration(target.id, result, !target.changed)
+            // The page affected by a cooldown stays the same even if
+            // this card changes ID or starts displaying another release.
+            if (result === 'rate limited') {
+                const key = publicReleaseUrl(url) ?? id
+                if (!this.affected.has(key)) {
+                    if (this.affected.size < RECENT_ENTRIES) {
+                        this.affected.add(key)
+                        this.history.increment('feed', 'affected')
+                    } else this.history.gap = true
+                }
+            }
+            if (!result || target.changed) return
+            for (const decision of this.decisions) {
+                if (decision.itemId === target.id) {
+                    decision.hydration = result
+                    this.changes++
+                }
+            }
         }
     }
     merged(resolve: (id: string) => { id: string; changed: boolean }) {
@@ -178,21 +195,6 @@ export class BandcampRequestJournal {
             if (retained.changed || retained.id !== decision.itemId) {
                 decision.itemId = retained.id
                 if (retained.changed) delete decision.hydration
-                this.changes++
-            }
-        }
-    }
-    private hydration(itemId: string, result: ReleaseDecision['hydration'], current: boolean) {
-        if (result === 'rate limited' && !this.affected.has(itemId)) {
-            if (this.affected.size < RECENT_ENTRIES) {
-                this.affected.add(itemId)
-                this.history.increment('feed', 'affected')
-            } else this.history.gap = true
-        }
-        if (!current) return
-        for (const decision of this.decisions) {
-            if (decision.itemId === itemId) {
-                decision.hydration = result
                 this.changes++
             }
         }
