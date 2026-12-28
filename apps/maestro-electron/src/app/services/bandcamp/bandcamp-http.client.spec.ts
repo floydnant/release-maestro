@@ -269,6 +269,24 @@ describe('BandcampHttpClient', () => {
         await Promise.all([imported, feed])
     })
 
+    it('does not count a cooldown discovered after admission as an HTTP retry', async () => {
+        let respond!: (response: Response) => void
+        fetchMock.mockImplementationOnce(() => new Promise(resolve => (respond = resolve)))
+        const first = client.get(firstUrl, { purpose: 'import' })
+        await jest.advanceTimersByTimeAsync(200)
+        // The second permit is granted before the first response is processed.
+        // Its continuation sees the new cooldown before sending any bytes.
+        respond(new Response(null, { status: 429 }))
+        const second = client.get(secondUrl, { purpose: 'import' })
+        await jest.advanceTimersByTimeAsync(0)
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        await jest.advanceTimersByTimeAsync(35_000)
+        await Promise.all([first, second])
+        const { data } = await client.diagnostics(null)
+        expect(data?.requests.filter(row => row.chainId === 2)).toMatchObject([{ retry: 0, status: 200 }])
+        expect(data?.history).toMatchObject([{ starts: 3, admissions: 4, retries: 1, rateLimited: 1 }])
+    })
+
     it('rechecks the shared cooldown after waiting for background pacing', async () => {
         await client.get(firstUrl, { purpose: 'import' })
         const controller = new AbortController()

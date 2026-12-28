@@ -2,7 +2,6 @@ import {
     ChangeDetectionStrategy,
     Component,
     inject,
-    signal,
     input,
     effect,
     ElementRef,
@@ -24,12 +23,12 @@ import { FeedService } from './core/services/feed.service'
                 size="sm"
                 variant="ghost"
                 class="import-delay | max-w-full text-content-warning [-webkit-app-region:no-drag]"
-                (click)="inspect(delay.id)"
+                (click)="feed.inspectImport(delay.id, control)"
                 [attr.aria-label]="delay.label + ' · Open import in Diagnostics'"
             >
                 <span class="truncate">{{ delay.label }}</span> · Details
             </button>
-            @if (failedImport() === delay.id) {
+            @if (feed.failedControl() === control) {
                 <span role="alert" class="text-content-danger">Could not open Diagnostics.</span>
             }
         }
@@ -45,15 +44,5 @@ export class ImportDelayComponent {
         })
     }
     readonly feed = inject(FeedService)
-    readonly failedImport = signal<string | null>(null)
-    private attempt = 0
-    async inspect(id: string) {
-        const attempt = ++this.attempt
-        this.failedImport.set(null)
-        try {
-            await this.feed.inspectImport(id)
-        } catch {
-            if (attempt === this.attempt && this.feed.delay()?.id === id) this.failedImport.set(id)
-        }
-    }
+    readonly control = Symbol()
 }

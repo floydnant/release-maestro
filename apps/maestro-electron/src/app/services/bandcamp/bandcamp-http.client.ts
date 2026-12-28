@@ -160,7 +160,8 @@ export class BandcampHttpClient {
             } catch (error) {
                 // The gate holds a waiting import until the cooldown ends, then the hop is retried.
                 if (purpose === 'import' && error instanceof BandcampApiRateLimitedException) {
-                    retry++
+                    // An admitted request may see a peer's cooldown before its first fetch.
+                    if (error.source === 'response') retry++
                     continue
                 }
                 throw error
@@ -245,7 +246,7 @@ export class BandcampHttpClient {
                     urlId: releaseUrlId(url) ?? null,
                 })
                 if (fresh) this.journal.cooldown(purpose)
-                throw new BandcampApiRateLimitedException(url, new Date(cooldownUntil))
+                throw new BandcampApiRateLimitedException(url, new Date(cooldownUntil), 'response')
             }
             if ([301, 302, 303, 307, 308].includes(response.status)) {
                 const location = response.headers.get('Location')

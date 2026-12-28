@@ -669,12 +669,22 @@ test.describe('auto import', () => {
             trigger: 'manual',
         })
         await expect(titleBar.getByText('Processing emails 5/8')).toBeVisible()
+        const importId = '40687d20-ae63-4d23-8146-08fb1ca5924b'
+        await controller.emit('email-import-delay', { importId, phase: 'network' })
+        await controller.setHandler('diagnostics:import', { kind: 'reject', message: 'Unavailable' })
+        await titleBar.getByRole('button', { name: /Open import in Diagnostics/ }).click()
+        const failure = page.getByText('Could not open Diagnostics.')
+        await expect(failure).toBeVisible()
         await expect(page.getByRole('button', { name: 'Cancel email import' })).toBeVisible()
 
         await page.getByRole('link', { name: 'Settings', exact: true }).click()
         await page.getByRole('link', { name: 'Apple Mail' }).click()
         const settingsPage = page.getByRole('dialog', { name: 'Settings' })
         await expect(settingsPage.getByText('Processing emails 5/8')).toBeVisible()
+        await controller.setHandler('diagnostics:import', { kind: 'resolve' })
+        await settingsPage.getByRole('button', { name: /Open import in Diagnostics/ }).click()
+        await expect(failure).toHaveCount(0)
+        await controller.emit('email-import-delay', null)
         await expect(settingsPage.getByRole('button', { name: 'Import now' })).toBeDisabled()
 
         await controller.emit('email-import-progress', {

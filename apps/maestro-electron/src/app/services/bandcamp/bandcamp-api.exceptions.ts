@@ -20,6 +20,7 @@ export class BandcampApiRateLimitedException extends BandcampApiException {
     constructor(
         public url: string,
         public retryAt: Date,
+        public readonly source: 'gate' | 'response' = 'gate',
     ) {
         super('Bandcamp is limiting requests. Please try again later.', USE_SAME_MESSAGE)
     }

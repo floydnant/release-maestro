@@ -1,4 +1,4 @@
-import { inject, Injectable } from '@angular/core'
+import { computed, inject, Injectable, linkedSignal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import {
     assertUnreachable,
@@ -122,8 +122,25 @@ export class FeedService {
         ),
         { initialValue: null },
     )
-    inspectImport(id: string) {
-        return this.electronService.api.inspectImport(id)
+
+    // The title bar and Apple Mail settings open the same inspection. Only the
+    // latest attempt for this delay can leave an error at its initiating control.
+    private readonly inspection = linkedSignal({
+        source: computed(() => this.delay()?.id),
+        computation: (): { control: symbol; failed: boolean } | null => null,
+    })
+    readonly failedControl = computed(() => {
+        const attempt = this.inspection()
+        return attempt?.failed ? attempt.control : null
+    })
+    async inspectImport(id: string, control: symbol) {
+        const attempt = { control, failed: false }
+        this.inspection.set(attempt)
+        try {
+            await this.electronService.api.inspectImport(id)
+        } catch {
+            if (this.inspection() === attempt) this.inspection.set({ control, failed: true })
+        }
     }
 
     /** Resolves when the import settles. An `auto` request is a no-op unless the last import is stale. */
