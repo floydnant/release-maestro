@@ -55,9 +55,11 @@ Counts are deltas within the record. Do not group metrics by operation or sessio
   (feed, preview or import). Empty hours have no rows. Sum records across sessions. Each
   `starts` count represents actual gated HTTP attempts, including retries and redirect hops.
   A cache hit can come after admission (`afterAdmission` is part of `cacheHits`). A local
-  refusal sends no request. A redirect response can end a chain. A response and its request
-  can fall in different hours. Divide summed `durationMs` by `finished` for mean time per
-  finished attempt and `queueMs` by `starts` for mean wait. Failed attempts include HTTP errors.
+  refusal sends no request. A permit and a refusal can both count when another request
+  triggers a cooldown before a feed or preview fetch. A redirect response can end a chain.
+  A response and its request can fall in different hours. Divide summed `durationMs` by
+  `finished` for mean time per finished attempt and `queueMs` by `starts` for mean wait.
+  Failed attempts include HTTP errors.
   `rateLimited` counts HTTP 429 responses, including from custom domains. `cooldowns` counts
   newly triggered waits. `affected` counts distinct affected releases per cooldown, including local refusals, capped at 1,000 per cooldown.
 - **import** joins to events by `importId`. Compare `mode` (full or incremental export) separately
@@ -66,7 +68,7 @@ Counts are deltas within the record. Do not group metrics by operation or sessio
   deduplication and `newlyImported` counts distinct new or resurfaced cards committed so far. It can be null before the first save, including on early cancellation.
   A failed or withheld checkpoint can make the next pass repeat work. A stored album or shared
   lookup can avoid HTTP. `parents` counts parent album resolutions. `keptLinks` counts fallback
-  links and `retries` counts transient lookup retries. Traffic counts the first HTTP
+  links and `retries` counts transient lookup retries that started. Traffic counts the first HTTP
   start of a retried lookup or feed reload, and each retry of a hop after a cooldown.
   Following a redirect, a local refusal and a cache hit add no retries by themselves.
   Divide saved emails by elapsed seconds for throughput.

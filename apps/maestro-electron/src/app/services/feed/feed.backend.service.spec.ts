@@ -857,6 +857,26 @@ describe('FeedBackendService email import', () => {
         }
     })
 
+    it('excludes a cancelled backoff from the number of lookup retries', async () => {
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask'] })
+        try {
+            const measure = new ImportMeasurements(crypto.randomUUID(), 'manual', jest.fn(), jest.fn())
+            scrapeTralbumInfo.mockRejectedValueOnce(
+                new BandcampApiFailedToFetchTralbumException('https://other.bandcamp.com/track/second', 503),
+            )
+            const { updates, abortController } = await runImport(undefined, measure)
+            emails$.next({ current: 1, total: 1, email: fansBoughtMusicEmail })
+            emails$.complete()
+            await jest.advanceTimersByTimeAsync(100)
+            abortController.abort()
+            await expect(updates).resolves.toContainEqual({ phase: 'cancelled' })
+            expect(scrapeTralbumInfo).toHaveBeenCalledTimes(1)
+            expect(measure.snapshot()).toMatchObject({ retries: 0, outcome: 'cancelled' })
+        } finally {
+            jest.useRealTimers()
+        }
+    })
+
     it('retries a temporary network lookup failure before completing the import', async () => {
         scrapeTralbumInfo.mockRejectedValueOnce(
             new FetchFailedException(
@@ -866,12 +886,14 @@ describe('FeedBackendService email import', () => {
                 'Retry',
             ),
         )
-        const { updates } = await runImport()
+        const measure = new ImportMeasurements(crypto.randomUUID(), 'manual', jest.fn(), jest.fn())
+        const { updates } = await runImport(undefined, measure)
         emails$.next({ current: 1, total: 1, email: fansBoughtMusicEmail })
         emails$.complete()
 
         await expect(updates).resolves.toContainEqual(expect.objectContaining({ phase: 'completed' }))
         expect(scrapeTralbumInfo).toHaveBeenCalledTimes(2)
+        expect(measure.snapshot()).toMatchObject({ retries: 1, outcome: 'completed' })
         await expect(
             feedRepository.getEmailImportCheckpoint('APPLE_MAIL', 'Bandcamp'),
         ).resolves.not.toBeNull()

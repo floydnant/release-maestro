@@ -75,6 +75,7 @@ const lookupRelease = async (
     lookup?: number,
 ): Promise<ResolvedRelease & { parent?: boolean; kept?: boolean }> => {
     for (let attempt = 0; ; attempt++) {
+        if (attempt > 0 && measurement) measurement.summary.retries++
         try {
             const { parentAlbumUrl, bandcampUrl } = await requestContext.run({ lookup, retry: attempt }, () =>
                 bandcampApi.scrapeTralbumInfo(url, signal, 'import'),
@@ -92,7 +93,6 @@ const lookupRelease = async (
             }
             const retryDelay = RELEASE_LOOKUP_RETRY_MS[attempt]
             if (signal.aborted || retryDelay === undefined || !isTransientFailure(error)) throw error
-            if (measurement) measurement.summary.retries++
             log.warn('feed.lookup.retry', {
                 importId,
                 urlId: releaseUrlId(url) ?? null,

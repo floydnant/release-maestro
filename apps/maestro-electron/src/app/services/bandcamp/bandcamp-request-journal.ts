@@ -72,9 +72,12 @@ export class BandcampRequestJournal {
     queued() {
         this.forImport()?.wait(requestContext.getStore()?.lookup, 'queued')
     }
-    admitted(purpose: TrafficPurpose, granted: boolean) {
+    admitted(purpose: TrafficPurpose) {
         this.forImport()?.wait(requestContext.getStore()?.lookup)
-        this.history.increment(purpose, granted ? 'admissions' : 'refused')
+        this.history.increment(purpose, 'admissions')
+    }
+    refused(purpose: TrafficPurpose) {
+        this.history.increment(purpose, 'refused')
     }
     cacheHit(purpose: TrafficPurpose, admitted: boolean) {
         this.history.increment(purpose, 'cacheHits')

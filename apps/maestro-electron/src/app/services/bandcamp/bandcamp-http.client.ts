@@ -197,16 +197,22 @@ export class BandcampHttpClient {
         signal.throwIfAborted()
         this.journal.queued()
         const release = await this.gate.acquire(purpose, signal)
-        this.journal.admitted(purpose, !!release)
         // The gate turns feed and preview requests away during a cooldown rather than queueing them.
-        if (!release) throw new BandcampApiRateLimitedException(url, new Date(this.gate.cooldownUntil))
+        if (!release) {
+            this.journal.refused(purpose)
+            throw new BandcampApiRateLimitedException(url, new Date(this.gate.cooldownUntil))
+        }
         try {
+            this.journal.admitted(purpose)
             signal.throwIfAborted()
             // Admission can follow a long background wait; reuse pages fetched during that wait.
             const cached = this.cachedPage(url, purpose, true)
             if (cached) return { kind: 'page', page: cached }
-            if (this.gate.cooldownUntil > Date.now())
+            if (this.gate.cooldownUntil > Date.now()) {
+                // Imports wait for a new permit. Feed and preview end here.
+                if (purpose !== 'import') this.journal.refused(purpose)
                 throw new BandcampApiRateLimitedException(url, new Date(this.gate.cooldownUntil))
+            }
             return await this.fetchPage(request, true)
         } finally {
             release()

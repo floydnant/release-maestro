@@ -269,6 +269,21 @@ describe('BandcampHttpClient', () => {
         await Promise.all([imported, feed])
     })
 
+    it('counts an admitted feed request refused locally before HTTP separately from the triggering 429', async () => {
+        let respond!: (response: Response) => void
+        fetchMock.mockImplementationOnce(() => new Promise(resolve => (respond = resolve)))
+        const first = client.get(firstUrl).catch(error => error)
+        await jest.advanceTimersByTimeAsync(0)
+        respond(new Response(null, { status: 429 }))
+        const second = client.get(secondUrl).catch(error => error)
+        await jest.advanceTimersByTimeAsync(0)
+        await expect(first).resolves.toMatchObject({ source: 'response' })
+        await expect(second).resolves.toMatchObject({ source: 'gate' })
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        const { data } = await client.diagnostics(null)
+        expect(data?.history).toMatchObject([{ admissions: 2, refused: 1, starts: 1, rateLimited: 1 }])
+    })
+
     it('does not count a cooldown discovered after admission as an HTTP retry', async () => {
         let respond!: (response: Response) => void
         fetchMock.mockImplementationOnce(() => new Promise(resolve => (respond = resolve)))
@@ -284,7 +299,9 @@ describe('BandcampHttpClient', () => {
         await Promise.all([first, second])
         const { data } = await client.diagnostics(null)
         expect(data?.requests.filter(row => row.chainId === 2)).toMatchObject([{ retry: 0, status: 200 }])
-        expect(data?.history).toMatchObject([{ starts: 3, admissions: 4, retries: 1, rateLimited: 1 }])
+        expect(data?.history).toMatchObject([
+            { starts: 3, admissions: 4, refused: 0, retries: 1, rateLimited: 1 },
+        ])
     })
 
     it('rechecks the shared cooldown after waiting for background pacing', async () => {

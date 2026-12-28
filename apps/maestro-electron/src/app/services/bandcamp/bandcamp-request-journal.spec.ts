@@ -18,7 +18,7 @@ describe(BandcampRequestJournal.name, () => {
         for (let i = 0; i < 2; i++) {
             journal.cooldown('feed')
             for (const id of ['one', 'one', 'two']) {
-                journal.admitted('feed', false)
+                journal.refused('feed')
                 journal.hydrating(id, `https://test.bandcamp.com/album/${id}`)('rate limited')
             }
         }
@@ -36,7 +36,7 @@ describe(BandcampRequestJournal.name, () => {
             journal.cooldown('feed')
             journal.hydrating('album', album)('rate limited')
             journal.merged(id => ({ id: retained, changed: id === 'single' }))
-            journal.admitted('feed', false)
+            journal.refused('feed')
             journal.hydrating(retained, album + '/?from=feed')('rate limited')
             expect(await journal.history.read()).toMatchObject([{ affected: 1, refused: 1 }])
             late('rate limited')
@@ -49,14 +49,14 @@ describe(BandcampRequestJournal.name, () => {
         const run = journal.begin(randomUUID(), 'manual', jest.fn())
         run.progress({ phase: 'cancelled' }, 'manual')
         journal.complete(run)
-        journal.admitted('import', true)
+        journal.admitted('import')
         const first = await journal.view(gate, null)
         expect(first.data?.history).toHaveLength(2)
-        journal.admitted('import', true)
+        journal.admitted('import')
         const next = await journal.view(gate, first.revision)
         expect(next.data?.updateIntervals).toBe(true)
         expect(next.data?.history).toMatchObject([{ admissions: 2 }])
-        journal.admitted('feed', true)
+        journal.admitted('feed')
         expect((await journal.view(gate, next.revision)).data?.history).toHaveLength(3)
         expect((await journal.view(gate, null)).data?.history).toHaveLength(3)
     })
