@@ -48,6 +48,9 @@ export class OverviewComponent {
     readonly inspect = output<{ operation: string; session: string; query?: string }>()
     private readonly held = signal<ReturnType<typeof groupProblems> | null>(null)
     readonly rows = computed(() => this.state().rows)
+    refreshProblems() {
+        this.held.set(null)
+    }
     holdProblems() {
         this.held.set(this.problems())
     }
@@ -70,14 +73,19 @@ export class OverviewComponent {
             )
             .slice(0, 12),
     )
+    private readonly recent = computed(() => groupProblems(this.rows()))
     readonly problems = computed(() => {
-        const latest = groupProblems(this.rows())
+        const latest = this.recent()
         const held = this.held()
         if (!held) return latest
         // Preserve the buttons and their order throughout keyboard navigation.
         const byKey = new Map(latest.map(g => [g.key, g]))
         const stable = held.map(g => byKey.get(g.key) ?? g)
         return [...stable, ...latest.filter(g => !held.some(h => h.key === g.key))].slice(0, 10)
+    })
+    readonly waiting = computed(() => {
+        const shown = this.problems()
+        return this.recent().filter(g => !shown.some(h => g.key === h.key))
     })
     constructor() {
         effect(() => {

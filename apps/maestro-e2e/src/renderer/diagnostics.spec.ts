@@ -100,6 +100,10 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
         Reflect.set(window, 'stopScan', () => {
             active = false
         })
+        let burst = 0
+        Reflect.set(window, 'burst', (count: number) => {
+            burst = count
+        })
         let finished = false
         Reflect.set(window, 'finish', () => {
             finished = true
@@ -110,6 +114,7 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
                     'feed.retry',
                     'renderer.console',
                     ...(finished ? ['feed.retry', 'library.scan.finished'] : []),
+                    ...Array.from({ length: burst }, (_, i) => 'problem.' + i),
                 ]
                 return {
                     sessionId: 'session',
@@ -164,4 +169,16 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
     await page.getByRole('button', { name: 'Overview' }).click()
     await page.keyboard.press('ControlOrMeta+f')
     await expect(operation).toHaveValue('')
+
+    await page.getByRole('button', { name: 'Overview' }).click()
+    await page.evaluate(() => Reflect.get(window, 'burst')(10))
+    const last = page.getByRole('button', { name: /problem[.]0/ })
+    await last.focus()
+    await page.evaluate(() => Reflect.get(window, 'burst')(11))
+    const latest = page.getByRole('button', { name: /Show latest problems · problem[.]10/ })
+    await expect(latest).toBeVisible()
+    await expect(last).toBeFocused()
+    await latest.click()
+    await expect(page.getByRole('button', { name: /warn.*problem[.]10/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Recent problems' })).toBeFocused()
 })

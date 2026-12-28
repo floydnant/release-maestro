@@ -23,7 +23,7 @@
         }
     </section>
     <section (focusin)="holdProblems()" (focusout)="leaveProblems($event)">
-        <h2 class="mb-2 type-section-title">Recent problems</h2>
+        <h2 #problemsTitle tabindex="-1" class="mb-2 type-section-title">Recent problems</h2>
         @for (group of problems(); track group.key) {
             <button
                 hlmBtn
@@ -43,6 +43,20 @@
             </button>
         } @empty {
             <p class="text-content-secondary">No warnings or errors in the available logs.</p>
+        }
+        @if (waiting().length) {
+            <button
+                hlmBtn
+                size="sm"
+                variant="secondary"
+                class="mt-2"
+                (click)="problemsTitle.focus(); refreshProblems()"
+            >
+                Show latest problems · {{ waiting()[0]?.row?.event }}
+                @if (waiting().length > 1) {
+                    and {{ waiting().length - 1 }} more
+                }
+            </button>
         }
     </section>
     <section>
