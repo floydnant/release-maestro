@@ -26,6 +26,17 @@ describe('diagnostic inputs', () => {
         })
         expect(diagnosticErrorSummary(error)).toEqual({ errorName: 'TypeError', errorCode: 'EIO' })
     })
+    it('allows only recognized transport codes from a nested fetch failure', () => {
+        for (const code of ['ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'EAI_AGAIN']) {
+            expect(diagnosticErrorSummary(new TypeError('fetch failed', { cause: { code } }))).toEqual({
+                errorName: 'TypeError',
+                errorCode: code,
+            })
+        }
+        expect(
+            diagnosticErrorSummary(new TypeError('fetch failed', { cause: { code: 'UND_ERR_PRIVATE' } })),
+        ).toEqual({ errorName: 'TypeError' })
+    })
     it('refuses arbitrary IPC names, nested objects and oversized payloads', () => {
         const entry = diagnosticEntry('warn', 'feed', 'feed.retry', { count: 1 })
         expect(rendererDiagnosticSchema.parse(entry)).toEqual(entry)

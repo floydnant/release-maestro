@@ -775,6 +775,14 @@ describe('FeedBackendService email import', () => {
                         'Retry',
                     ),
                 )
+                .mockRejectedValueOnce(
+                    new FetchFailedException(
+                        'Private',
+                        url,
+                        new TypeError('fetch failed', { cause: { code: 'ENOTFOUND', hostname: 'private' } }),
+                        'Retry',
+                    ),
+                )
                 .mockRejectedValue(new BandcampApiFailedToFetchTralbumException(url, 503))
             const { updates } = await runImport()
             emails$.next({ current: 1, total: 1, email: fansBoughtMusicEmail })
@@ -787,7 +795,7 @@ describe('FeedBackendService email import', () => {
             )
             expect(warn).toHaveBeenCalledWith(
                 '[main:feed] feed.lookup.retry',
-                expect.objectContaining({ attempt: 2, httpStatus: 503 }),
+                expect.objectContaining({ attempt: 2, errorName: 'TypeError', errorCode: 'ENOTFOUND' }),
             )
             expect(warn).toHaveBeenCalledWith(
                 '[main:feed] feed.lookup.failed',

@@ -157,7 +157,7 @@ const options: Record<string, RegExp> = {
     errorName:
         /^(Unknown|Error|AppleMailExportError|TypeError|RangeError|SyntaxError|ReferenceError|AbortError|DOMException|NotAllowedError|NotSupportedError|TimeoutError)$/,
     errorCode: new RegExp(
-        `^(${metadataErrorCodes.join('|')}|EACCES|EIO|ENOENT|ENOSPC|EPERM|EBUSY|ECONNRESET|ETIMEDOUT|EPIPE|SCAN_ERROR|APPLE_MAIL_EXPORT_FAILED|SQLITE_[A-Z_]{1,24})$`,
+        `^(${metadataErrorCodes.join('|')}|EACCES|EIO|ENOENT|ENOSPC|EPERM|EBUSY|ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN|ENOTFOUND|UND_ERR_(CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT|SOCKET)|ETIMEDOUT|EPIPE|SCAN_ERROR|APPLE_MAIL_EXPORT_FAILED|SQLITE_[A-Z_]{1,24})$`,
     ),
     method: /^(ping|cancel|scan|prescan|read_file|write_tags|read_files)$/,
     exportMode: /^(full|incremental)$/,
@@ -191,9 +191,13 @@ export function diagnosticErrorSummary(error: unknown): DiagnosticFields {
     try {
         if (error instanceof DOMException) return diagnosticFields({ errorName: error.name })
         if (error instanceof Error) {
+            // Fetch wraps transport errors in TypeError. Only the known code can
+            // cross the diagnostics boundary, never the cause or its message.
+            const source = 'code' in error ? error : error.cause
+            const code = source && typeof source === 'object' && 'code' in source ? source.code : null
             return diagnosticFields({
                 errorName: error.name,
-                ...('code' in error && typeof error.code === 'string' ? { errorCode: error.code } : {}),
+                ...(typeof code === 'string' ? { errorCode: code } : {}),
                 ...('exitCode' in error && typeof error.exitCode === 'number'
                     ? { exitCode: error.exitCode }
                     : {}),
