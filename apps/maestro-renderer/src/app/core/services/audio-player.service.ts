@@ -8,7 +8,9 @@ const log = createRendererLogger('audio-player')
 export class WebAudioPlayer {
     private audioElem: HTMLAudioElement
     private pendingSeekPercent = 0
-    private playRequestId = 0
+    // A renderer reload can keep the same Electron session. The object guards stale
+    // promises even in an insecure web context without a UUID generator.
+    private attempt?: { id: string | null }
 
     private constructor() {
         this.audioElem = new Audio()
@@ -18,7 +20,7 @@ export class WebAudioPlayer {
         this.audioElem.addEventListener('playing', () => this.isLoading.set(false))
         this.audioElem.addEventListener('waiting', () => {
             if (this.isPlaying() && !this.isLoading() && !this.audioElem.seeking && !this.audioElem.paused)
-                log.warn('audio.interrupted', { playbackId: this.playRequestId })
+                log.warn('audio.interrupted', { playbackId: this.attempt?.id ?? null })
             this.isLoading.set(true)
         })
         this.audioElem.addEventListener('timeupdate', () => this.playerTime.set(this.audioElem.currentTime))
@@ -35,7 +37,10 @@ export class WebAudioPlayer {
             this.isLoading.set(false)
             const mediaError = this.audioElem.error
             if (!mediaError || mediaError.code === mediaError.MEDIA_ERR_ABORTED) return
-            log.warn('audio.media.failed', { errorCode: mediaError.code, playbackId: this.playRequestId })
+            log.warn('audio.media.failed', {
+                errorCode: mediaError.code,
+                playbackId: this.attempt?.id ?? null,
+            })
         })
     }
 
@@ -83,12 +88,13 @@ export class WebAudioPlayer {
     play() {
         if (!this.audioElem.src) return
 
-        const requestId = ++this.playRequestId
+        const attempt = { id: globalThis.crypto.randomUUID?.() ?? null }
+        this.attempt = attempt
         this.isLoading.set(true)
         this.audioElem.play().catch(err => {
-            if (requestId == this.playRequestId) this.isLoading.set(false)
-            if (requestId === this.playRequestId)
-                log.error('audio.play.failed', err, { playbackId: requestId })
+            if (attempt !== this.attempt) return
+            this.isLoading.set(false)
+            log.error('audio.play.failed', err, { playbackId: attempt.id })
         })
 
         this.playerTime.set(this.audioElem.currentTime)
@@ -96,7 +102,7 @@ export class WebAudioPlayer {
 
     pause() {
         if (this.audioElem) {
-            this.playRequestId++
+            this.attempt = undefined
             this.audioElem.pause()
             this.isLoading.set(false)
         }

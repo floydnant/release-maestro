@@ -166,7 +166,7 @@ const options: Record<string, RegExp> = {
     urlId: /^[0-9a-f]{32}$/,
     errorStack: /^at \[code\]:\d{1,9}:\d{1,9}(?:\nat \[code\]:\d{1,9}:\d{1,9}){0,15}$/,
 }
-const ids = new Set(['importId', 'requestId', 'itemId'])
+const ids = new Set(['importId', 'requestId', 'itemId', 'playbackId'])
 export function diagnosticFields(input: DiagnosticFields): DiagnosticFields {
     const safe: DiagnosticFields = {}
     for (const [key, value] of Object.entries(input).slice(0, 32)) {
@@ -189,6 +189,7 @@ export function diagnosticFields(input: DiagnosticFields): DiagnosticFields {
 
 export function diagnosticErrorSummary(error: unknown): DiagnosticFields {
     try {
+        if (error instanceof DOMException) return diagnosticFields({ errorName: error.name })
         if (error instanceof Error) {
             return diagnosticFields({
                 errorName: error.name,

@@ -65,7 +65,9 @@ describe(WebAudioPlayer.name, () => {
         audio.dispatchEvent(new Event('waiting'))
         audio.dispatchEvent(new Event('waiting'))
         expect(warn).toHaveBeenCalledTimes(1)
-        expect(warn).toHaveBeenCalledWith('[audio-player] audio.interrupted', { playbackId: 1 })
+        expect(warn).toHaveBeenCalledWith('[audio-player] audio.interrupted', {
+            playbackId: expect.any(String),
+        })
         expect(player.isLoading()).toBe(true)
 
         player.pause()
@@ -78,12 +80,18 @@ describe(WebAudioPlayer.name, () => {
 
     it('records a media failure code without logging the source', () => {
         const warn = jest.spyOn(console, 'warn').mockImplementation()
+        player.playSource('https://example.com/preview.mp3')
         audio.error = fromPartial<MediaError>({ code: 2, MEDIA_ERR_NETWORK: 2 })
         audio.dispatchEvent(new Event('error'))
         expect(warn).toHaveBeenCalledWith('[audio-player] audio.media.failed', {
             errorCode: 2,
-            playbackId: 0,
+            playbackId: expect.any(String),
         })
+        audio.dispatchEvent(new Event('error'))
+        player.play()
+        audio.dispatchEvent(new Event('error'))
+        expect(warn.mock.calls[0]?.[1]).toEqual(warn.mock.calls[1]?.[1])
+        expect(warn.mock.calls[2]?.[1]).not.toEqual(warn.mock.calls[1]?.[1])
     })
 
     it('does not let an older rejected play request clear the current loading state', async () => {

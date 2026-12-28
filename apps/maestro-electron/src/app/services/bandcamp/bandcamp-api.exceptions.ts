@@ -1,4 +1,9 @@
-import { Exception, USE_SAME_MESSAGE } from '@release-maestro/core'
+import {
+    Exception,
+    USE_SAME_MESSAGE,
+    FetchFailedException,
+    diagnosticErrorSummary,
+} from '@release-maestro/core'
 
 export class BandcampApiException extends Exception {}
 
@@ -51,4 +56,11 @@ export class BandcampApiMalformedTralbumDataException extends BandcampApiExcepti
             "We weren't able to retrieve the album or track data from Bandcamp. This is likely due to a change in the Bandcamp website structure.",
         )
     }
+}
+
+/** Preserve the status or transport failure without copying the URL or server message. */
+export function lookupFailure(error: unknown) {
+    if (error instanceof BandcampApiFailedToFetchTralbumException) return { httpStatus: error.status }
+    if (error instanceof FetchFailedException) return diagnosticErrorSummary(error.originalError)
+    return diagnosticErrorSummary(error)
 }

@@ -761,6 +761,45 @@ describe('FeedBackendService email import', () => {
         )
     })
 
+    it('keeps safe retry and terminal lookup causes after request details expire', async () => {
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask'] })
+        const warn = jest.spyOn(console, 'warn').mockImplementation()
+        try {
+            const url = 'https://other.bandcamp.com/track/second?token=private'
+            scrapeTralbumInfo
+                .mockRejectedValueOnce(
+                    new FetchFailedException(
+                        'Private',
+                        url,
+                        new DOMException('Private', 'TimeoutError'),
+                        'Retry',
+                    ),
+                )
+                .mockRejectedValue(new BandcampApiFailedToFetchTralbumException(url, 503))
+            const { updates } = await runImport()
+            emails$.next({ current: 1, total: 1, email: fansBoughtMusicEmail })
+            emails$.complete()
+            await jest.advanceTimersByTimeAsync(1500)
+            expect((await updates).at(-1)?.phase).toBe('error')
+            expect(warn).toHaveBeenCalledWith(
+                '[main:feed] feed.lookup.retry',
+                expect.objectContaining({ attempt: 1, errorName: 'TimeoutError' }),
+            )
+            expect(warn).toHaveBeenCalledWith(
+                '[main:feed] feed.lookup.retry',
+                expect.objectContaining({ attempt: 2, httpStatus: 503 }),
+            )
+            expect(warn).toHaveBeenCalledWith(
+                '[main:feed] feed.lookup.failed',
+                expect.objectContaining({ httpStatus: 503 }),
+            )
+            expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private|bandcamp\.com/i)
+        } finally {
+            warn.mockRestore()
+            jest.useRealTimers()
+        }
+    })
+
     it('retries a temporary network lookup failure before completing the import', async () => {
         scrapeTralbumInfo.mockRejectedValueOnce(
             new FetchFailedException(

@@ -51,6 +51,30 @@ describe('diagnostic files', () => {
         })
         expect(files.dropped).toBe(0)
     })
+    it('preserves the full backup when two launches both see a full active file', async () => {
+        const full = ' '.repeat(5 * 1024 * 1024) + '\n'
+        fs.writeFileSync(current, full)
+        files = start()
+        const peer = start()
+        await Promise.all([files.flush(), peer.flush()])
+        const original = fs.promises.lstat
+        jest.spyOn(fs.promises, 'lstat').mockImplementationOnce(async path => {
+            const stat = await original(path)
+            peer.enqueue(event(1))
+            await peer.flush()
+            return stat
+        })
+        files.enqueue(event(2))
+        await files.flush()
+        expect(fs.readFileSync(backup, 'utf8')).toBe(full)
+        expect(
+            fs
+                .readFileSync(current, 'utf8')
+                .trim()
+                .split('\n')
+                .map(line => readRecord(line)?.seq),
+        ).toEqual([1, 2])
+    })
     it('recovers after a locked destination without overwriting the old backup', async () => {
         fs.mkdirSync(backup)
         files = start()

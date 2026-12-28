@@ -5,7 +5,9 @@ Start with the time of the incident and what the listener was doing.
 ## Read the files
 
 Read `main.old.log` first, then `main.log`. At about 5 MiB the active file replaces the one
-backup. Each newline ends one JSON object. Skip damaged or unknown records and report gaps.
+backup. Events from simultaneous launches can interleave. Leave the empty
+`.main-log-rotation.sqlite` file in place. It coordinates rotation between launches.
+Each newline ends one JSON object. Skip damaged or unknown records and report gaps.
 A partial tail may still be in flight. A crash can lose buffered events. A missing completion
 alone cannot establish a crash. A `diagnostics.lost` event reports losses detected by the writer.
 
@@ -18,7 +20,9 @@ keep line and column numbers while omitting paths, function names and message te
 
 Follow the session and operation IDs in `fields`. They are application identifiers, not trace IDs.
 A `urlId` is an installation-specific pseudonym for a release address involved in an incident.
-Matching IDs can link incidents across sessions. A track, album and redirect can have different IDs.
+Group playback failures and interruptions by `playbackId` for one play attempt.
+For a release lookup failure, check `httpStatus` for a server response and `errorName` or
+`errorCode` for a transport failure. Matching URL IDs can link incidents across sessions. A track, album and redirect can have different IDs.
 Production omits debug records by default. Local files are never uploaded automatically.
 
 ## Interpret the evidence

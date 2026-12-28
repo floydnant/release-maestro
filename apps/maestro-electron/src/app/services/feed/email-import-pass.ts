@@ -30,6 +30,7 @@ import {
     BandcampApiFailedToFetchTralbumException,
     BandcampApiMalformedTralbumDataException,
     BandcampApiRedirectException,
+    lookupFailure,
 } from '../bandcamp/bandcamp-api.exceptions'
 import { parseBandcampEmail } from '../bandcamp/bandcamp.email-parser'
 import { EmailBackendRepository } from '../email/email.backend.repository'
@@ -90,6 +91,7 @@ const lookupRelease = async (
                 importId,
                 urlId: releaseUrlId(url) ?? null,
                 attempt: attempt + 1,
+                ...lookupFailure(error),
             })
             await waitForRetry(retryDelay, undefined, { signal })
         }
@@ -288,7 +290,7 @@ export class EmailImportPass {
                 log.warn('feed.lookup.failed', {
                     importId: this.importId,
                     urlId: releaseUrlId(bandcampUrl ?? url) ?? null,
-                    ...diagnosticErrorSummary(error),
+                    ...lookupFailure(error),
                 })
             throw error
         })

@@ -1,5 +1,6 @@
 import { appendFileSync, mkdirSync, lstatSync, chmodSync } from 'node:fs'
 import { appendFile, chmod, lstat, mkdir, open, readFile, rename, writeFile } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import type { DiagnosticRecord } from '@release-maestro/core'
 
@@ -15,6 +16,26 @@ async function inspect(path: string) {
     if (!stat.isFile() || stat.nlink !== 1) throw new Error('Invalid diagnostic file')
     if (process.platform !== 'win32' && (stat.mode & 0o777) !== 0o600) await chmod(path, 0o600)
     return stat.size
+}
+
+// Keep the lock file empty. SQLite releases the OS lock on close or process
+// death. No process holds it during startup, ordinary appends or a fatal write.
+async function rotationLock(path: string) {
+    if (await inspect(path)) throw new Error('Invalid diagnostic lock')
+    const { default: Database } = await import('better-sqlite3')
+    for (let attempt = 0; ; attempt++) {
+        const lock = new Database(path, { timeout: 0 })
+        try {
+            lock.pragma('journal_mode = MEMORY')
+            lock.exec('BEGIN IMMEDIATE')
+            return lock
+        } catch (error) {
+            lock.close()
+            if (!(error instanceof Database.SqliteError) || error.code !== 'SQLITE_BUSY' || attempt >= 5)
+                throw error
+            await delay(10)
+        }
+    }
 }
 
 export class DiagnosticFiles {
@@ -105,7 +126,15 @@ export class DiagnosticFiles {
                 if (!this.prepared) await this.prepare()
                 const size = await inspect(this.current)
                 if (size && size + Buffer.byteLength(batch) > FILE_LIMIT) {
-                    await rename(this.current, this.backup)
+                    const lock = await rotationLock(join(this.directory, '.main-log-rotation.sqlite'))
+                    try {
+                        // A peer may have rotated since our first inspection.
+                        const latest = await inspect(this.current)
+                        if (latest && latest + Buffer.byteLength(batch) > FILE_LIMIT)
+                            await rename(this.current, this.backup)
+                    } finally {
+                        lock.close()
+                    }
                 }
                 await appendFile(this.current, batch, { mode: 0o600 })
             } catch {
