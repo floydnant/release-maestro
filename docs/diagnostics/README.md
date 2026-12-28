@@ -6,8 +6,8 @@ Start with the time of the incident and what the listener was doing.
 
 Read `main.old.log` first, then `main.log`. At about 5 MiB the active file replaces the one
 backup. Events from simultaneous launches can interleave. Leave the empty
-`.main-log-rotation.sqlite` file in place. It coordinates rotation between launches.
-Each newline ends one JSON object. Skip damaged or unknown records and report gaps.
+`.main-log-rotation.sqlite` file in place. It coordinates rotation and repair of interrupted lines between launches.
+Read one JSON object per line. Ignore empty lines left by a fatal write. Skip damaged or unknown records and report gaps.
 A partial tail may still be in flight. A crash can lose buffered events. A missing completion
 alone cannot establish a crash. A `diagnostics.lost` event reports losses detected by the writer.
 

@@ -76,6 +76,18 @@ export class DiagnosticFiles {
     }
 
     private async append(batch: string) {
+        if (await this.tryAppend(batch, false)) return
+        // Re-open under the rotation lock only to repair a missing newline.
+        // Another launch may have finished the line or rotated in the meantime.
+        const lock = await rotationLock(join(this.directory, '.main-log-rotation.sqlite'))
+        try {
+            await this.tryAppend(batch, true)
+        } finally {
+            lock.close()
+        }
+    }
+
+    private async tryAppend(batch: string, repair: boolean) {
         // A peer may have rotated since inspect, even to a file of the same
         // length. Check the actual tail and append on the same handle.
         const file = await open(this.current, 'a+', 0o600)
@@ -85,9 +97,13 @@ export class DiagnosticFiles {
             if (stat.size) {
                 const last = Buffer.alloc(1)
                 const { bytesRead } = await file.read(last, 0, 1, stat.size - 1)
-                if (bytesRead !== 1 || last[0] !== 10) batch = '\n' + batch
+                if (bytesRead !== 1 || last[0] !== 10) {
+                    if (!repair) return false
+                    batch = '\n' + batch
+                }
             }
             if (batch) await file.appendFile(batch)
+            return true
         } finally {
             await file.close()
         }
@@ -141,7 +157,7 @@ export class DiagnosticFiles {
                         if (size && size + Buffer.byteLength(batch) > FILE_LIMIT) {
                             // The backup will never receive our next batch. Finish
                             // a recoverable final record before readers switch files.
-                            await this.append('')
+                            await this.tryAppend('', true)
                             await rename(this.current, this.backup)
                         }
                     } finally {

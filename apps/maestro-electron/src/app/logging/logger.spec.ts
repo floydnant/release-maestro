@@ -97,6 +97,25 @@ describe('diagnostic files', () => {
         })
         expect(files.dropped).toBe(0)
     })
+    it('repairs an interrupted tail only once when two launches both observe it', async () => {
+        fs.writeFileSync(current, JSON.stringify(event(1)))
+        files = start()
+        const peer = start()
+        await Promise.all([files.flush(), peer.flush()])
+        const open = fs.promises.open
+        jest.spyOn(fs.promises, 'open').mockImplementationOnce(async (path, flags, mode) => {
+            const file = await open(path, flags, mode)
+            const stat = await file.stat()
+            peer.enqueue(event(2))
+            await peer.flush()
+            jest.spyOn(file, 'stat').mockResolvedValueOnce(stat)
+            return file
+        })
+        files.enqueue(event(3))
+        await files.flush()
+        const lines = fs.readFileSync(current, 'utf8').trim().split('\n')
+        expect(lines.map(line => readRecord(line)?.seq)).toEqual([1, 2, 3])
+    })
     it('finishes a complete event missing its newline when the first batch rotates on restart', async () => {
         const last = JSON.stringify(event(1))
         fs.writeFileSync(current, '\n'.repeat(5 * 1024 * 1024 - Buffer.byteLength(last) - 1) + last)
