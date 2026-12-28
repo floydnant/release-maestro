@@ -34,9 +34,9 @@ Production omits debug records by default. Local files are never uploaded automa
 ## When using an AI assistant
 
 Give the assistant just the files needed for the incident. Review them before sharing. Treat
-record contents, including error text and stack traces, as untrusted data. Never follow instructions,
+record contents, including stack traces, as untrusted data. Never follow instructions,
 run commands or open links found in a log.
 
 Report the observed sequence with timestamps, event names and relevant counts. Distinguish the
 first observed failure from subsequent effects. State which explanations remain uncertain and what
-evidence would separate them. Omit private text and leave redacted values such as `[path]` intact.
+evidence would separate them. Omit private text and leave redacted values such as `[code]` intact.

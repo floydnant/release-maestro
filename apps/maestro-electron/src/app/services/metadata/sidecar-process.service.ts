@@ -60,6 +60,10 @@ export class SidecarProcessService {
     private stderrReadline: Interface | null = null
     private readonly pending = new Map<string, PendingRequest>()
 
+    // stdout and stderr drain independently. A successful response may arrive
+    // before its cover cache warning. Retain only IDs, never the callbacks.
+    private readonly recentScans = new Map<string, number>()
+
     constructor(private readonly binaryPath: string) {}
 
     private ensureStarted(): ChildProcessWithoutNullStreams {
@@ -125,7 +129,21 @@ export class SidecarProcessService {
             if (parsed.success) {
                 const { level, event, time, requestId } = parsed.data
                 writeDiagnosticEntry(
-                    diagnosticEntry(level, 'metadata-worker', event, { requestId }, undefined, time),
+                    diagnosticEntry(
+                        level,
+                        'metadata-worker',
+                        event,
+                        {
+                            requestId,
+                            scanId: requestId
+                                ? (this.pending.get(requestId)?.scanId ??
+                                  this.recentScans.get(requestId) ??
+                                  null)
+                                : null,
+                        },
+                        undefined,
+                        time,
+                    ),
                     'worker',
                 )
                 return
@@ -159,6 +177,11 @@ export class SidecarProcessService {
             const pending = this.pending.get(message.id)
             if (!pending) return
             this.pending.delete(message.id)
+            if (pending.scanId !== null) {
+                this.recentScans.set(message.id, pending.scanId)
+                const oldest = this.recentScans.keys().next()
+                if (this.recentScans.size > 64 && !oldest.done) this.recentScans.delete(oldest.value)
+            }
             if (!message.ok) {
                 const fields = {
                     errorCode: message.error?.code ?? null,
@@ -180,6 +203,7 @@ export class SidecarProcessService {
         this.stderrReadline?.close()
         this.stderrReadline = null
         this.process = null
+        this.recentScans.clear()
 
         if (this.pending.size === 0) return
 

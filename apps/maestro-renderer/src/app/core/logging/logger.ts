@@ -5,8 +5,13 @@ import {
     rendererDiagnosticSchema,
 } from '@release-maestro/core'
 
-function write(entry: DiagnosticEntry): void {
-    console[entry.level](`[${entry.scope}] ${entry.event}`, entry.fields)
+function write(entry: DiagnosticEntry, error?: unknown): void {
+    // Keep clickable exceptions local to DevTools. Only the safe entry crosses IPC.
+    console[entry.level](
+        `[${entry.scope}] ${entry.event}`,
+        entry.fields,
+        ...(error === undefined ? [] : [error]),
+    )
     try {
         if (!window.maestro) return
         const parsed = rendererDiagnosticSchema.safeParse(entry)
@@ -25,6 +30,6 @@ export function createRendererLogger(scope: string) {
         warn: (event: string, fields?: DiagnosticFields) =>
             write(diagnosticEntry('warn', scope, event, fields)),
         error: (event: string, error: unknown, fields?: DiagnosticFields) =>
-            write(diagnosticEntry('error', scope, event, fields, error)),
+            write(diagnosticEntry('error', scope, event, fields, error), error),
     }
 }

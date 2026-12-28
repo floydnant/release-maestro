@@ -39,7 +39,10 @@ describe(WebAudioPlayer.name, () => {
     })
 
     it('tracks loading from playback events without treating stalled as waiting', () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation()
         player.playSource('https://example.com/preview.mp3')
+        audio.dispatchEvent(new Event('play'))
+        audio.dispatchEvent(new Event('waiting'))
         expect(player.isLoading()).toBe(true)
 
         audio.dispatchEvent(new Event('playing'))
@@ -48,7 +51,11 @@ describe(WebAudioPlayer.name, () => {
         audio.dispatchEvent(new Event('stalled'))
         expect(player.isLoading()).toBe(false)
 
+        expect(warn).not.toHaveBeenCalled()
         audio.dispatchEvent(new Event('waiting'))
+        audio.dispatchEvent(new Event('waiting'))
+        expect(warn).toHaveBeenCalledTimes(1)
+        expect(warn).toHaveBeenCalledWith('[audio-player] audio.interrupted', { playbackId: 1 })
         expect(player.isLoading()).toBe(true)
 
         player.pause()

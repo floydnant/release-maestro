@@ -16,7 +16,11 @@ export class WebAudioPlayer {
         this.audioElem.addEventListener('pause', () => this.isPlaying.set(false))
         this.audioElem.addEventListener('play', () => this.isPlaying.set(true))
         this.audioElem.addEventListener('playing', () => this.isLoading.set(false))
-        this.audioElem.addEventListener('waiting', () => this.isLoading.set(true))
+        this.audioElem.addEventListener('waiting', () => {
+            if (this.isPlaying() && !this.isLoading() && !this.audioElem.seeking && !this.audioElem.paused)
+                log.warn('audio.interrupted', { playbackId: this.playRequestId })
+            this.isLoading.set(true)
+        })
         this.audioElem.addEventListener('timeupdate', () => this.playerTime.set(this.audioElem.currentTime))
         this.audioElem.addEventListener('durationchange', () => this.updateDuration())
         this.audioElem.addEventListener('loadedmetadata', () => {
@@ -26,9 +30,6 @@ export class WebAudioPlayer {
         this.audioElem.addEventListener('ended', () => {
             this.pause()
             this.ended$.next()
-        })
-        this.audioElem.addEventListener('stalled', () => {
-            if (this.isPlaying()) log.warn('audio.interrupted', { playbackId: this.playRequestId })
         })
         this.audioElem.addEventListener('error', () => {
             this.isLoading.set(false)

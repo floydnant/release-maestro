@@ -158,3 +158,33 @@ it('reports cooperative scan cancellation without a failure warning', async () =
         service.stop()
     }
 })
+
+it('associates late cache diagnostics with the original successful scan', async () => {
+    const child = worker()
+    mockSpawn.mockReturnValueOnce(child)
+    const service = new SidecarProcessService('metadata-engine')
+    const { scanContext } = await import('../../logging/logger')
+    const report = jest.spyOn(console, 'error').mockImplementation()
+    try {
+        const { id, done } = scanContext.run(27, () => service.startRequest('read_files', {}))
+        child.stdout.write(JSON.stringify({ type: 'response', id, ok: true }) + '\n')
+        await done
+        scanContext.run(28, () =>
+            child.stderr.write(
+                JSON.stringify({
+                    level: 'error',
+                    time: 123,
+                    requestId: id,
+                    event: 'metadata.cover-art.cache-dir-failed',
+                }) + '\n',
+            ),
+        )
+        expect(report).toHaveBeenCalledWith('[worker:metadata-worker] metadata.cover-art.cache-dir-failed', {
+            requestId: id,
+            scanId: 27,
+        })
+    } finally {
+        report.mockRestore()
+        service.stop()
+    }
+})

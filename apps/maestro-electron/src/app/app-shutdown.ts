@@ -25,6 +25,7 @@ async function waitForCleanup(): Promise<void> {
     const deadline = new Promise<void>(resolve => {
         timer = setTimeout(() => {
             log.errorEvent('app.cleanup.timed-out', { timeoutMs: SHUTDOWN_TIMEOUT_MS, step })
+            void flushLogging()
             resolve()
         }, SHUTDOWN_TIMEOUT_MS)
     })

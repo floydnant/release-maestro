@@ -44,9 +44,10 @@ it('reports a bootstrap rejection once even if Angular forwarded it first', asyn
         expect(report).toHaveBeenCalledWith(
             '[bootstrap] renderer.bootstrap.failed',
             expect.objectContaining({ errorName: 'Error' }),
+            error,
         )
         handler.handleError(error)
-        expect(report).toHaveBeenLastCalledWith('[angular] angular.unhandled-error', expect.anything())
+        expect(report).toHaveBeenLastCalledWith('[angular] angular.unhandled-error', expect.anything(), error)
     } finally {
         jest.useRealTimers()
         report.mockRestore()
