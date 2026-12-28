@@ -82,7 +82,7 @@ handle(viewerRequests.prepareReport, async (event, selection) => {
         const report = await buildReport(
             selection,
             {
-                logs: { ...logs, advanced: latestSequence() !== cutoff },
+                logs: { ...logs, advanced: logs.advanced || latestSequence() !== cutoff },
                 traffic,
                 sessionId,
                 readme,

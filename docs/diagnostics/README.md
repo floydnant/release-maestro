@@ -16,8 +16,9 @@ overlapping it. A single import includes the same session's surrounding five min
 each side when available. It excludes other imports but can include concurrent activity.
 Hourly totals can extend outside the selection.
 Decisions have no independent timestamp. A time range includes them only for imports it covers
-in full. Session and all-history bounds describe
-available records. A missing session or event cannot prove that nothing happened.
+in full. A decision's `itemId` and `hydration` reflect the last known release and load result
+at preview time. Merges and retries after the selected range can change them.
+Session and all-history bounds describe available records. A missing session or event cannot prove that nothing happened.
 
 Within a session, match a `request` by `chainId`, `hop` and `retry`. Each has its own `id`.
 The times `startedAt` and `headersAt` show when it started and when headers arrived.

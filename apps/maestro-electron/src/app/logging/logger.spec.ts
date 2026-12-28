@@ -271,14 +271,14 @@ describe('diagnostic files', () => {
         fs.writeFileSync(current, line.repeat(Math.floor((5 * 1024 * 1024) / line.length)))
         files = start()
         await files.flush()
-        const lstat = fs.promises.lstat
-        jest.spyOn(fs.promises, 'lstat').mockImplementationOnce(async path => {
-            files.enqueue(event(3))
-            files.enqueue(event(4))
-            await files.flush()
-            return lstat(path)
+        const open = fs.promises.open
+        jest.spyOn(fs.promises, 'open').mockImplementationOnce(async (path, flags) => {
+            fs.renameSync(current, backup)
+            fs.writeFileSync(current, [event(3), event(4)].map(row => JSON.stringify(row) + '\n').join(''))
+            return open(path, flags)
         })
-        const { buffers, gap } = await files.snapshot()
+        const { buffers, gap, advanced } = await files.snapshot()
+        expect(advanced).toBe(true)
         expect(gap).toBe(false)
         expect(buffers[0]?.toString().startsWith(line)).toBe(true)
         expect(
@@ -291,6 +291,21 @@ describe('diagnostic files', () => {
         fs.unlinkSync(backup)
         fs.mkdirSync(backup)
         expect(await files.snapshot()).toMatchObject({ gap: true })
+    })
+    it('keeps the original byte bound and reports another launch appending during preview', async () => {
+        const first = JSON.stringify(event(1)) + '\n'
+        fs.writeFileSync(current, first)
+        files = start()
+        await files.flush()
+        const open = fs.promises.open
+        jest.spyOn(fs.promises, 'open').mockImplementationOnce(async (path, flags) => {
+            fs.appendFileSync(current, JSON.stringify(event(2)) + '\n')
+            return open(path, flags)
+        })
+        const { buffers, advanced, gap } = await files.snapshot()
+        expect(buffers[1]?.toString()).toBe(first)
+        expect(advanced).toBe(true)
+        expect(gap).toBe(false)
     })
     it('recovers valid history before a damaged oversized line', async () => {
         fs.writeFileSync(

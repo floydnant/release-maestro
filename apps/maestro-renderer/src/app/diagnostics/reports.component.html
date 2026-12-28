@@ -35,6 +35,12 @@
             @if (summary.selection.includeRequests) {
                 <p>Request detail was requested. Successful releases also receive linkable IDs.</p>
             }
+            @if (summary.decisions && summary.selection.scope.type === 'range') {
+                <p>
+                    Release decisions show the latest known item and load result at preview time. These can
+                    change after the selected range.
+                </p>
+            }
             @for (gap of summary.gaps; track gap) {
                 <p class="text-content-warning">{{ gap }}</p>
             }
