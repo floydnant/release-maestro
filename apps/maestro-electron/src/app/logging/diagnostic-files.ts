@@ -315,11 +315,7 @@ export class DiagnosticFiles {
                 read(this.current, before.current),
             ])
             const after = await this.pair()
-            if (
-                sameHistory(before, after) &&
-                sameFile(before.current, after.current) &&
-                after.current.size >= before.current.size
-            ) {
+            if (stillReadable(before, after)) {
                 const advanced = attempt > 0 || after.current.size > before.current.size
                 return { buffers, gap, advanced, dropped: this.lost }
             }
