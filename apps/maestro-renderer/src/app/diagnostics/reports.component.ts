@@ -142,7 +142,8 @@ export class ReportsComponent {
             if (focus && !this.destroy.destroyed)
                 afterNextRender(() => this.list()?.nativeElement.focus(), { injector: this.injector })
         } catch {
-            this.selected.set(null)
+            // A read failure doesn't invalidate the selection. Keep the
+            // Browse button in place for a keyboard retry.
             this.imports.set(null)
             this.message.set('Could not read history. Select One import to try again.')
         } finally {

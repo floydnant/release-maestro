@@ -255,6 +255,7 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
         const sessionId = 'cd08a93f-c86b-4d4a-9b1d-3d33237d2954'
         const now = Date.parse('2026-10-12T15:26:34Z')
         let first = true
+        let rejectBrowse = true
         let block = false
         Reflect.set(window, 'slowRead', () => {
             block = true
@@ -452,6 +453,10 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
             logDiagnostic: async () => undefined,
             copyEvent: async () => undefined,
             reportImports: async () => {
+                if (rejectBrowse) {
+                    rejectBrowse = false
+                    throw new Error('Try again')
+                }
                 if (block) {
                     await new Promise<void>(resolve => Reflect.set(window, 'finishRead', resolve))
                     block = false
@@ -579,7 +584,12 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await expect(page.getByRole('heading', { name: 'Create a support report' })).toBeFocused()
     await expect(page.getByRole('button', { name: 'One import' })).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByText(/Selected ·/)).toContainText('40687d20-ae63-4d23-8146-08fb1ca5924b')
-    await page.getByRole('button', { name: 'Browse imports' }).press('Enter')
+    const browse = page.getByRole('button', { name: 'Browse imports' })
+    await browse.press('Enter')
+    await expect(page.getByText(/Could not read history/)).toBeVisible()
+    await expect(browse).toBeFocused()
+    await expect(page.getByText(/Selected ·/)).toContainText('40687d20-ae63-4d23-8146-08fb1ca5924b')
+    await browse.press('Enter')
     await expect(page.getByRole('group', { name: 'Available imports' })).toBeFocused()
     await page.getByRole('button', { name: /Log only/ }).press('Enter')
     await expect(page.getByText(/Selected ·/)).toContainText('cebc66bd')
