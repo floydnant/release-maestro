@@ -77,11 +77,16 @@ export class FeedBackendService {
             log.warn('feed.release.missing-url', { itemId: item.id })
             return mapBandcampReleaseFeedItemToHydratedFeedItem(item, null, null)
         }
+        const itemId = this.feedBackendRepository.currentItemId(item.id)
+        const complete = this.journal?.hydrating(itemId)
         const tralbum = await requestContext
-            .run({ itemId: item.id }, () => this.bandcampApiService.scrapeTralbumInfo(tralbumUrl))
+            .run({ itemId }, async () => this.bandcampApiService.scrapeTralbumInfo(tralbumUrl))
             .catch((error: unknown) => toHydrationError(tralbumUrl, error))
-        this.journal?.hydration(
-            item.id,
+            .catch((error: unknown) => {
+                complete?.(undefined)
+                throw error
+            })
+        complete?.(
             tralbum instanceof BandcampApiRateLimitedException
                 ? 'rate limited'
                 : tralbum instanceof Error
@@ -90,7 +95,7 @@ export class FeedBackendService {
         )
         if (tralbum instanceof Error) {
             const fields = {
-                itemId: item.id,
+                itemId,
                 ...lookupFailure(tralbum),
                 urlId: releaseUrlId(tralbumUrl) ?? null,
             }

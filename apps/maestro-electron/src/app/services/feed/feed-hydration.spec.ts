@@ -10,11 +10,15 @@ import {
 } from '../bandcamp/bandcamp-api.exceptions'
 import { EmailBackendRepository } from '../email/email.backend.repository'
 import { SettingsBackendService } from '../settings.backend.service'
+import { BandcampRequestGate } from '../bandcamp/bandcamp-request-gate'
+import { BandcampRequestJournal } from '../bandcamp/bandcamp-request-journal'
+import { requestContext } from '../bandcamp/import-measurements'
 import { FeedBackendRepository } from './feed.backend.repository'
 import { FeedBackendService } from './feed.backend.service'
 
 describe('feed hydration playable-track filter', () => {
     let database: ReturnType<typeof createMigratedTestDatabase>
+    let journal: BandcampRequestJournal
     let repository: FeedBackendRepository
     let settings: SettingsBackendService
     let service: FeedBackendService
@@ -25,7 +29,8 @@ describe('feed hydration playable-track filter', () => {
 
     beforeEach(() => {
         database = createMigratedTestDatabase()
-        repository = new FeedBackendRepository(database.client)
+        journal = new BandcampRequestJournal()
+        repository = new FeedBackendRepository(database.client, resolve => journal.merged(resolve))
         settings = new SettingsBackendService(new InMemoryStore<AppSettings>())
         scrape.mockReset().mockResolvedValue(scrapedRelease([]))
         service = new FeedBackendService(
@@ -36,6 +41,7 @@ describe('feed hydration playable-track filter', () => {
             }),
             repository,
             settings,
+            journal,
         )
     })
 
@@ -136,6 +142,59 @@ describe('feed hydration playable-track filter', () => {
         jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 60 * 1000)
         expect((await service.loadFeed(0, 5)).map(item => item.id)).toEqual(['preorder'])
     })
+
+    it.each([true, false])(
+        'links open-card retries to the album and ignores stale track responses (single first: %s)',
+        async singleFirst => {
+            const single = bandcampFeedItem('single', new Date(singleFirst ? 1000 : 3000))
+            const album = bandcampFeedItem('album', new Date(2000))
+            const url = 'https://test.bandcamp.com/track/single'
+            single.dedupeIdentifier = url
+            single.data = { tralbumType: 'track', tralbumUrl: url }
+            if (single.source.type !== 'EMAIL.BANDCAMP_NEW_RELEASE') throw new Error('Expected single')
+            single.source.releaseUrl = url
+            const gate = new BandcampRequestGate()
+            const decisions = async () => (await journal.view(gate.state, null)).data?.decisions
+            const prior = journal.begin(crypto.randomUUID(), 'manual', jest.fn())
+            for (const item of [single, album]) {
+                prior.notification(
+                    [item.data.tralbumUrl],
+                    [],
+                    () => undefined,
+                    () => false,
+                )
+                await repository.ingestFeedItems([item], undefined, (id, urls) => prior.committed(id, urls))
+            }
+            journal.complete(prior)
+            scrape.mockRejectedValueOnce(new Error('offline'))
+            await service.reloadFeedItems([single.id, album.id])
+            expect(await decisions()).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({ itemId: single.id, hydration: 'failed' }),
+                    expect.objectContaining({ itemId: album.id, hydration: 'loaded' }),
+                ]),
+            )
+            const retained = singleFirst ? single.id : album.id
+            scrape.mockImplementationOnce(async () => {
+                await repository.ingestFeedItems([
+                    { ...album, id: 'purchase', purchases: [{ tralbumUrl: url, title: null, fans: [] }] },
+                ])
+                throw new Error('late track error')
+            })
+            await service.reloadFeedItems([single.id])
+            const merged = await decisions()
+            expect(merged?.map(row => row.itemId)).toEqual([retained, retained])
+            expect(merged?.filter(row => row.hydration).map(row => row.hydration)).toEqual(['loaded'])
+            const requested = singleFirst ? album.id : single.id
+            scrape.mockImplementationOnce(async url => {
+                expect(requestContext.getStore()?.itemId).toBe(retained)
+                expect(url).toBe(album.data.tralbumUrl)
+                return scrapedRelease([])
+            })
+            expect(await service.reloadFeedItems([requested])).toMatchObject([{ id: requested, error: null }])
+            expect((await decisions())?.map(row => row.hydration)).toEqual(['loaded', 'loaded'])
+        },
+    )
 
     it('hydrates a playable parent album after retaining an unplayable track’s ID', async () => {
         const trackUrl = 'https://test.bandcamp.com/track/unavailable'

@@ -18,7 +18,7 @@ describe(BandcampRequestJournal.name, () => {
             journal.cooldown('feed')
             for (const id of ['one', 'one', 'two']) {
                 journal.admitted('feed', false)
-                journal.hydration(id, 'rate limited')
+                journal.hydrating(id)('rate limited')
             }
         }
         expect(await journal.history.read()).toMatchObject([

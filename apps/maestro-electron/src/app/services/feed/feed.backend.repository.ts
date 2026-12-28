@@ -24,6 +24,8 @@ import {
 // at the same item ID belongs to a different card.
 type MergedItem = { id: string; previousEmailId: string; previousDate: Date; retainedEmailId: string }
 
+type MergedReleases = Map<string, { before: string; after: string }>
+
 type Transaction = Parameters<Parameters<DatabaseClient['db']['transaction']>[0]>[0]
 
 /**
@@ -80,8 +82,13 @@ export class FeedBackendRepository {
 
     constructor(
         private db: DatabaseClient,
-        private readonly onMerged?: (resolve: (id: string) => string) => void,
+        private readonly onMerged?: (resolve: (id: string) => { id: string; changed: boolean }) => void,
     ) {}
+
+    /** The renderer keeps the requested ID for in-place retries. Traffic belongs to the stored card. */
+    currentItemId(id: string) {
+        return this.resolveItem(id).id
+    }
 
     private resolveItem(id: string, emailId?: string) {
         let alias = this.mergedItemIds.get(id)
@@ -119,12 +126,20 @@ export class FeedBackendRepository {
         const saved: { id: string; urls: string[] }[] = []
         const fresh: string[] = []
         const aliases = new Map<string, MergedItem>()
+        const mergedReleases: MergedReleases = new Map()
         this.db.db.transaction(tx => {
             const itemsWithoutUrls = (this.legacyItemsByUrl ??= this.itemsWithoutUrls(tx))
             for (const incoming of feedItemsToIngest) {
                 const urls = releaseUrlsOf(incoming)
                 const legacyIds = urls.flatMap(url => itemsWithoutUrls.get(url) ?? [])
-                const { id, isNew } = this.saveFeedItem(tx, incoming, urls, legacyIds, aliases)
+                const { id, isNew } = this.saveFeedItem(
+                    tx,
+                    incoming,
+                    urls,
+                    legacyIds,
+                    aliases,
+                    mergedReleases,
+                )
                 if (committed) saved.push({ id, urls })
                 if (isNew) fresh.push(id)
                 // URLs the item already owns are kept as they are.
@@ -150,7 +165,14 @@ export class FeedBackendRepository {
             newReleases.delete(id)
             this.mergedItemIds.set(id, alias)
         }
-        if (aliases.size) this.onMerged?.(id => this.resolveItem(id).id)
+        if (mergedReleases.size)
+            this.onMerged?.(id => {
+                const original = mergedReleases.get(id)
+                if (!original) return { id, changed: false }
+                const retained = this.currentItemId(id)
+                const final = mergedReleases.get(retained)?.after ?? original.after
+                return { id: retained, changed: original.before !== final }
+            })
         for (const row of saved) committed?.(this.resolveItem(row.id).id, row.urls)
         return newReleases.size
     }
@@ -190,6 +212,7 @@ export class FeedBackendRepository {
         urls: string[],
         legacyIds: string[],
         aliases: Map<string, MergedItem>,
+        mergedReleases: MergedReleases,
     ): { id: string; isNew: boolean } {
         const [retained, ...absorbed] = tx
             .select()
@@ -261,6 +284,15 @@ export class FeedBackendRepository {
             }
         }
         const release = releaseAfterMerge([retained, ...absorbed], incoming)
+        // The oldest ID survives even when it belonged to a track. A hydration
+        // belongs to the release loaded, independently of which ID survives.
+        if (absorbed.length || retained.data.tralbumUrl !== release.data.tralbumUrl) {
+            const after = normalizeUrl(release.data.tralbumUrl)
+            for (const item of [retained, ...absorbed]) {
+                const before = mergedReleases.get(item.id)?.before ?? normalizeUrl(item.data.tralbumUrl)
+                mergedReleases.set(item.id, { before, after })
+            }
+        }
         const displayed = resurfacedBy ?? retained
         // Another notification can resolve the same custom link. Refresh just the link, keeping
         // the displayed email's identity and metadata.

@@ -155,26 +155,41 @@ export class BandcampRequestJournal {
             run.wait(entry.lookup)
         }
     }
-    /** A later import can replace a track card with the album. Resolve the
-     * bounded decisions once after commit, keeping earlier attempts historical. */
-    merged(resolve: (id: string) => string) {
+    private readonly loading = new Set<{ id: string; changed: boolean }>()
+    /** Follow album loads across a merge. A late track response must not
+     * overwrite the album's status, even if the track ID survived. */
+    hydrating(id: string) {
+        const target = { id, changed: false }
+        this.loading.add(target)
+        return (result: ReleaseDecision['hydration']) => {
+            this.loading.delete(target)
+            if (result) this.hydration(target.id, result, !target.changed)
+        }
+    }
+    merged(resolve: (id: string) => { id: string; changed: boolean }) {
+        for (const target of this.loading) {
+            const retained = resolve(target.id)
+            target.id = retained.id
+            target.changed ||= retained.changed
+        }
         for (const decision of this.decisions) {
             if (!decision.itemId) continue
             const retained = resolve(decision.itemId)
-            if (retained !== decision.itemId) {
-                decision.itemId = retained
-                delete decision.hydration
+            if (retained.changed || retained.id !== decision.itemId) {
+                decision.itemId = retained.id
+                if (retained.changed) delete decision.hydration
                 this.changes++
             }
         }
     }
-    hydration(itemId: string, result: ReleaseDecision['hydration']) {
+    private hydration(itemId: string, result: ReleaseDecision['hydration'], current: boolean) {
         if (result === 'rate limited' && !this.affected.has(itemId)) {
             if (this.affected.size < RECENT_ENTRIES) {
                 this.affected.add(itemId)
                 this.history.increment('feed', 'affected')
             } else this.history.gap = true
         }
+        if (!current) return
         for (const decision of this.decisions) {
             if (decision.itemId === itemId) {
                 decision.hydration = result

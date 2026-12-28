@@ -271,7 +271,7 @@ describe('FeedBackendRepository album purchases', () => {
                 )
                 await repository.ingestFeedItems([single], pass, (id, urls) => prior.committed(id, urls))
                 journal.complete(prior)
-                journal.hydration(single.id, 'failed')
+                journal.hydrating(single.id)('failed')
                 const before = await journal.view(gate.state, null)
                 expect(before.data?.decisions).toMatchObject([{ itemId: single.id, hydration: 'failed' }])
                 const purchase = {
@@ -285,7 +285,7 @@ describe('FeedBackendRepository album purchases', () => {
                 const merged = await journal.view(gate.state, before.revision)
                 expect(merged.data?.decisions).toMatchObject([{ itemId: album.id }])
                 expect(merged.data?.decisions[0]?.hydration).toBeUndefined()
-                journal.hydration(album.id, 'loaded')
+                journal.hydrating(album.id)('loaded')
                 const later = await journal.view(gate.state, merged.revision)
                 expect(later.data?.decisions).toMatchObject([
                     { importId: prior.importId, itemId: album.id, hydration: 'loaded' },
