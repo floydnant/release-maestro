@@ -47,6 +47,7 @@ export class DiagnosticFiles {
     private active?: Promise<void>
     private lost = 0
     private prepared = false
+    private expectedEnd = 0
     private readonly ready: Promise<void>
 
     constructor(
@@ -72,17 +73,22 @@ export class DiagnosticFiles {
         await mkdir(this.directory, { recursive: true, mode: 0o700 })
         await inspect(this.backup)
         const size = await inspect(this.current)
-        if (size) {
-            const file = await open(this.current, 'r')
-            try {
-                const last = Buffer.alloc(1)
-                await file.read(last, 0, 1, size - 1)
-                if (last[0] !== 10) await appendFile(this.current, '\n')
-            } finally {
-                await file.close()
-            }
-        }
+        if (size && (await this.needsDelimiter(size))) {
+            await appendFile(this.current, '\n')
+            this.expectedEnd = size + 1
+        } else this.expectedEnd = size
         this.prepared = true
+    }
+
+    private async needsDelimiter(size: number) {
+        const file = await open(this.current, 'r')
+        try {
+            const last = Buffer.alloc(1)
+            const { bytesRead } = await file.read(last, 0, 1, size - 1)
+            return bytesRead === 1 && last[0] !== 10
+        } finally {
+            await file.close()
+        }
     }
 
     private noteLoss(count: number) {
@@ -124,19 +130,25 @@ export class DiagnosticFiles {
             if (lost) batch += JSON.stringify(this.lossRecord(lost)) + '\n'
             try {
                 if (!this.prepared) await this.prepare()
-                const size = await inspect(this.current)
+                let size = await inspect(this.current)
                 if (size && size + Buffer.byteLength(batch) > FILE_LIMIT) {
                     const lock = await rotationLock(join(this.directory, '.main-log-rotation.sqlite'))
                     try {
                         // A peer may have rotated since our first inspection.
-                        const latest = await inspect(this.current)
-                        if (latest && latest + Buffer.byteLength(batch) > FILE_LIMIT)
+                        size = await inspect(this.current)
+                        if (size && size + Buffer.byteLength(batch) > FILE_LIMIT) {
                             await rename(this.current, this.backup)
+                            size = 0
+                        }
                     } finally {
                         lock.close()
                     }
                 }
-                await appendFile(this.current, batch, { mode: 0o600 })
+                // A peer can leave a torn line even after our startup repair. Check
+                // one byte on unexpected growth, never on a normal local append.
+                const separate = size && size !== this.expectedEnd && (await this.needsDelimiter(size))
+                await appendFile(this.current, separate ? '\n' + batch : batch, { mode: 0o600 })
+                this.expectedEnd = size + Buffer.byteLength(batch) + (separate ? 1 : 0)
             } catch {
                 this.prepared = false
                 this.noteLoss(lost + batch.split('\n').length - 1 - (lost ? 1 : 0))
