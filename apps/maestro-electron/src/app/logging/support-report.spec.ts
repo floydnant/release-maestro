@@ -176,6 +176,36 @@ describe('local report', () => {
         expect(preview.manifest.imports).toBe(0)
         expect(preview.manifest.gaps.join(' ')).toContain('no matching import summary')
     })
+    it('keeps surviving decisions after summary expiry except in time ranges', async () => {
+        const data = records()
+        if (!data.traffic.data) throw new Error('Expected detail')
+        data.traffic.data.history = []
+        data.traffic.data.decisions.push({ ...data.traffic.data.decisions[0]!, importId: other })
+        for (const scope of [
+            { type: 'all' },
+            { type: 'session' },
+            { type: 'import', importId },
+            { type: 'range', from: start, until: start + 1 },
+        ] as const) {
+            const { pages, preview } = await make(scope, data, true)
+            expect(
+                rows(pages)
+                    .filter(row => row.kind === 'decision')
+                    .map(row => row.importId),
+            ).toEqual(scope.type === 'range' ? [] : scope.type === 'import' ? [importId] : [importId, other])
+            expect(preview.manifest.gaps.join(' ')).toMatch(/decisions.*summary/)
+        }
+    })
+    it('separates vocabulary exclusions from missing log sequence numbers', async () => {
+        const data = records()
+        data.logs.buffers = [
+            buffer(event(1, start), { ...event(2, start), event: 'other.event' }, event(3, start)),
+        ]
+        const { preview } = await make({ type: 'session' }, data)
+        expect(preview.manifest.events).toBe(2)
+        expect(preview.manifest.gaps.join(' ')).toContain('vocabulary')
+        expect(preview.manifest.gaps.join(' ')).not.toContain('sequences')
+    })
     it('marks a restart with only a summary and unavailable request detail', async () => {
         const data = records()
         data.logs.buffers = []

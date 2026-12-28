@@ -17,8 +17,8 @@
             </strong>
             @if (summary.from !== null && summary.until !== null) {
                 <p>
-                    {{ summary.from | date: 'medium' }} to {{ summary.until | date: 'medium' }} (local time,
-                    end exclusive)
+                    {{ summary.from | date: 'MMM d, y, HH:mm:ss.SSS' }} to
+                    {{ summary.until | date: 'MMM d, y, HH:mm:ss.SSS' }} (local time, end exclusive)
                 </p>
             } @else {
                 <p>No time coverage available.</p>
@@ -157,8 +157,13 @@
                                     [disabled]="!!busy()"
                                     (click)="selected.set(job)"
                                 >
-                                    <strong>{{ job.start | date: 'medium' }}</strong> {{ job.mode }} ·
-                                    {{ job.trigger }} · {{ job.outcome }} · {{ job.exported }} emails ·
+                                    <strong>{{ job.start | date: 'medium' }}</strong>
+                                    @if (job.summary; as summary) {
+                                        {{ summary.mode }} · {{ summary.trigger }} · {{ summary.outcome }} ·
+                                        {{ summary.exported }} emails ·
+                                    } @else {
+                                        Log only · earliest loaded event ·
+                                    }
                                     {{ job.importId.slice(0, 8) }}
                                 </button>
                             } @empty {

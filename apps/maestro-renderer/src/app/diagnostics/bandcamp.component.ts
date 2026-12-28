@@ -42,6 +42,7 @@ import { IconComponent } from '../shared/components/icon/icon.component'
 import { GateComponent } from './gate.component'
 import { MetricGroupComponent } from './metric-group.component'
 import { RequestRowComponent } from './request-row.component'
+import { readTraffic } from './viewer-state'
 import { ImportSummaryComponent } from './import-summary.component'
 import { TrafficChartComponent } from './traffic-chart.component'
 
@@ -68,7 +69,7 @@ export function mergeTraffic(last: BandcampView, current: BandcampView): Bandcam
 type Target = { id: string } | null
 function observe(api: ViewerApi, targets: Observable<Target>) {
     const read = async (requested: Target, revision: number | null) => ({
-        page: await api.traffic(revision).catch(() => null),
+        page: await readTraffic(api, revision).catch(() => null),
         requested,
     })
     // Start after Angular binds the initial target. A new navigation wakes the

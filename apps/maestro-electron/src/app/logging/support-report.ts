@@ -98,16 +98,16 @@ export async function buildReport(
             const empty = end === start
             start = end + 1
             if (empty) continue
-            if (row && !exportableEvent(row)) {
-                gaps.add('Skipped events outside the report vocabulary.')
-                continue
-            }
             if (!row) {
                 gaps.add(invalid)
                 continue
             }
             if (row.seq !== (previous.get(row.sessionId) ?? 0) + 1) missingSequence.add(row.sessionId)
             previous.set(row.sessionId, row.seq)
+            if (!exportableEvent(row)) {
+                gaps.add('Skipped events outside the report vocabulary.')
+                continue
+            }
             retainedSessions.add(row.sessionId)
             if (typeof row.fields.importId === 'string')
                 retainedLogs.add(row.sessionId + ':' + row.fields.importId)
@@ -251,7 +251,19 @@ export async function buildReport(
                 gaps.add(invalid)
                 continue
             }
-            if (!decisionImports.has(row.data.importId)) continue
+            // Decisions have no timestamp. A range needs a fully covered
+            // summary, but a session can outlive its 30-day summaries.
+            if (scope.type === 'import' && row.data.importId !== scope.importId) continue
+            if (!decisionImports.has(row.data.importId)) {
+                if (!retainedImports.has(sessionId + ':' + row.data.importId)) {
+                    gaps.add(
+                        scope.type === 'range'
+                            ? 'Omitted undated decisions without a retained import summary.'
+                            : 'Some release decisions have no retained summary or time bounds.',
+                    )
+                }
+                if (scope.type === 'range') continue
+            }
             add({
                 v: 1,
                 kind: 'decision',

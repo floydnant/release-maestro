@@ -61,7 +61,7 @@
             />
         }
         @case ('Reports') {
-            <app-reports [target]="reportTarget()" />
+            <app-reports [entries]="state().rows" [target]="reportTarget()" />
         }
         @case ('Logs') {
             <app-diagnostic-table

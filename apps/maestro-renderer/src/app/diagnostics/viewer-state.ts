@@ -18,6 +18,23 @@ import {
     take,
 } from 'rxjs'
 
+// Main permits one traffic read. A section change can destroy a poll
+// while its IPC call is still running. Share full reads or wait out a delta.
+let pending: { full: boolean; page: ReturnType<ViewerApi['traffic']> } | undefined
+export async function readTraffic(api: ViewerApi, revision: number | null): ReturnType<ViewerApi['traffic']> {
+    while (pending) {
+        if (pending.full) return pending.page
+        await pending.page.catch(() => undefined)
+    }
+    const page = api.traffic(revision)
+    pending = { full: revision === null, page }
+    try {
+        return await page
+    } finally {
+        pending = undefined
+    }
+}
+
 export function operation(record: DiagnosticRecord) {
     const { importId, scanId, requestId, playbackId } = record.fields
     if (importId) return String(importId)

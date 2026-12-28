@@ -253,6 +253,11 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
         const sessionId = 'cd08a93f-c86b-4d4a-9b1d-3d33237d2954'
         const now = Date.parse('2026-10-12T15:26:34Z')
         let first = true
+        let block = false
+        let reading = false
+        Reflect.set(window, 'slowRead', () => {
+            block = true
+        })
         let single = false
         Reflect.set(window, 'resumeTraffic', () => {
             single = false
@@ -309,12 +314,22 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
                             scope: 'bandcamp',
                             event: 'bandcamp.http.rate-limited',
                             level: 'warn' as const,
-                            fields: { chainId, importId },
+                            fields: {
+                                chainId,
+                                importId: chainId === 1 ? importId : 'cebc66bd-3f2a-4710-a15f-78378d07d25e',
+                            },
                         }))
                         .slice(cursor?.offset ?? 0),
                 }
             },
             traffic: async () => {
+                if (reading) throw new Error('Concurrent traffic read')
+                if (block) {
+                    reading = true
+                    await new Promise<void>(resolve => Reflect.set(window, 'finishRead', resolve))
+                    block = false
+                    reading = false
+                }
                 if (single && first) throw new Error('Second traffic read')
                 if (single) first = true
                 else if (first) {
@@ -553,6 +568,8 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await expect(page.getByText(/Selected ·/)).toContainText('40687d20-ae63-4d23-8146-08fb1ca5924b')
     await page.getByRole('button', { name: 'Browse imports' }).press('Enter')
     await expect(page.getByRole('group', { name: 'Available imports' })).toBeFocused()
+    await page.getByRole('button', { name: /Log only/ }).press('Enter')
+    await expect(page.getByText(/Selected ·/)).toContainText('cebc66bd')
     await page.getByRole('button', { name: 'Time range' }).press('Enter')
     const prepare = page.getByRole('button', { name: 'Preview report' })
     await expect(prepare).toBeDisabled()
@@ -564,4 +581,10 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await prepare.press('Enter')
     await expect(page.getByText(/Could not prepare/)).toBeVisible()
     await expect(prepare).toBeFocused()
+    await page.evaluate(() => Reflect.get(window, 'slowRead')())
+    await page.getByRole('button', { name: 'One import' }).click()
+    await expect(page.getByText('Reading import history…')).toBeVisible()
+    await page.getByRole('button', { name: 'Bandcamp', exact: true }).click()
+    await page.evaluate(() => Reflect.get(window, 'finishRead')())
+    await expect(page.getByText('2 admissions · 112 local limit')).toBeVisible()
 })

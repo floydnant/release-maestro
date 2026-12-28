@@ -14,7 +14,14 @@ import {
     Injector,
     DestroyRef,
 } from '@angular/core'
-import type { ImportSummary, ReportSelection, ReportPreview, SaveOutcome } from '@release-maestro/core'
+import { readTraffic } from './viewer-state'
+import type {
+    DiagnosticRecord,
+    ImportSummary,
+    ReportSelection,
+    ReportPreview,
+    SaveOutcome,
+} from '@release-maestro/core'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { HlmInput } from '@spartan-ng/helm/input'
 import { HlmTextarea } from '@spartan-ng/helm/textarea'
@@ -25,10 +32,11 @@ const choices = {
     range: 'Time range',
     all: 'All available',
 }
+type ImportChoice = Pick<ImportSummary, 'start' | 'importId'> & { summary?: ImportSummary }
 type Choice = ReportSelection['scope']['type']
 const outcomes: Record<SaveOutcome, string> = {
     saved: 'Report saved locally.',
-    cancelled: 'Save cancelled. Your preview is unchanged.',
+    cancelled: 'Save cancelled.',
     unavailable: 'This preview has expired. Return to the selection to prepare a new one.',
     failed: 'Could not save. Choose a writable .jsonl file on a private local drive outside app folders.',
 }
@@ -61,12 +69,13 @@ export class ReportSave {
     host: { class: 'min-h-0 flex-1 overflow-y-auto' },
 })
 export class ReportsComponent {
+    readonly entries = input.required<DiagnosticRecord[]>()
     readonly target = input.required<ImportSummary | null>()
     readonly choices = choices
     readonly types: Choice[] = ['session', 'import', 'range', 'all']
     readonly type = linkedSignal<Choice>(() => (this.target() ? 'import' : 'session'))
-    readonly selected = linkedSignal(() => this.target())
-    readonly imports = signal<ImportSummary[] | null>(null)
+    readonly selected = linkedSignal<ImportChoice | null>(() => this.target())
+    readonly imports = signal<ImportChoice[] | null>(null)
     readonly offset = signal(0)
     readonly from = signal('')
     readonly until = signal('')
@@ -125,10 +134,19 @@ export class ReportsComponent {
         if (type !== 'import' || !this.api) return
         this.busy.set('Reading import history…')
         try {
-            const view = await this.api.traffic(null)
-            const history =
-                view.data?.history.filter((r): r is ImportSummary => r.kind === 'import').reverse() ?? []
-            if (view.active) history.unshift(view.active)
+            const view = await readTraffic(this.api, null)
+            const choices = new Map<string, ImportChoice>()
+            // An event may have reached disk before the history snapshot on a crash.
+            for (const row of this.entries()) {
+                const id = row.fields['importId']
+                if (typeof id === 'string' && row.time < (choices.get(id)?.start ?? Infinity))
+                    choices.set(id, { importId: id, start: row.time })
+            }
+            for (const row of [...(view.data?.history ?? []), view.active]) {
+                if (row?.kind === 'import')
+                    choices.set(row.importId, { start: row.start, importId: row.importId, summary: row })
+            }
+            const history = [...choices.values()].sort((a, b) => b.start - a.start)
             this.offset.set(0)
             const selected = this.selected()
             if (selected) this.selected.set(history.find(row => row.importId === selected.importId) ?? null)
@@ -203,6 +221,12 @@ export class ReportsComponent {
         this.saving = false
         this.busy.set('')
         if (this.destroy.destroyed) this.discard(report)
-        else afterNextRender(() => this.saveButton()?.nativeElement.focus(), { injector: this.injector })
+        else
+            afterNextRender(
+                () => {
+                    if (document.activeElement === document.body) this.saveButton()?.nativeElement.focus()
+                },
+                { injector: this.injector },
+            )
     }
 }
