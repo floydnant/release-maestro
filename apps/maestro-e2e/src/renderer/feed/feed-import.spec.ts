@@ -177,6 +177,24 @@ test.describe('manual import', () => {
             page.getByRole('banner', { includeHidden: true }).getByText('Importing emails 2/5'),
         ).toBeVisible()
 
+        const importId = '40687d20-ae63-4d23-8146-08fb1ca5924b'
+        await controller.emit('email-import-delay', {
+            importId,
+            phase: 'capacity',
+            until: Date.now() + 60000,
+        })
+        await expect(page.getByText(/Waiting for app capacity · [0-9]+s/)).toHaveCount(2)
+        await controller.emit('email-import-delay', { importId, phase: 'network' })
+        const detail = settingsPage.getByRole('button', {
+            name: 'Waiting for a response · Open import in Diagnostics',
+        })
+        await detail.click()
+        await expect
+            .poll(async () => JSON.stringify(await controller.calls('diagnostics:import')))
+            .toContain(importId)
+        await controller.emit('email-import-delay', null)
+        await expect(detail).toHaveCount(0)
+
         const cancel = settingsPage.getByRole('button', { name: 'Cancel import' })
         await cancel.focus()
         await cancel.press('Enter')

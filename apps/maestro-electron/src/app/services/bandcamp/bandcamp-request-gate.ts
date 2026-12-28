@@ -1,4 +1,5 @@
-export type BandcampRequestPurpose = 'import' | 'feed' | 'preview'
+import type { GateView, TrafficPurpose } from '@release-maestro/core'
+export type BandcampRequestPurpose = TrafficPurpose
 
 // bandcamp-fetch 3.2.1 uses 200ms between operation starts and five concurrent operations.
 // Keep one fewer background slot; feed requests retain separate capacity instead of waiting on bodies.
@@ -61,9 +62,29 @@ export class BandcampRequestGate {
     private requestStarts: number[] = []
     private windowLimit = INITIAL_WINDOW_LIMIT
 
-    get state() {
+    private serverUntil = 0
+    private backoffMs = 0
+    private observer?: () => void
+    observe(listener: () => void) {
+        this.observer = listener
+    }
+    get epoch() {
+        return this.rateLimitEpoch
+    }
+    get cooldownUntil() {
+        return this.cooldown
+    }
+    get state(): GateView {
         const now = Date.now()
+        const queuedByPurpose = { feed: 0, preview: 0, import: 0 }
+        for (const entry of this.waiting) queuedByPurpose[entry.purpose]++
+        const starts = this.startsInWindow(now)
         return {
+            serverUntil: this.serverUntil,
+            backoffMs: this.backoffMs,
+            queuedByPurpose,
+            readyAt: this.backgroundReadyAt(starts),
+            quietUntil: this.quietUntil,
             cooldownUntil: this.cooldown,
             epoch: this.rateLimitEpoch,
             backgroundIntervalMs: this.backgroundInterval,
@@ -73,7 +94,7 @@ export class BandcampRequestGate {
             activeBackground: this.activeBackground,
             queued: this.waiting.length,
             budgetReadyAt: Math.max(0, this.budgetFinishAt - REQUEST_BURST_TOLERANCE_MS),
-            windowStarts: this.startsInWindow(now).length,
+            windowStarts: starts.length,
             windowLimit: this.windowLimit,
         }
     }
@@ -111,6 +132,7 @@ export class BandcampRequestGate {
 
     rateLimited(retryAfterMs: number | null, requestEpoch: number): number {
         const now = Date.now()
+        if (retryAfterMs !== null) this.serverUntil = Math.max(this.serverUntil, now + retryAfterMs)
         // A burst counts as one attempt. Late responses cannot suppress the next attempt's backoff.
         if (this.rateLimitEpoch === requestEpoch) {
             // Reduce the ceiling once per rejection streak. Further rejections may be the same
@@ -128,6 +150,7 @@ export class BandcampRequestGate {
                 RATE_LIMIT_BACKOFF_MS * 2 ** (this.consecutiveRateLimits - 1),
                 MAX_RATE_LIMIT_BACKOFF_MS,
             )
+            this.backoffMs = backoff
             // Retry-After is a minimum wait, not a guarantee that the next attempt will succeed.
             this.cooldown = Math.max(this.cooldown, now + Math.max(retryAfterMs ?? 0, backoff))
         } else if (retryAfterMs !== null) {
@@ -178,6 +201,7 @@ export class BandcampRequestGate {
         if (this.cooldown > now) this.refuseDuringCooldown()
         else this.admitFeed(now)
         this.admitBackground(now)
+        this.observer?.()
     }
 
     /** Feed and preview requests fail fast during a cooldown; only imports wait it out. */
@@ -243,9 +267,9 @@ export class BandcampRequestGate {
     }
 
     /** The earliest time the next background request may start. */
-    private backgroundReadyAt(): number {
+    private backgroundReadyAt(starts = this.requestStarts): number {
         // Feed may exceed the window limit. Wait for enough starts, not just the oldest, to expire.
-        const windowStart = this.requestStarts.at(-this.windowLimit)
+        const windowStart = starts.at(-this.windowLimit)
         return Math.max(
             // Spacing between background starts.
             this.nextBackgroundAt,

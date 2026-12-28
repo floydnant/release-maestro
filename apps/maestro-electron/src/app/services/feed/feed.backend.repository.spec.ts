@@ -202,7 +202,8 @@ describe('FeedBackendRepository album purchases', () => {
             }
             const firstSingleUrl = 'https://test.bandcamp.com/track/first-single'
             const first = announcement('single', firstSingleUrl, new Date('2026-10-01'))
-            await repository.ingestFeedItems([first])
+            const pass = new Set<string>()
+            await repository.ingestFeedItems([first], pass)
             await repository.markFeedItemViewed(viewOf(first, true))
 
             // The import re-reads recent emails, so the same announcement arrives again.
@@ -211,7 +212,12 @@ describe('FeedBackendRepository album purchases', () => {
                 { id: 'single', lastViewedAt: expect.any(Date), isSnoozed: true },
             ])
 
-            await repository.ingestFeedItems([announcement('next', releaseUrl, new Date('2026-10-15'))])
+            expect(
+                await repository.ingestFeedItems(
+                    [announcement('next', releaseUrl, new Date('2026-10-15'))],
+                    pass,
+                ),
+            ).toBe(1)
             // Leaving the old card in an open window must not dismiss the new email or snooze it.
             await repository.markFeedItemViewed(viewOf(first, true))
             expect(database.db.select().from(feedItemHistoryEntriesTable).all()).toHaveLength(1)
@@ -229,6 +235,41 @@ describe('FeedBackendRepository album purchases', () => {
             database.sqlite.close()
         }
     })
+
+    it.each([
+        ['new', 1],
+        ['viewed', 1],
+        ['unseen', 0],
+    ] as const)(
+        'counts the surviving release across batches when a single joins a %s album',
+        async (state, expected) => {
+            const database = createMigratedTestDatabase()
+            try {
+                const repository = new FeedBackendRepository(database.client)
+                const pass = new Set<string>()
+                const album = bandcampFeedItem('album', new Date('2026-10-01'))
+                const single = bandcampFeedItem('single', new Date('2026-10-02'))
+                const url = 'https://test.bandcamp.com/track/second'
+                if (single.source.type !== 'EMAIL.BANDCAMP_NEW_RELEASE') throw new Error('Expected single')
+                single.source.releaseUrl = single.dedupeIdentifier = url
+                single.data = { tralbumType: 'track', tralbumUrl: url }
+                single.ingestedAt = new Date(album.ingestedAt.getTime() + 10000)
+                await repository.ingestFeedItems([album], state === 'new' ? pass : undefined)
+                if (state === 'viewed') await repository.markFeedItemViewed(viewOf(album))
+                await repository.ingestFeedItems([single], pass)
+                const purchase = {
+                    ...fansBoughtMusicFeedItem,
+                    data: album.data,
+                    dedupeIdentifier: album.dedupeIdentifier,
+                    purchases: [{ tralbumUrl: url, title: null, fans: [mayaFan] }],
+                }
+                expect(await repository.ingestFeedItems([purchase], pass)).toBe(expected)
+                expect([...pass]).toEqual(expected ? [album.id] : [])
+            } finally {
+                database.sqlite.close()
+            }
+        },
+    )
 
     it.each(['purchase first', 'announcement first'])(
         'preserves views and snooze across a merge and a reread in either order (%s)',

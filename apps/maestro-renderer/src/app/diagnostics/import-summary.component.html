@@ -1,0 +1,71 @@
+@let job = row();
+@let ms = job.end - job.start;
+<p class="text-content-muted select-text">{{ job.importId }} · Started by {{ job.initialTrigger }} import</p>
+<p>
+    {{ job.exported }} / {{ job.total }} exported · {{ job.saved }} saved ·
+    {{ ms ? ((1000 * job.saved) / ms | number: '1.0-1') : '—' }} emails/s · {{ job.skipped }} skipped ·
+    {{ job.unrecognized }} unrecognized
+</p>
+<p>
+    {{ job.items }} release results · {{ job.newlyImported ?? '—' }} new or resurfaced · Checkpoint
+    {{ job.checkpoint }}
+</p>
+@if (job.checkpoint === 'failed' || job.checkpoint === 'withheld') {
+    <p class="text-content-warning">
+        The next pass may repeat this {{ job.mode }} export. Previously saved releases are kept.
+    </p>
+}
+<p>
+    {{ job.announcements }} announcements · {{ job.purchases }} purchase notifications ·
+    {{ job.lookups }} lookups · {{ job.shared }} reused · {{ job.stored }} stored · {{ job.parents }} parent
+    albums · {{ job.keptLinks }} original links kept
+</p>
+<p>
+    {{ job.starts }} HTTP starts · {{ job.cacheHits }} cache hits · {{ job.rateLimited }} HTTP 429s ·
+    {{ job.retries }} transient retries
+</p>
+<h3 class="type-label-md">Elapsed time by primary activity</h3>
+<dl class="grid grid-cols-4 gap-3 tabular-nums">
+    @for (pair of job.elapsed | keyvalue; track pair.key) {
+        <div>
+            <dt class="text-content-muted capitalize">{{ pair.key }}</dt>
+            <dd>{{ pair.value | number }} ms</dd>
+        </div>
+    }
+</dl>
+<p>
+    Ordered saves waited {{ job.orderedWaitMs | number }} ms behind a lookup · Up to {{ job.maxHeld }} later
+    emails held.
+</p>
+<p class="text-content-muted">
+    Across attempts, {{ job.queueMs | number }} ms queued and {{ job.networkMs | number }} ms in flight. These
+    sums and ordered waits can overlap the activities above.
+</p>
+<div class="flex flex-wrap gap-2">
+    <button hlmBtn size="sm" variant="outline" (click)="logs.emit()">Related logs</button>
+    @if (current()) {
+        <button hlmBtn size="sm" variant="outline" (click)="requests.emit()">Search requests</button>
+    }
+</div>
+@if (!current()) {
+    <p class="text-content-muted">Only the summary and any retained logs survive a restart.</p>
+} @else if (decisions().length) {
+    <h3 class="type-label-md">Recent release decisions</h3>
+    <div tabindex="0" role="region" aria-label="Recent release decisions" class="max-h-52 overflow-auto">
+        @for (d of decisions(); track $index) {
+            <p class="border-b border-border-subtle py-1 select-text">
+                Email {{ d.notification }}
+                @if (d.lookup) {
+                    · Lookup {{ d.lookup }}
+                }
+                · {{ d.result }}
+                @if (d.itemId) {
+                    · Item {{ d.itemId }}
+                }
+                @if (d.hydration) {
+                    · {{ d.hydration }}
+                }
+            </p>
+        }
+    </div>
+}

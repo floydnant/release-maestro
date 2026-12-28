@@ -6,7 +6,7 @@ import { mkdir } from 'node:fs/promises'
 
 import { isAbsolute } from 'node:path'
 import { clipboard, dialog, ipcMain, shell } from 'electron'
-import { diContainer } from '../di'
+import { diContainer, bandcamp } from '../di'
 // import { DatabaseClient } from '../database/database.client' // TODO: Use when needed
 import { Exception, diagnosticEntry, ipcOperations, type FeedLoadError } from '@release-maestro/core'
 import App from '../app'
@@ -130,6 +130,28 @@ handle(ipcOperations.logDiagnostic, (_event, entry) => {
     )
 })
 handle(ipcOperations.openDiagnostics, () => openDiagnostics())
+let focusImport: string | undefined
+handle(ipcOperations.inspectImport, async (_event, id) => {
+    focusImport = id
+    try {
+        await openDiagnostics()
+    } catch {
+        focusImport = undefined
+        throw new Error('Diagnostics unavailable')
+    }
+})
+let readingTraffic = false
+handle(viewerRequests.traffic, async (_event, revision) => {
+    if (readingTraffic) throw new Error('Bandcamp history busy')
+    readingTraffic = true
+    try {
+        return await bandcamp.diagnostics(revision)
+    } catch {
+        throw new Error('Bandcamp history unavailable')
+    } finally {
+        readingTraffic = false
+    }
+})
 handle(viewerRequests.copyEvent, async (_event, entry) => {
     await clipboard.writeText(JSON.stringify({ ...entry, fields: diagnosticFields(entry.fields) }, null, 2))
 })
@@ -170,7 +192,15 @@ handle(viewerRequests.read, async (event, cursor) => {
         const active: ActiveOperation[] = []
         if (scan?.activity) active.push(scan.activity)
         if (mail?.activity) active.push(mail.activity)
-        return { ...page, sessionId, active, pinned: diagnosticsWindow()?.isAlwaysOnTop() ?? false }
+        const target = focusImport
+        if (!frame?.isDestroyed()) focusImport = undefined
+        return {
+            ...page,
+            focusImport: target,
+            sessionId,
+            active,
+            pinned: diagnosticsWindow()?.isAlwaysOnTop() ?? false,
+        }
     } catch {
         throw new Error('Diagnostics unavailable')
     } finally {

@@ -1,3 +1,4 @@
+import type { ImportDelay } from '../logging/traffic'
 import { rendererDiagnosticSchema } from '../logging/diagnostic-log'
 import type { WebContents } from 'electron'
 import { z } from 'zod'
@@ -72,6 +73,7 @@ export const ipcOperations = {
     toggleMaximizeWindow: defineIpcRequest<boolean>()({ channel: 'window-toggle-maximize' }),
     closeWindow: defineIpcRequest()({ channel: 'window-close' }),
     logDiagnostic: defineIpcRequest()({ channel: 'diagnostics:log', input: rendererDiagnosticSchema }),
+    inspectImport: defineIpcRequest()({ channel: 'diagnostics:import', input: z.uuid() }),
     openDiagnostics: defineIpcRequest()({ channel: 'diagnostics:open' }),
     openLogFolder: defineIpcRequest()({ channel: 'diagnostics:open-folder' }),
     getAppVersion: defineIpcRequest<string>()({ channel: 'get-app-version' }),
@@ -230,6 +232,7 @@ export const ipcOperations = {
     }),
 
     // Notifications published by main
+    emailImportDelay: defineIpcEvent<ImportDelay | null>()({ channel: 'email-import-delay' }),
     emailImportProgress: defineIpcEvent<EmailImportProgressUpdate>()({ channel: 'email-import-progress' }),
     scanStatus: defineIpcEvent<LibraryScanStatusEvent>()({ channel: 'library:scan-status' }),
 } satisfies IpcOperations

@@ -7,6 +7,7 @@ import {
     linkedSignal,
     viewChild,
 } from '@angular/core'
+import { ImportDelayComponent } from '../../../../import-delay.component'
 import { FormsModule } from '@angular/forms'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { HlmInput } from '@spartan-ng/helm/input'
@@ -23,7 +24,7 @@ const log = createRendererLogger('apple-mail-settings')
 
 @Component({
     selector: 'app-apple-mail',
-    imports: [FormsModule, ProgressRingComponent, HlmButton, HlmInput],
+    imports: [ImportDelayComponent, FormsModule, ProgressRingComponent, HlmButton, HlmInput],
     templateUrl: './apple-mail.component.html',
     changeDetection: ChangeDetectionStrategy.OnPush,
 })

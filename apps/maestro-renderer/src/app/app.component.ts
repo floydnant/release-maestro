@@ -17,6 +17,7 @@ import { HlmSidebarImports } from '@spartan-ng/helm/sidebar'
 import { HlmTooltipImports } from '@spartan-ng/helm/tooltip'
 import { filter, map } from 'rxjs'
 import { ElectronService } from './core/services'
+import { ImportDelayComponent } from './import-delay.component'
 import { EmailImportIndicatorComponent } from './email-import-indicator.component'
 import { WebAudioPlayer } from './core/services/audio-player.service'
 import { FeedService } from './core/services/feed.service'
@@ -86,6 +87,7 @@ const TEXT_ENTRY_SELECTOR = 'input, textarea, [contenteditable]:not([contentedit
         ProgressRingComponent,
         IconComponent,
         EmailImportIndicatorComponent,
+        ImportDelayComponent,
         HlmButtonImports,
         HlmSidebarImports,
         HlmTooltipImports,

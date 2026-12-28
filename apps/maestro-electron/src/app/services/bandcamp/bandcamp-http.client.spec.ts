@@ -50,6 +50,14 @@ describe('BandcampHttpClient', () => {
         await Promise.all(imports)
         expect(fetchMock).toHaveBeenCalledTimes(150)
         const nextImport = client.get(`${firstUrl}-next`, { purpose: 'import' })
+        expect(await client.diagnostics(null)).toMatchObject({
+            gate: { windowStarts: 150, windowLimit: 150, queuedByPurpose: { import: 1 }, cooldownUntil: 0 },
+            data: {
+                history: [
+                    expect.objectContaining({ purpose: 'import', starts: 150, rateLimited: 0, cooldowns: 0 }),
+                ],
+            },
+        })
         const page = Promise.all(
             Array.from({ length: 5 }, (_, index) => client.get(`${secondUrl}-${index}`, { purpose: 'feed' })),
         )
@@ -304,6 +312,10 @@ describe('BandcampHttpClient', () => {
         )
         await jest.advanceTimersByTimeAsync(0)
         expect(fetchMock).toHaveBeenCalledTimes(5)
+        await expect(client.get(secondUrl)).rejects.toBeInstanceOf(BandcampApiRateLimitedException)
+        const view = await client.diagnostics(null)
+        expect(view.data?.history).toMatchObject([{ starts: 5, rateLimited: 5, cooldowns: 1, refused: 1 }])
+        expect(view.data?.requests).toHaveLength(5)
         for (const result of await Promise.all(requests)) {
             expect(result).toMatchObject({ retryAt })
         }
@@ -440,6 +452,18 @@ describe('BandcampHttpClient', () => {
         expect(fetchMock).toHaveBeenCalledTimes(7)
     })
 
+    it('counts an admitted cache hit separately from a fetch', async () => {
+        const first = client.get(firstUrl, { purpose: 'import' })
+        const second = client.get(firstUrl, { purpose: 'import' })
+        await jest.advanceTimersByTimeAsync(201)
+        await Promise.all([first, second])
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        const view = await client.diagnostics(null)
+        expect(view.data?.history).toMatchObject([
+            { admissions: 2, cacheHits: 1, afterAdmission: 1, starts: 1 },
+        ])
+        expect((await client.diagnostics(view.revision)).data).toBeUndefined()
+    })
     it('does not let preview HTML evict cached release pages', async () => {
         await client.get(firstUrl)
         const preview = client.get(secondUrl, { purpose: 'preview' })

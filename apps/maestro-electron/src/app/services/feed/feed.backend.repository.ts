@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm'
 import {
     BandcampPurchase,
     bandcampTralbumFeedItem,
@@ -103,20 +103,27 @@ export class FeedBackendRepository {
      * A viewed item becomes unviewed again when an announcement newer than all merged events arrives, or
      * when it absorbs an item the user has not seen. It then takes that email's date and source.
      *
-     * Returns how many viewed items became unviewed again, which the feed shows like new ones.
+     * Tracks distinct new or resurfaced cards across committed batches of one import. A card
+     * absorbed into an already unseen card adds nothing, even when saved in an earlier batch.
      */
-    async ingestFeedItems(feedItemsToIngest: FeedItemWithPurchases[]): Promise<number> {
-        if (feedItemsToIngest.length == 0) return 0
+    async ingestFeedItems(
+        feedItemsToIngest: FeedItemWithPurchases[],
+        newReleases = new Set<string>(),
+        committed?: (id: string, urls: string[]) => void,
+    ): Promise<number> {
+        if (feedItemsToIngest.length == 0) return newReleases.size
 
-        let resurfaced = 0
+        const saved: { id: string; urls: string[] }[] = []
+        const fresh: string[] = []
         const aliases = new Map<string, MergedItem>()
         this.db.db.transaction(tx => {
             const itemsWithoutUrls = (this.legacyItemsByUrl ??= this.itemsWithoutUrls(tx))
             for (const incoming of feedItemsToIngest) {
                 const urls = releaseUrlsOf(incoming)
                 const legacyIds = urls.flatMap(url => itemsWithoutUrls.get(url) ?? [])
-                const { id, wasResurfaced } = this.saveFeedItem(tx, incoming, urls, legacyIds, aliases)
-                if (wasResurfaced) resurfaced++
+                const { id, isNew } = this.saveFeedItem(tx, incoming, urls, legacyIds, aliases)
+                if (committed) saved.push({ id, urls })
+                if (isNew) fresh.push(id)
                 // URLs the item already owns are kept as they are.
                 tx.insert(feedReleaseUrlsTable)
                     .values(urls.map(url => ({ url, feedItemId: id })))
@@ -135,8 +142,13 @@ export class FeedBackendRepository {
             }
         })
         // Publish aliases only after the transaction commits.
-        for (const [id, alias] of aliases) this.mergedItemIds.set(id, alias)
-        return resurfaced
+        for (const id of fresh) newReleases.add(id)
+        for (const [id, alias] of aliases) {
+            newReleases.delete(id)
+            this.mergedItemIds.set(id, alias)
+        }
+        for (const row of saved) committed?.(this.resolveItem(row.id).id, row.urls)
+        return newReleases.size
     }
 
     /**
@@ -174,7 +186,7 @@ export class FeedBackendRepository {
         urls: string[],
         legacyIds: string[],
         aliases: Map<string, MergedItem>,
-    ): { id: string; wasResurfaced: boolean } {
+    ): { id: string; isNew: boolean } {
         const [retained, ...absorbed] = tx
             .select()
             .from(feedItemsTable)
@@ -203,7 +215,7 @@ export class FeedBackendRepository {
             }))
         if (!retained) {
             tx.insert(feedItemsTable).values(incoming).run()
-            return { id: incoming.id, wasResurfaced: false }
+            return { id: incoming.id, isNew: true }
         }
         // The retained card can still show an earlier single. Remember the dates of the other
         // items too, so rereading an already viewed album never clears the single's snooze.
@@ -270,7 +282,7 @@ export class FeedBackendRepository {
             })
             .where(eq(feedItemsTable.id, retained.id))
             .run()
-        return { id: retained.id, wasResurfaced: !!resurfacedBy && retained.lastViewedAt !== null }
+        return { id: retained.id, isNew: !!resurfacedBy && retained.lastViewedAt !== null }
     }
 
     /**
@@ -435,15 +447,6 @@ export class FeedBackendRepository {
             albumUrl: data.tralbumType === 'album' ? data.tralbumUrl : undefined,
             bandcampUrl: row.bandcampUrl ?? undefined,
         }
-    }
-
-    async countItemsIngestedAfterDate(date: Date): Promise<number> {
-        const count_ = await this.db.db
-            .select({ count: count(feedItemsTable.id) })
-            .from(feedItemsTable)
-            .where(gte(feedItemsTable.ingestedAt, date))
-
-        return count_[0]?.count ?? 0
     }
 
     async getEmailImportCheckpoint(vendor: EmailVendor, mailboxName: string): Promise<Date | null> {

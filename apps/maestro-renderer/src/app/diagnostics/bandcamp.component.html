@@ -1,0 +1,272 @@
+<main class="bandcamp | mx-auto grid max-w-6xl gap-5 p-6">
+    <nav aria-label="Bandcamp" class="flex flex-wrap gap-1">
+        @for (name of tabs; track name) {
+            <button
+                hlmBtn
+                size="sm"
+                [attr.aria-current]="tab() === name ? 'page' : null"
+                [variant]="tab() === name ? 'secondary' : 'ghost'"
+                (click)="show(name)"
+            >
+                {{ name }}
+            </button>
+        }
+    </nav>
+    @if (state(); as view) {
+        @let gate = view.gate;
+        @let total = totals();
+        @switch (tab()) {
+            @case ('Gate') {
+                <section class="grid gap-3">
+                    <div class="flex items-center justify-between gap-3">
+                        <h2 class="type-section-title">App request policy</h2>
+                        <time class="type-body-sm text-content-muted"
+                            >Updated {{ view.now | date: 'HH:mm:ss' }}</time
+                        >
+                    </div>
+                    @if (view.delay; as reason) {
+                        <button
+                            hlmBtn
+                            variant="navigation"
+                            size="none"
+                            class="justify-start rounded-lg bg-background-surface p-3"
+                            (click)="openImport(reason.importId)"
+                        >
+                            Email import · {{ delayLabels[reason.phase] }} · View import
+                        </button>
+                    }
+                    <div class="grid grid-cols-3 gap-3">
+                        <div class="grid gap-2 rounded-lg bg-background-surface p-4">
+                            <span class="type-label-sm text-content-muted">Active</span>
+                            <strong class="type-hero-title">{{
+                                gate.activeForeground + gate.activeBackground
+                            }}</strong>
+                            <span class="type-body-sm"
+                                >{{ gate.activeForeground }} feed ·
+                                {{ gate.activeBackground }} background</span
+                            >
+                        </div>
+                        <div class="grid gap-2 rounded-lg bg-background-surface p-4">
+                            <span class="type-label-sm text-content-muted">Queued</span>
+                            <strong class="type-hero-title">{{ gate.queued }}</strong>
+                            <span class="type-body-sm"
+                                >{{ gate.queuedByPurpose.feed }} feed ·
+                                {{ gate.queuedByPurpose.import }} import ·
+                                {{ gate.queuedByPurpose.preview }} preview</span
+                            >
+                        </div>
+                        <div class="grid gap-2 rounded-lg bg-background-surface p-4">
+                            <span class="type-label-sm text-content-muted">Remaining in 5 minutes</span>
+                            <strong class="type-hero-title">{{
+                                gate.windowStarts >= gate.windowLimit
+                                    ? 0
+                                    : gate.windowLimit - gate.windowStarts
+                            }}</strong>
+                            <span class="type-body-sm"
+                                >{{ gate.windowStarts }} admissions · {{ gate.windowLimit }} local limit</span
+                            >
+                        </div>
+                    </div>
+                    <p class="type-body-sm text-content-muted">
+                        The app reserves capacity for the feed. Bandcamp’s quota is unknown. Several limits
+                        can apply at once.
+                    </p>
+                    <dl
+                        class="grid grid-cols-[12rem_1fr] gap-y-3 border-t border-border-subtle pt-4 type-body-md"
+                    >
+                        <dt>Background spacing</dt>
+                        <dd>
+                            {{ gate.backgroundIntervalMs }} ms · {{ gate.backgroundLimit }} concurrent slots
+                        </dd>
+                        <dt>Feed priority</dt>
+                        <dd>
+                            {{
+                                gate.foregroundLeases || gate.activeForeground
+                                    ? 'Active'
+                                    : gate.quietUntil > view.now
+                                      ? 'Finishing'
+                                      : 'Idle'
+                            }}
+                        </dd>
+                        <dt>Local pacing</dt>
+                        <dd>
+                            {{
+                                gate.readyAt > view.now
+                                    ? 'Earliest start at ' + (gate.readyAt | date: 'MMM d, HH:mm:ss.SSS')
+                                    : 'No timed wait'
+                            }}
+                        </dd>
+                        <dt>Shared cooldown</dt>
+                        <dd [class.text-content-warning]="gate.cooldownUntil > view.now">
+                            {{
+                                gate.cooldownUntil > view.now
+                                    ? 'Until ' + (gate.cooldownUntil | date: 'MMM d, HH:mm:ss')
+                                    : 'Inactive'
+                            }}
+                            · {{ gate.epoch }} this session
+                        </dd>
+                        <dt>Latest app backoff</dt>
+                        <dd>{{ gate.backoffMs / 1000 }} s</dd>
+                        <dt>Server Retry-After</dt>
+                        <dd>
+                            {{
+                                gate.serverUntil
+                                    ? (gate.serverUntil | date: 'MMM d, HH:mm:ss')
+                                    : 'No deadline received'
+                            }}
+                        </dd>
+                    </dl>
+                </section>
+            }
+            @case ('Traffic') {
+                <app-traffic-chart [points]="intervals()" [now]="view.now" />
+                <section class="grid gap-3">
+                    <h2 class="type-section-title">Available history · up to 30 days</h2>
+                    <p>
+                        {{ total.starts }} HTTP starts · {{ total.feed }} feed · {{ total.import }} import ·
+                        {{ total.preview }} preview
+                    </p>
+                    <p>
+                        {{ total.rateLimited }} HTTP 429s · {{ total.cooldowns }} cooldowns ·
+                        {{ total.affected }} affected feed loads · {{ total.refused }} local refusals
+                    </p>
+                    <p>
+                        {{ total.admissions }} admissions · {{ total.cacheHits }} cache hits ({{
+                            total.afterAdmission
+                        }}
+                        after admission) · {{ total.retries }} retries · {{ total.redirects }} redirects
+                    </p>
+                    <p>
+                        {{ total.failed }} unsuccessful attempts ·
+                        {{ total.finished ? (total.durationMs / total.finished | number: '1.0-1') : '—' }} ms
+                        mean time per finished attempt
+                    </p>
+                </section>
+            }
+            @case ('Imports') {
+                <h2 class="type-section-title">Email imports · up to 30 days</h2>
+                @if (missing()) {
+                    <p role="status">That import is no longer available.</p>
+                }
+                <section class="grid gap-2">
+                    @for (row of imports().slice(0, limit()); track row.importId) {
+                        <article class="rounded-lg bg-background-surface">
+                            <button
+                                hlmBtn
+                                size="none"
+                                variant="navigation"
+                                class="flex w-full flex-wrap gap-3 p-4"
+                                [attr.aria-expanded]="row.importId === selected()"
+                                (click)="selected.set(row.importId === selected() ? '' : row.importId)"
+                            >
+                                <strong>{{ row.mode }} · {{ row.trigger }}</strong>
+                                <time>{{ row.start | date: 'MMM d, HH:mm:ss' }}</time>
+                                <span>{{ row.saved }} saved · {{ row.end - row.start | number }} ms</span>
+                                <span
+                                    class="ml-auto"
+                                    [class.text-content-warning]="row.outcome === 'failed' || row.skipped > 0"
+                                    >{{ row.outcome }}</span
+                                >
+                            </button>
+                            @if (row.importId === selected()) {
+                                <app-import-summary
+                                    [row]="row"
+                                    [decisions]="decisions()"
+                                    [current]="row.sessionId === session()"
+                                    (logs)="inspect.emit({ session: row.sessionId, operation: row.importId })"
+                                    (requests)="find(row.importId)"
+                                />
+                            }
+                        </article>
+                    } @empty {
+                        <p class="text-content-secondary">No imports in the available history.</p>
+                    }
+                </section>
+                @if (imports().length > limit()) {
+                    <button hlmBtn variant="outline" (click)="limit.set(limit() + 30)">More imports</button>
+                }
+            }
+            @case ('Requests') {
+                <div class="flex items-center gap-3">
+                    <input
+                        hlmInput
+                        type="search"
+                        #search
+                        aria-label="Search recent requests"
+                        placeholder="Search URL, status, purpose or ID"
+                        [value]="query()"
+                        (input)="query.set(search.value); limit.set(30)"
+                    />
+                    <button hlmBtn variant="ghost" (click)="query.set('')">Clear</button>
+                </div>
+                <p class="type-body-sm text-content-muted">
+                    {{ requests().length }} matches · Latest 1,000 HTTP attempts in this session. Request
+                    details are lost on restart. {{ view.evicted }} evicted.
+                </p>
+                <section>
+                    @for (r of requests().slice(0, limit()); track r.id) {
+                        <article class="grid gap-2 border-b border-border-subtle py-3">
+                            <div class="flex flex-wrap items-center gap-3 type-body-sm">
+                                <time>{{ r.startedAt | date: 'HH:mm:ss.SSS' }}</time>
+                                <strong [class.text-content-warning]="r.failed"
+                                    >{{ r.status ?? (r.failed ? 'Failed' : 'In flight') }} ·
+                                    {{ r.purpose }}</strong
+                                >
+                                <span
+                                    >{{ r.host }} · Chain {{ r.chainId }} · Hop {{ r.hop }} · Retry
+                                    {{ r.retry }}</span
+                                >
+                                <span class="ml-auto"
+                                    >{{ r.queueWaitMs }} ms queued · {{ r.durationMs ?? '—' }} ms
+                                    elapsed</span
+                                >
+                            </div>
+                            <code class="type-code-sm wrap-anywhere select-text"
+                                >{{ r.url ?? 'No public release link' }}
+                                @if (r.redirectTo) {
+                                    → {{ r.redirectTo }}
+                                }
+                            </code>
+                            <div class="flex flex-wrap items-center gap-2 type-body-sm text-content-muted">
+                                @if (r.headersAt) {
+                                    Response in {{ r.headersAt - r.startedAt }} ms
+                                }
+                                @if (r.retryAfterMs !== null) {
+                                    · Retry-After {{ r.retryAfterMs }} ms
+                                }
+                                @if (r.lookup) {
+                                    · Lookup {{ r.lookup }}
+                                }
+                                @if (r.itemId) {
+                                    · Item {{ r.itemId }}
+                                }
+                                @if (r.importId) {
+                                    <button hlmBtn variant="ghost" size="sm" (click)="openImport(r.importId)">
+                                        Import {{ r.importId.slice(0, 8) }}
+                                    </button>
+                                }
+                                <button hlmBtn variant="ghost" size="sm" (click)="related(r)">
+                                    Related logs
+                                </button>
+                            </div>
+                        </article>
+                    } @empty {
+                        <p>No matching requests in memory.</p>
+                    }
+                </section>
+                @if (requests().length > limit()) {
+                    <button hlmBtn variant="outline" (click)="limit.set(limit() + 30)">More requests</button>
+                }
+            }
+        }
+        @if (view.gap) {
+            <p role="status" class="type-body-sm text-content-warning">
+                Some history or decision details are unavailable.
+            </p>
+        }
+    } @else if (state() === null) {
+        <p role="alert">Bandcamp history unavailable. <button hlmBtn (click)="retry.next()">Retry</button></p>
+    } @else {
+        <p role="status">Reading Bandcamp history…</p>
+    }
+</main>

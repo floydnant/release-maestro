@@ -77,7 +77,7 @@ const retryAfterDelay = (header: string | null): number | null => {
  *   budget across their redirects and bypass the gate.
  * - Successful release HTML stays in a {@link BandcampPageCache}.
  * - Real requests are measured in a bounded local {@link BandcampRequestJournal}, which excludes
- *   tracking queries, cookie values and email data.
+ *   tracking queries, cookies and email data.
  */
 export class BandcampHttpClient {
     private readonly cache = new BandcampPageCache()
@@ -87,8 +87,14 @@ export class BandcampHttpClient {
 
     constructor(
         private readonly gate = new BandcampRequestGate(),
-        private readonly journal = new BandcampRequestJournal(),
-    ) {}
+        readonly journal = new BandcampRequestJournal(),
+    ) {
+        this.gate.observe(() => this.journal.policy(this.gate))
+    }
+
+    diagnostics(previous: number | null) {
+        return this.journal.view(this.gate.state, previous)
+    }
 
     holdFeedPriority(): () => void {
         return this.gate.holdForeground()
@@ -124,6 +130,7 @@ export class BandcampHttpClient {
         // joins the gate once a hop reaches a Bandcamp host.
         let viaBandcamp = purpose !== 'preview'
         let redirects = 0
+        let retry = 0
         let url = originalUrl
         for (;;) {
             signal.throwIfAborted()
@@ -142,6 +149,7 @@ export class BandcampHttpClient {
                 queuedAt: Date.now(),
                 chainId,
                 hop: redirects,
+                retry,
             }
 
             let result: PageResult
@@ -151,7 +159,10 @@ export class BandcampHttpClient {
                     : await this.fetchPage(request, false)
             } catch (error) {
                 // The gate holds a waiting import until the cooldown ends, then the hop is retried.
-                if (purpose === 'import' && error instanceof BandcampApiRateLimitedException) continue
+                if (purpose === 'import' && error instanceof BandcampApiRateLimitedException) {
+                    retry++
+                    continue
+                }
                 throw error
             }
             if (result.kind === 'page') return result.page
@@ -168,13 +179,14 @@ export class BandcampHttpClient {
                     `Too many page redirects for ${originalUrl} (last redirect: ${lastRedirect})`,
                 )
             visited.add(withoutHash(result.url))
+            retry = 0
             url = result.url
         }
     }
 
-    private cachedPage(url: string, purpose: BandcampRequestPurpose): Page | null {
+    private cachedPage(url: string, purpose: BandcampRequestPurpose, admitted = false): Page | null {
         const page = this.cache.get(url, purpose)
-        if (page) this.journal.cacheHit()
+        if (page) this.journal.cacheHit(purpose, admitted)
         return page
     }
 
@@ -182,16 +194,18 @@ export class BandcampHttpClient {
     private async requestThroughGate(request: PageRequest): Promise<PageResult> {
         const { url, signal, purpose } = request
         signal.throwIfAborted()
+        this.journal.queued()
         const release = await this.gate.acquire(purpose, signal)
+        this.journal.admitted(purpose, !!release)
         // The gate turns feed and preview requests away during a cooldown rather than queueing them.
-        if (!release) throw new BandcampApiRateLimitedException(url, new Date(this.gate.state.cooldownUntil))
+        if (!release) throw new BandcampApiRateLimitedException(url, new Date(this.gate.cooldownUntil))
         try {
             signal.throwIfAborted()
             // Admission can follow a long background wait; reuse pages fetched during that wait.
-            const cached = this.cachedPage(url, purpose)
+            const cached = this.cachedPage(url, purpose, true)
             if (cached) return { kind: 'page', page: cached }
-            if (this.gate.state.cooldownUntil > Date.now())
-                throw new BandcampApiRateLimitedException(url, new Date(this.gate.state.cooldownUntil))
+            if (this.gate.cooldownUntil > Date.now())
+                throw new BandcampApiRateLimitedException(url, new Date(this.gate.cooldownUntil))
             return await this.fetchPage(request, true)
         } finally {
             release()
@@ -206,8 +220,8 @@ export class BandcampHttpClient {
             AbortSignal.timeout(viaBandcamp ? REQUEST_TIMEOUT_MS : PREVIEW_TIMEOUT_MS),
         ])
         let response: Response | undefined
-        const rateLimitEpochAtStart = this.gate.state.epoch
-        const entry = viaBandcamp ? this.journal.start(request, this.gate.state) : null
+        const rateLimitEpochAtStart = this.gate.epoch
+        const entry = viaBandcamp ? this.journal.start(request, this.gate) : null
         let failure: string | undefined
         try {
             response = await fetch(url, {
@@ -216,12 +230,11 @@ export class BandcampHttpClient {
                 redirect: 'manual',
                 headers: viaBandcamp ? { 'User-Agent': BANDCAMP_USER_AGENT } : undefined,
             })
-            if (entry) this.journal.response(entry, response)
+            const retryAfterMs = retryAfterDelay(response.headers.get('Retry-After'))
+            if (entry) this.journal.response(entry, response, retryAfterMs)
             if (viaBandcamp && response.status === 429) {
-                const cooldownUntil = this.gate.rateLimited(
-                    retryAfterDelay(response.headers.get('Retry-After')),
-                    rateLimitEpochAtStart,
-                )
+                const fresh = this.gate.epoch === rateLimitEpochAtStart
+                const cooldownUntil = this.gate.rateLimited(retryAfterMs, rateLimitEpochAtStart)
                 log.warn('bandcamp.http.rate-limited', {
                     purpose,
                     chainId: request.chainId,
@@ -231,7 +244,7 @@ export class BandcampHttpClient {
                     retry: purpose === 'import',
                     urlId: releaseUrlId(url) ?? null,
                 })
-                this.journal.rateLimited(this.gate.state)
+                if (fresh) this.journal.history.increment(purpose, 'cooldowns')
                 throw new BandcampApiRateLimitedException(url, new Date(cooldownUntil))
             }
             if ([301, 302, 303, 307, 308].includes(response.status)) {

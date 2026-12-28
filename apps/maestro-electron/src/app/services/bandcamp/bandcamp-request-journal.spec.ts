@@ -1,3 +1,8 @@
+import { mkdtemp, readFile, rm, appendFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { BandcampHistory } from './bandcamp-history'
 import { Response } from 'undici'
 import { BandcampRequestGate } from './bandcamp-request-gate'
 import { BandcampRequestJournal } from './bandcamp-request-journal'
@@ -34,19 +39,19 @@ describe(BandcampRequestJournal.name, () => {
             },
             gate.state,
         )
-        journal.response(entry, new Response(null, { status: 429, headers: { 'Retry-After': '30' } }))
+        journal.response(entry, new Response(null, { status: 429, headers: { 'Retry-After': '30' } }), 30000)
         journal.finish(entry)
-        const snapshot = journal.snapshot()
-        expect(snapshot.lastMinute.import.requests).toBe(0)
-        expect(snapshot.lastFiveMinutes.import.requests).toBe(1005)
-        expect(snapshot.lastMinute.feed).toEqual({ requests: 1, rateLimited: 1 })
-        expect(snapshot.recent).toHaveLength(20)
-        expect(snapshot.recent.at(-1)).toMatchObject({ queueWaitMs: 200, status: 429, retryAfter: '30' })
-        await jest.advanceTimersByTimeAsync(300_000)
-        expect(journal.snapshot().lastFiveMinutes.import.requests).toBe(0)
+        const { data, evicted } = await journal.view(gate.state, null)
+        expect(data?.requests).toHaveLength(1000)
+        expect(evicted).toBe(6)
+        expect(data?.requests.at(-1)).toMatchObject({ queueWaitMs: 200, status: 429, retryAfterMs: 30000 })
+        expect(data?.history).toMatchObject([
+            { purpose: 'import', starts: 1005, rateLimited: 0 },
+            { purpose: 'feed', starts: 1, rateLimited: 1 },
+        ])
     })
 
-    it('records redirect and cookie names without retaining credentials or tracking values', () => {
+    it('records redirect destinations without retaining cookies, credentials or tracking values', async () => {
         const journal = new BandcampRequestJournal()
         const entry = journal.start(
             {
@@ -72,8 +77,51 @@ describe(BandcampRequestJournal.name, () => {
         expect(entry).toMatchObject({
             url: 'https://test.bandcamp.com/track/first',
             redirectTo: 'https://artist.example/album/second',
-            cookies: [{ name: 'session', domain: '.bandcamp.com' }],
+            host: 'Bandcamp',
         })
-        expect(JSON.stringify(journal.snapshot())).not.toMatch(/secret|private|token/)
+        expect(
+            JSON.stringify((await journal.view(new BandcampRequestGate().state, null)).data?.requests),
+        ).not.toMatch(/secret|private|token|cookies|session/)
     })
+})
+
+it('retains summaries and aggregates independently, rejects private fields, then expires them', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'bandcamp-history-'))
+    const path = join(directory, 'bandcamp.jsonl')
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1700000000000)
+    try {
+        const journal = new BandcampRequestJournal(new BandcampHistory(directory))
+        const run = journal.begin(randomUUID(), 'manual', jest.fn())
+        const gate = new BandcampRequestGate()
+        const entry = journal.start(
+            {
+                url: 'https://test.bandcamp.com/track/secret',
+                purpose: 'feed',
+                chainId: 3,
+                hop: 0,
+                queuedAt: Date.now(),
+            },
+            gate.state,
+        )
+        journal.response(entry, new Response(null, { status: 429 }))
+        journal.finish(entry)
+        run.progress({ phase: 'cancelled' }, 'manual')
+        journal.complete(run)
+        await journal.history.flush()
+        const text = await readFile(path, 'utf8')
+        expect(text).not.toMatch(/secret|https|urlId|chainId/)
+        await appendFile(path, '{"v":1,"private":"never"}\n')
+        const restarted = new BandcampRequestJournal(new BandcampHistory(directory))
+        const view = await restarted.view(gate.state, null)
+        expect(view.gap).toBe(true)
+        expect(view.data?.history).toMatchObject([{ outcome: 'cancelled' }, { starts: 1, rateLimited: 1 }])
+        expect(view.data?.requests).toEqual([])
+        clock.mockReturnValue(1700000000000 + 30 * 86400000)
+        expect(await restarted.history.read()).toEqual([])
+        await restarted.history.flush()
+        expect(await readFile(path, 'utf8')).toBe('')
+    } finally {
+        clock.mockRestore()
+        await rm(directory, { force: true, recursive: true })
+    }
 })

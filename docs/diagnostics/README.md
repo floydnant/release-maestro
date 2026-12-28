@@ -35,6 +35,42 @@ Production omits debug records by default. Local files are never uploaded automa
 | Did a library scan succeed?     | Match `library.scan.started` to `library.scan.finished` by session and `fields.scanId`. Check `outcome`, `failedFiles` and `unavailableFolders` together.                                           |
 | Did a worker receive a request? | When debug events are available, match `worker.request.started` to `protocol.request-received` by session and `fields.requestId` within the same worker run.                                        |
 
+## Read Bandcamp history
+
+`bandcamp.jsonl` is a separate version 1 snapshot of up to 30 days of activity. Each line is
+one record. Read it once per investigation, as updated snapshots replace earlier ones.
+The app prunes on load, read and write and keeps at most 6,000 records. A crash can lose
+recent changes. A running import may have only its start recorded. An interrupted import
+has no recorded outcome. The last 1,000 individual attempts and recent release decisions are
+available only in the running session. Older events may have rotated away.
+
+Both kinds use Unix milliseconds for `start` and `end`. The session identifies the source.
+Counts are deltas within the record. Do not group metrics by operation or session ID.
+
+- **traffic** covers the UTC hour from its start through the last observation for each purpose
+  (feed, preview or import). Empty hours have no rows. Sum records across sessions. Each
+  `starts` count represents actual gated HTTP attempts, including retries and redirect hops.
+  A cache hit can come after admission (`afterAdmission` is part of `cacheHits`). A local
+  refusal sends no request. A redirect response can end a chain. A response and its request
+  can fall in different hours. Divide summed `durationMs` by `finished` for mean time per
+  finished attempt and `queueMs` by `starts` for mean wait. Failed attempts include HTTP errors.
+  `rateLimited` counts HTTP 429 responses, including from custom domains. `cooldowns` counts
+  newly triggered waits. `affected` counts rate-limited feed loads, including local refusals.
+- **import** joins to events by `importId`. Compare `mode` (full or incremental export) separately
+  from `initialTrigger` and final `trigger`. `exported` includes skipped and unrecognized mail.
+  `saved` counts emails handled in committed batches, `items` counts release results before
+  deduplication and `newlyImported` counts distinct new or resurfaced cards on completion.
+  A failed or withheld checkpoint can make the next pass repeat work. A stored album or shared
+  lookup can avoid HTTP. `parents` counts parent album resolutions. `keptLinks` counts fallback
+  links and `retries` counts transient lookup retries. Traffic retries count repeated HTTP attempts.
+  Divide saved emails by elapsed seconds for throughput.
+- `elapsed` partitions the import into milliseconds by primary activity. A save takes precedence,
+  then an unblocked Mail export, then the first lookup blocking ordered saves or the checkpoint.
+  Feed priority, app capacity, server cooldown and in-flight work are separate causes.
+  `orderedWaitMs` measures time later emails waited behind a lookup outside saves. `maxHeld` is
+  their peak count. This wait and the sums across attempts (`networkMs`, `queueMs`) can overlap
+  elapsed time. Never add them to the import duration.
+
 ## When using an AI assistant
 
 Give the assistant just the files needed for the incident. Review them before sharing. Treat

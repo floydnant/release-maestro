@@ -1,3 +1,5 @@
+import { requestContext, type ImportMeasurements } from '../bandcamp/import-measurements'
+import type { BandcampRequestJournal } from '../bandcamp/bandcamp-request-journal'
 import { createMainLogger, releaseUrlId } from '../../logging/logger'
 import { randomUUID } from 'node:crypto'
 import {
@@ -15,6 +17,7 @@ import { Observable } from 'rxjs'
 import { BandcampApiBackendService } from '../bandcamp/bandcamp-api.backend.service'
 import {
     BandcampApiException,
+    BandcampApiRateLimitedException,
     BandcampApiFailedToFetchTralbumException,
     BandcampApiMalformedTralbumDataException,
     lookupFailure,
@@ -48,12 +51,14 @@ export class FeedBackendService {
         private bandcampApiService: BandcampApiBackendService,
         private feedBackendRepository: FeedBackendRepository,
         private settingsService: SettingsBackendService,
+        private journal?: BandcampRequestJournal,
     ) {}
 
     /** Starts one import pass; see {@link EmailImportPass} for its progress and terminal updates. */
     async triggerEmailImport(
         abortSignal: AbortSignal,
         importId: string = randomUUID(),
+        measurement?: ImportMeasurements,
     ): Promise<Observable<EmailImportProgress>> {
         return new EmailImportPass(
             this.emailRepo,
@@ -61,6 +66,7 @@ export class FeedBackendService {
             this.bandcampApiService,
             abortSignal,
             importId,
+            measurement,
         ).start()
     }
 
@@ -71,9 +77,17 @@ export class FeedBackendService {
             log.warn('feed.release.missing-url', { itemId: item.id })
             return mapBandcampReleaseFeedItemToHydratedFeedItem(item, null, null)
         }
-        const tralbum = await this.bandcampApiService
-            .scrapeTralbumInfo(tralbumUrl)
+        const tralbum = await requestContext
+            .run({ itemId: item.id }, () => this.bandcampApiService.scrapeTralbumInfo(tralbumUrl))
             .catch((error: unknown) => toHydrationError(tralbumUrl, error))
+        this.journal?.hydration(
+            item.id,
+            tralbum instanceof BandcampApiRateLimitedException
+                ? 'rate limited'
+                : tralbum instanceof Error
+                  ? 'failed'
+                  : 'loaded',
+        )
         if (tralbum instanceof Error) {
             const fields = {
                 itemId: item.id,

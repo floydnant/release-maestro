@@ -1,3 +1,4 @@
+import type { BandcampView } from './traffic'
 import { z } from 'zod'
 import { defineIpcRequest, type PayloadArgs, type PayloadOf, type ResponseOf } from '../ipc/ipc-contract'
 import { type DiagnosticRecord, rendererDiagnosticSchema, recordSchema } from './diagnostic-log'
@@ -28,6 +29,7 @@ export interface ActiveOperation {
 }
 export interface ViewerSnapshot extends Omit<LogPage, 'cursor'> {
     cursor: LogCursor | null
+    focusImport?: string
     logsUnavailable?: boolean
     active: ActiveOperation[]
     sessionId: string
@@ -38,6 +40,10 @@ export interface ViewerSnapshot extends Omit<LogPage, 'cursor'> {
 // Neither preload should acquire new capabilities when the other one grows.
 export const viewerRequests = {
     read: defineIpcRequest<ViewerSnapshot>()({ channel: 'viewer:read', input: cursor.nullable() }),
+    traffic: defineIpcRequest<BandcampView>()({
+        channel: 'viewer:traffic',
+        input: z.int().nonnegative().nullable(),
+    }),
     copyEvent: defineIpcRequest()({ channel: 'viewer:copy-event', input: recordSchema }),
     pin: defineIpcRequest()({ channel: 'viewer:pin', input: z.boolean() }),
     logDiagnostic: defineIpcRequest()({ channel: 'viewer:log', input: rendererDiagnosticSchema }),

@@ -79,12 +79,19 @@ test('Diagnostics is a single isolated observer across focus, pause and reload',
                 desktop: typeof window.maestro,
                 viewer: Object.keys(Reflect.get(window, 'diagnostics')).sort(),
             })),
-        ).toEqual({ desktop: 'undefined', viewer: ['copyEvent', 'logDiagnostic', 'pin', 'read'] })
+        ).toEqual({ desktop: 'undefined', viewer: ['copyEvent', 'logDiagnostic', 'pin', 'read', 'traffic'] })
         await main.evaluate(() => window.maestro.openDiagnostics())
         expect(app.windows()).toHaveLength(2)
         const pin = viewer.getByRole('button', { name: 'Always on top' })
         await pin.click()
         await expect(pin).toHaveAttribute('aria-pressed', 'true')
+        const importId = '40687d20-ae63-4d23-8146-08fb1ca5924b'
+        await main.evaluate(id => window.maestro.inspectImport(id), importId)
+        await expect(viewer.getByText('That import is no longer available.')).toBeVisible()
+        await viewer.getByRole('button', { name: 'Traffic', exact: true }).click()
+        await expect(viewer.getByRole('button', { name: /UTC · 0 starts · 0 HTTP 429s/ })).toHaveCount(24)
+        await viewer.getByRole('button', { name: '30 days', exact: true }).click()
+        await expect(viewer.getByRole('button', { name: /UTC · 0 starts · 0 HTTP 429s/ })).toHaveCount(30)
         await viewer.keyboard.press('ControlOrMeta+f')
         const search = viewer.getByRole('searchbox', { name: 'Search logs' })
         await expect(search).toBeFocused()

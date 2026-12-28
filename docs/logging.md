@@ -41,3 +41,15 @@ and artwork. macOS keeps Diagnostics open when the main window closes. Other pla
 The viewer reads the newest page first. It tracks live appends and older history separately across rotation, prioritizing live delivery. It checks
 for changes every 250 ms when caught up. Closing the window stops delivery. No reader timer runs
 in main. A gap means some events could not be retained, saved or read.
+
+## Investigate Bandcamp traffic
+
+After five seconds without visible progress, the title bar and Apple Mail settings explain the
+current wait. A cooldown affecting an import appears immediately. A countdown indicates when a
+known constraint expires. The gate can still be waiting on another constraint. Details opens
+the import in Diagnostics.
+
+Bandcamp reads gate state, traffic, imports and recent requests once a second while selected.
+A revision avoids retransmitting unchanged history. The observer never loads a release.
+The main process batches changes to `bandcamp.jsonl` for ten seconds and flushes on shutdown.
+The [local reader guide](./diagnostics/README.md) defines counts, intervals and retention.

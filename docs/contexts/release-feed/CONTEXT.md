@@ -173,6 +173,16 @@ The app's allowance for starting background requests over a short burst or a lon
 Feed requests spend that allowance even though they can start when it is exhausted.
 _Avoid_: Bandcamp quota
 
+**Gate admission**:
+A slot the app grants for a request. An admission spends local budget even if the request then
+finds a cached page. A request start counts only when the app actually attempts HTTP.
+_Avoid_: HTTP response, page load
+
+**Ordered save wait**:
+Time when a pending release lookup at the front of an import holds up later emails outside
+a save. One wait can overlap several active requests and Mail export.
+_Avoid_: network time, total queue time
+
 **Bandcamp rate limit response**:
 An HTTP 429 on a request sent through the Bandcamp request gate, including to a custom domain.
 Several responses can trigger one cooldown, and requests held or refused locally add no responses.

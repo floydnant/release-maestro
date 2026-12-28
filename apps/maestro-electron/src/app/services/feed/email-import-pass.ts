@@ -1,3 +1,4 @@
+import { requestContext, type ImportMeasurements } from '../bandcamp/import-measurements'
 import { createMainLogger, releaseUrlId } from '../../logging/logger'
 import { diagnosticErrorSummary } from '@release-maestro/core'
 import { setTimeout as waitForRetry } from 'node:timers/promises'
@@ -70,23 +71,28 @@ const lookupRelease = async (
     url: string,
     signal: AbortSignal,
     importId: string,
-): Promise<ResolvedRelease & { parent?: boolean }> => {
+    measurement?: ImportMeasurements,
+    lookup?: number,
+): Promise<ResolvedRelease & { parent?: boolean; kept?: boolean }> => {
     for (let attempt = 0; ; attempt++) {
         try {
-            const { parentAlbumUrl, bandcampUrl } = await bandcampApi.scrapeTralbumInfo(url, signal, 'import')
+            const { parentAlbumUrl, bandcampUrl } = await requestContext.run({ lookup, retry: attempt }, () =>
+                bandcampApi.scrapeTralbumInfo(url, signal, 'import'),
+            )
             return { releaseUrl: parentAlbumUrl ?? bandcampUrl ?? url, bandcampUrl, parent: !!parentAlbumUrl }
         } catch (error) {
-            if (error instanceof BandcampApiRedirectException) return { releaseUrl: url }
+            if (error instanceof BandcampApiRedirectException) return { releaseUrl: url, kept: true }
             if (
                 error instanceof BandcampApiMalformedTralbumDataException ||
                 (error instanceof BandcampApiFailedToFetchTralbumException && error.isPermanent)
             ) {
                 // A redirect can identify the release even if its page cannot tell us the parent album.
                 const bandcampUrl = redirectedBandcampUrl(url, error.url)
-                return { releaseUrl: bandcampUrl ?? url, bandcampUrl }
+                return { releaseUrl: bandcampUrl ?? url, bandcampUrl, kept: true }
             }
             const retryDelay = RELEASE_LOOKUP_RETRY_MS[attempt]
             if (signal.aborted || retryDelay === undefined || !isTransientFailure(error)) throw error
+            if (measurement) measurement.summary.retries++
             log.warn('feed.lookup.retry', {
                 importId,
                 urlId: releaseUrlId(url) ?? null,
@@ -138,8 +144,7 @@ export class EmailImportPass {
     private saved = 0
     private resumeReader?: () => void
     private imported = 0
-    /** Viewed releases a newer email brought back; the feed shows them like new ones. */
-    private resurfaced = 0
+    private readonly newReleases = new Set<string>()
     private failure: { error: unknown } | null = null
 
     constructor(
@@ -148,6 +153,7 @@ export class EmailImportPass {
         private readonly bandcampApi: BandcampApiBackendService,
         private readonly cancellation: AbortSignal,
         private readonly importId: string,
+        private readonly measurement?: ImportMeasurements,
     ) {
         this.mailboxName = emailRepo.getMailboxName(this.vendor)
         this.signal = AbortSignal.any([cancellation, this.processingFailure.signal])
@@ -157,6 +163,7 @@ export class EmailImportPass {
         const checkpoint = this.mailboxName
             ? await this.feedRepository.getEmailImportCheckpoint(this.vendor, this.mailboxName)
             : null
+        if (this.measurement) this.measurement.summary.mode = checkpoint ? 'incremental' : 'full'
         log.info('feed.import.export', {
             importId: this.importId,
             exportMode: checkpoint ? 'incremental' : 'full',
@@ -191,9 +198,11 @@ export class EmailImportPass {
             const resume = () => {
                 this.signal.removeEventListener('abort', resume)
                 this.resumeReader = undefined
+                this.observeQueue()
                 resolve()
             }
             this.resumeReader = resume
+            this.observeQueue()
             this.signal.addEventListener('abort', resume, { once: true })
         })
     }
@@ -253,7 +262,19 @@ export class EmailImportPass {
     private readyBatches(emails$: Observable<EmailImportStreamPacket>): Observable<EmailSaveBatch> {
         return emails$.pipe(
             // Each exported email joins the queue, and names the releases that need a lookup.
-            map(({ email }) => this.queue.enqueue(email && parseBandcampEmail(email))),
+            map(({ email }) => {
+                const parsed = email && parseBandcampEmail(email)
+                const summary = this.measurement?.summary
+                if (summary) {
+                    if (!email) summary.skipped++
+                    else if (!parsed) summary.unrecognized++
+                    else if (parsed.type === 'EMAIL.BANDCAMP_NEW_RELEASE') summary.announcements++
+                    else summary.purchases++
+                }
+                return this.queue.enqueue(parsed, (urls, lookups) =>
+                    this.measurement?.notification(urls, lookups, url => this.queue.lookup(url)),
+                )
+            }),
             // Share each email's lookups between the queue, the lookups, and the end of the export.
             connect(lookups$ =>
                 merge(
@@ -268,15 +289,25 @@ export class EmailImportPass {
             ),
             mergeMap(change => {
                 if (change === 'export-ended') this.exportEnded = true
-                return this.signal.aborted ? [] : this.queue.takeReady(this.exportEnded)
+                const batches = this.signal.aborted ? [] : this.queue.takeReady(this.exportEnded)
+                this.observeQueue()
+                return batches
             }),
         )
+    }
+
+    private observeQueue() {
+        if (!this.measurement) return
+        const { front, behind } = this.queue.blocked
+        this.measurement.queue(!this.exportEnded && !this.resumeReader, front, behind)
     }
 
     private async resolveRelease(url: string): Promise<void> {
         const { albumUrl, bandcampUrl } = await this.feedRepository.findStoredRelease(url)
         if (albumUrl) {
             this.storedAlbums++
+            if (this.measurement) this.measurement.summary.stored++
+            this.measurement?.resolved(url, 'stored')
             this.queue.resolve(url, { releaseUrl: albumUrl, bandcampUrl })
             return
         }
@@ -285,7 +316,10 @@ export class EmailImportPass {
             bandcampUrl ?? url,
             this.signal,
             this.importId,
+            this.measurement,
+            this.queue.lookup(url),
         ).catch((error: unknown) => {
+            this.measurement?.resolved(url, 'failed')
             if (!this.signal.aborted)
                 log.warn('feed.lookup.failed', {
                     importId: this.importId,
@@ -294,7 +328,11 @@ export class EmailImportPass {
                 })
             throw error
         })
-        if (release.parent) this.parentAlbums++
+        if (release.parent) {
+            this.parentAlbums++
+            if (this.measurement) this.measurement.summary.parents++
+        }
+        this.measurement?.resolved(url, release.parent ? 'parent' : release.kept ? 'kept' : 'resolved')
         this.queue.resolve(url, {
             releaseUrl: release.releaseUrl,
             bandcampUrl: bandcampUrl ?? release.bandcampUrl,
@@ -304,7 +342,20 @@ export class EmailImportPass {
     private async save({ emailCount, feedItems }: EmailSaveBatch): Promise<void> {
         // A cancelled or failed import saves nothing more.
         this.signal.throwIfAborted()
-        this.resurfaced += await this.feedRepository.ingestFeedItems(feedItems)
+        this.measurement?.save(true)
+        try {
+            await this.feedRepository.ingestFeedItems(
+                feedItems,
+                this.newReleases,
+                this.measurement ? (id, urls) => this.measurement?.committed(id, urls) : undefined,
+            )
+            if (this.measurement) {
+                this.measurement.summary.items += feedItems.length
+                this.measurement.summary.saved += emailCount
+            }
+        } finally {
+            this.measurement?.save(false)
+        }
         this.imported += feedItems.length
         this.saved += emailCount
         this.resumeReader?.()
@@ -346,15 +397,18 @@ export class EmailImportPass {
             phase: 'completed',
             totalProcessed: this.saved,
             totalImported: this.imported,
-            newlyImported:
-                (await this.feedRepository.countItemsIngestedAfterDate(this.startedAt)) + this.resurfaced,
+            newlyImported: this.newReleases.size,
             ...(this.skipped > 0 ? { skippedEmails: this.skipped } : {}),
         }
     }
 
     private async advanceCheckpoint(): Promise<void> {
         // Skipped emails are retried by the next import, which must therefore start before them.
-        if (!this.mailboxName || !this.newestReceivedAt || this.skipped > 0) return
+        const summary = this.measurement?.summary
+        if (!this.mailboxName || !this.newestReceivedAt || this.skipped > 0) {
+            if (summary) summary.checkpoint = this.skipped ? 'withheld' : 'unchanged'
+            return
+        }
 
         // A message dated in the future (a bad server clock) must not hide the mail that really
         // arrives before then
@@ -362,11 +416,15 @@ export class EmailImportPass {
         // The import itself succeeded; without a checkpoint the next one is just slower
         await this.feedRepository
             .advanceEmailImportCheckpoint(this.vendor, this.mailboxName, coveredUntil)
-            .catch(error =>
+            .then(() => {
+                if (summary) summary.checkpoint = 'advanced'
+            })
+            .catch(error => {
+                if (summary) summary.checkpoint = 'failed'
                 log.errorEvent('feed.import.checkpoint.failed', {
                     importId: this.importId,
                     ...diagnosticErrorSummary(error),
-                }),
-            )
+                })
+            })
     }
 }

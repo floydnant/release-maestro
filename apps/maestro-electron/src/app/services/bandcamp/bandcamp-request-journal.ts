@@ -1,131 +1,186 @@
 import type { Response } from 'undici'
-import { BandcampRequestGate, BandcampRequestPurpose } from './bandcamp-request-gate'
+import type {
+    BandcampView,
+    EmailImportTrigger,
+    GateView,
+    ImportDelay,
+    RecentRequest,
+    ReleaseDecision,
+    TrafficPurpose,
+} from '@release-maestro/core'
+import { importContext } from '../../logging/logger'
+import { publicReleaseUrl } from '../../logging/identity'
+import { BandcampHistory } from './bandcamp-history'
+import { ImportMeasurements, requestContext } from './import-measurements'
 
-/** The requests a snapshot lists, newest last. */
-const RECENT_ENTRIES = 20
-const WINDOW_SECONDS = 300
-const emptyCounts = () => ({
-    feed: { requests: 0, rateLimited: 0 },
-    import: { requests: 0, rateLimited: 0 },
-    preview: { requests: 0, rateLimited: 0 },
-})
+const RECENT_ENTRIES = 1000
 export type BandcampRequestDetails = {
     url: string
-    purpose: BandcampRequestPurpose
+    purpose: TrafficPurpose
     queuedAt: number
     chainId: number
     hop: number
+    retry?: number
 }
 
-type RequestEntry = {
-    chainId: number
-    hop: number
-    startedAt: number
-    purpose: BandcampRequestPurpose
-    url: string
-    queueWaitMs: number
-    status: number | null
-    durationMs: number | null
-    retryAfter: string | null
-    redirectTo?: string
-    cookies?: { name: string; domain: string | null }[]
-    error?: string
-    gate: BandcampRequestGate['state']
-}
-
-const publicUrl = (url: string): string => {
-    const parsed = new URL(url)
-    return parsed.origin + parsed.pathname
-}
-
-/** Local measurements of real requests. Query strings, cookie values and email content are excluded. */
+/** Only an actual fetch earns a request row. A cache hit or gate decision
+ * can be observed independently, even when both occur on the same hop. */
 export class BandcampRequestJournal {
-    private entries: RequestEntry[] = []
-    private cacheHits = 0
-    private seconds = new Map<number, ReturnType<typeof emptyCounts>>()
-
-    private prune(now: number): void {
-        for (const timestamp of this.seconds.keys()) {
-            if (timestamp <= Math.floor(now / 1000) - WINDOW_SECONDS) this.seconds.delete(timestamp)
-        }
+    private readonly entries: RecentRequest[] = []
+    private readonly decisions: ReleaseDecision[] = []
+    private attempts = 0
+    private changes = 0
+    private lostDecisions = false
+    private current?: ImportMeasurements
+    constructor(readonly history = new BandcampHistory()) {}
+    begin(importId: string, trigger: EmailImportTrigger, notify: (delay: ImportDelay | null) => void) {
+        const measurement = new ImportMeasurements(
+            importId,
+            trigger,
+            item => {
+                if (this.decisions.length >= RECENT_ENTRIES) {
+                    this.decisions.shift()
+                    this.lostDecisions = true
+                }
+                this.decisions.push(item)
+                this.changes++
+            },
+            notify,
+            Date.now(),
+            () => this.changes++,
+        )
+        this.current = measurement
+        this.history.save(measurement.snapshot())
+        return measurement
     }
-
-    cacheHit(): void {
-        this.cacheHits++
+    complete(measurement: ImportMeasurements) {
+        if (this.current !== measurement) return
+        this.history.save(measurement.finish())
+        this.current = undefined
     }
-
+    private forImport(id = importContext.getStore()) {
+        return id === this.current?.importId ? this.current : undefined
+    }
+    policy(gate: { readonly state: GateView }) {
+        this.current?.policy(gate.state)
+    }
+    queued() {
+        this.forImport()?.wait(requestContext.getStore()?.lookup, 'queued')
+    }
+    admitted(purpose: TrafficPurpose, granted: boolean) {
+        this.forImport()?.wait(requestContext.getStore()?.lookup)
+        this.history.increment(purpose, granted ? 'admissions' : 'refused')
+    }
+    cacheHit(purpose: TrafficPurpose, admitted: boolean) {
+        this.history.increment(purpose, 'cacheHits')
+        if (admitted) this.history.increment(purpose, 'afterAdmission')
+        const summary = this.forImport()?.summary
+        if (summary) summary.cacheHits++
+    }
     start(
-        { url, purpose, queuedAt, chainId, hop }: BandcampRequestDetails,
-        gate: BandcampRequestGate['state'],
-    ): RequestEntry {
-        const entry: RequestEntry = {
+        { url, purpose, queuedAt, chainId, hop, retry }: BandcampRequestDetails,
+        gate: Pick<GateView, 'epoch'>,
+    ): RecentRequest {
+        const startedAt = Date.now()
+        const { lookup, itemId, retry: attempt } = requestContext.getStore() ?? {}
+        const hostname = new URL(url).hostname
+        const entry: RecentRequest = {
+            id: ++this.attempts,
             chainId,
             hop,
-            startedAt: Date.now(),
+            retry: retry ?? 0,
+            startedAt,
             purpose,
-            url: publicUrl(url),
-            queueWaitMs: Date.now() - queuedAt,
+            host: hostname === 'bandcamp.com' || hostname.endsWith('.bandcamp.com') ? 'Bandcamp' : 'custom',
+            url: publicReleaseUrl(url),
+            queueWaitMs: Math.max(0, startedAt - queuedAt),
+            epoch: gate.epoch,
             status: null,
             durationMs: null,
-            retryAfter: null,
-            gate,
+            retryAfterMs: null,
+            failed: false,
+            importId: importContext.getStore(),
+            lookup,
+            itemId,
         }
-        const second = Math.floor(entry.startedAt / 1000)
-        const counts = this.seconds.get(second) ?? emptyCounts()
-        counts[purpose].requests++
-        this.seconds.set(second, counts)
-        this.prune(entry.startedAt)
+        entry.retry += attempt ?? 0
         this.entries.push(entry)
         if (this.entries.length > RECENT_ENTRIES) this.entries.shift()
+        this.history.increment(purpose, 'starts')
+        this.history.increment(purpose, 'queueMs', entry.queueWaitMs)
+        if ((retry ?? 0) > 0 || (!hop && attempt)) this.history.increment(purpose, 'retries')
+        const run = this.forImport()
+        if (run) {
+            run.wait(lookup, 'network')
+            run.summary.starts++
+            run.summary.queueMs += entry.queueWaitMs
+        }
         return entry
     }
-
-    response(entry: RequestEntry, response: Response): void {
+    response(entry: RecentRequest, response: Response, retryAfterMs: number | null = null) {
+        entry.headersAt = Date.now()
         entry.status = response.status
-        const counts = this.seconds.get(Math.floor(entry.startedAt / 1000))
-        if (response.status === 429 && counts) counts[entry.purpose].rateLimited++
-        entry.retryAfter = response.headers.get('Retry-After')
-        const location = response.headers.get('Location')
-        const destination = location ? URL.parse(location, entry.url) : null
-        if (destination && ['http:', 'https:'].includes(destination.protocol))
-            entry.redirectTo = publicUrl(destination.href)
-        const cookies = response.headers.getSetCookie().map(header => ({
-            name: header.slice(0, header.indexOf('=')),
-            domain: header.match(/;\s*domain=([^;]+)/i)?.[1] ?? null,
-        }))
-        if (cookies.length) entry.cookies = cookies
+        entry.retryAfterMs = retryAfterMs
+        this.history.increment(entry.purpose, 'responses')
+        if (response.status === 429) {
+            this.history.increment(entry.purpose, 'rateLimited')
+            const run = this.forImport(entry.importId)
+            if (run) run.summary.rateLimited++
+        }
+        if ([301, 302, 303, 307, 308].includes(response.status)) {
+            this.history.increment(entry.purpose, 'redirects')
+            const location = response.headers.get('Location')
+            const destination = location ? URL.parse(location, entry.url) : null
+            if (destination) entry.redirectTo = publicReleaseUrl(destination.href)
+        }
     }
-
-    finish(entry: RequestEntry, error?: string): void {
-        entry.durationMs = Date.now() - entry.startedAt
-        if (error) entry.error = error
-        if (process.env.RELEASE_MAESTRO_BANDCAMP_DIAGNOSTICS === '1')
-            console.info('[Bandcamp request]', JSON.stringify(entry))
+    finish(entry: RecentRequest, error?: string) {
+        entry.durationMs = Math.max(0, Date.now() - entry.startedAt)
+        entry.failed = !!error
+        if (process.env.RELEASE_MAESTRO_BANDCAMP_DIAGNOSTICS === '1') {
+            const { url, redirectTo, ...attributes } = entry
+            console.info('[Bandcamp request]', attributes)
+        }
+        this.history.increment(entry.purpose, 'finished')
+        this.history.increment(entry.purpose, 'durationMs', entry.durationMs)
+        if (error) this.history.increment(entry.purpose, 'failed')
+        const run = this.forImport(entry.importId)
+        if (run) {
+            run.summary.networkMs += entry.durationMs
+            run.wait(entry.lookup)
+        }
     }
-
-    snapshot(now = Date.now()) {
-        const counts = (windowMs: number) => {
-            const result = emptyCounts()
-            // One-second buckets keep counts bounded and independent of journal eviction.
-            for (const [second, counts] of this.seconds) {
-                if (second <= Math.floor((now - windowMs) / 1000)) continue
-                for (const purpose of ['feed', 'import', 'preview'] satisfies BandcampRequestPurpose[]) {
-                    result[purpose].requests += counts[purpose].requests
-                    result[purpose].rateLimited += counts[purpose].rateLimited
-                }
+    hydration(itemId: string, result: ReleaseDecision['hydration']) {
+        if (result === 'rate limited') this.history.increment('feed', 'affected')
+        for (const decision of this.decisions) {
+            if (decision.itemId === itemId) {
+                decision.hydration = result
+                this.changes++
             }
-            return result
-        }
-        return {
-            recordedAt: now,
-            cacheHits: this.cacheHits,
-            lastMinute: counts(60_000),
-            lastFiveMinutes: counts(300_000),
-            recent: this.entries.map(entry => ({ ...entry })),
         }
     }
-
-    rateLimited(gate: BandcampRequestGate['state']): void {
-        console.warn('[Bandcamp rate limit]', JSON.stringify({ ...gate, ...this.snapshot() }))
+    async view(gate: GateView, previous: number | null): Promise<BandcampView> {
+        const history = await this.history.read()
+        const revision = this.history.revision + this.changes
+        const active = this.current?.snapshot()
+        return {
+            revision,
+            gate,
+            now: Date.now(),
+            active,
+            delay: this.current?.delay,
+            gap: this.history.gap || this.lostDecisions,
+            evicted: Math.max(0, this.attempts - RECENT_ENTRIES),
+            data:
+                previous === revision
+                    ? undefined
+                    : {
+                          history: history.filter(
+                              r => r.kind !== 'import' || r.importId !== active?.importId,
+                          ),
+                          requests: this.entries,
+                          decisions: this.decisions,
+                      },
+        }
     }
 }

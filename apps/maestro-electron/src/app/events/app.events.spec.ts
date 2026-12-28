@@ -213,7 +213,7 @@ it('lets the folder service validate relative paths from existing settings', asy
 
 it('rejects desktop requests from Diagnostics and viewer requests from the main window', async () => {
     const windows = await import('../diagnostics-window')
-    const viewerFrame = { ...frame }
+    const viewerFrame = { ...frame, isDestroyed: () => false }
     const viewerSender = { mainFrame: viewerFrame }
     const viewerEvent = { sender: viewerSender, senderFrame: viewerFrame }
     const pin = jest.fn()

@@ -18,6 +18,7 @@ import { Subject } from 'rxjs'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { rendererErrors } from '../core/logging/logging-error-handler'
 import { empty, followViewer } from './viewer-state'
+import { BandcampComponent } from './bandcamp.component'
 import { OverviewComponent } from './overview.component'
 import { DiagnosticTableComponent } from './diagnostic-table.component'
 
@@ -27,7 +28,7 @@ export const viewerConfig: ApplicationConfig = {
         { provide: ErrorHandler, useValue: rendererErrors },
     ],
 }
-const sections = ['Overview', 'Logs'] as const
+const sections = ['Overview', 'Bandcamp', 'Logs'] as const
 type Section = (typeof sections)[number]
 function lastSection(): Section {
     try {
@@ -38,7 +39,7 @@ function lastSection(): Section {
 }
 @Component({
     selector: 'app-root',
-    imports: [HlmButton, OverviewComponent, DiagnosticTableComponent],
+    imports: [HlmButton, OverviewComponent, DiagnosticTableComponent, BandcampComponent],
     templateUrl: './diagnostics.component.html',
     changeDetection: ChangeDetectionStrategy.OnPush,
     host: { class: 'flex h-full flex-col', '(document:keydown)': 'shortcut($event)' },
@@ -47,7 +48,15 @@ export class DiagnosticsComponent {
     private readonly injector = inject(Injector)
     private readonly navigation = viewChild.required<ElementRef<HTMLElement>>('navigation')
     private readonly retryButton = viewChild<ElementRef<HTMLButtonElement>>('retryButton')
+    readonly target = signal<{ id: string } | null>(null)
     constructor() {
+        effect(() => {
+            const id = this.state().snapshot?.focusImport
+            if (id) {
+                this.target.set({ id })
+                this.show('Bandcamp')
+            }
+        })
         effect(() => {
             const retry = this.retryButton()?.nativeElement
             if (!this.state().unavailable && retry && retry === document.activeElement)
@@ -66,6 +75,7 @@ export class DiagnosticsComponent {
         session: '',
     })
     show(section: Section) {
+        if (section !== 'Bandcamp') this.target.set(null)
         if (section !== 'Logs') this.scope.set({ operation: '', session: '' })
         this.section.set(section)
         try {

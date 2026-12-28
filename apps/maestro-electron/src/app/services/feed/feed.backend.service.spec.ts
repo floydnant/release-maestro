@@ -1,3 +1,4 @@
+import { ImportMeasurements } from '../bandcamp/import-measurements'
 import undici, { Response } from 'undici'
 import { defer, lastValueFrom, of, Subject, tap, toArray } from 'rxjs'
 import { fromPartial } from '@total-typescript/shoehorn'
@@ -101,11 +102,16 @@ describe('FeedBackendService email import', () => {
         )
     })
 
-    const runImport = async (abortController = new AbortController()) => {
+    const runImport = async (abortController = new AbortController(), measurement?: ImportMeasurements) => {
         const reported: EmailImportProgress[] = []
         const updates = lastValueFrom(
-            (await service.triggerEmailImport(abortController.signal)).pipe(
-                tap(update => reported.push(update)),
+            (
+                await service.triggerEmailImport(abortController.signal, measurement?.importId, measurement)
+            ).pipe(
+                tap(update => {
+                    reported.push(update)
+                    measurement?.progress(update, 'manual')
+                }),
                 toArray(),
             ),
         )
@@ -455,7 +461,9 @@ describe('FeedBackendService email import', () => {
                 }),
         )
         const ingest = jest.spyOn(feedRepository, 'ingestFeedItems')
-        const { updates, reported } = await runImport()
+        const decision = jest.fn()
+        const measurement = new ImportMeasurements(crypto.randomUUID(), 'manual', decision, jest.fn())
+        const { updates, reported } = await runImport(undefined, measurement)
         for (let current = 1; current <= 121; current++) {
             emails$.next({
                 ...releasePacket(
@@ -477,6 +485,19 @@ describe('FeedBackendService email import', () => {
             await updates
         }
         expect(ingest.mock.calls.map(([items]) => items.length)).toEqual([50, 50, 21])
+        expect(measurement.snapshot()).toMatchObject({
+            mode: 'full',
+            checkpoint: 'advanced',
+            saved: 121,
+            lookups: 1,
+            maxHeld: 120,
+            items: 121,
+        })
+        expect(decision.mock.calls[0]?.[0]).toMatchObject({
+            notification: 1,
+            lookup: 1,
+            itemId: expect.any(String),
+        })
         expect(reported.filter(update => update.phase === 'finishing').map(update => update.current)).toEqual(
             [0, 50, 100, 121],
         )
@@ -502,10 +523,12 @@ describe('FeedBackendService email import', () => {
                     }),
             )
         const ingest = feedRepository.ingestFeedItems.bind(feedRepository)
-        const writing = jest.spyOn(feedRepository, 'ingestFeedItems').mockImplementationOnce(async items => {
-            await saving
-            return ingest(items)
-        })
+        const writing = jest
+            .spyOn(feedRepository, 'ingestFeedItems')
+            .mockImplementationOnce(async (...args) => {
+                await saving
+                return ingest(...args)
+            })
         const { updates, reported } = await runImport()
         emails$.next(releasePacket('2026-10-01T21:40:12', 'https://test.bandcamp.com/track/saved-first'))
         emails$.next(releasePacket('2026-10-01T21:40:12', 'https://test.bandcamp.com/track/fails-second'))
@@ -545,9 +568,9 @@ describe('FeedBackendService email import', () => {
         const saving = new Promise<void>(resolve => (finishSaving = resolve))
         const ingest = feedRepository.ingestFeedItems.bind(feedRepository)
         let batches = 0
-        jest.spyOn(feedRepository, 'ingestFeedItems').mockImplementation(async items => {
+        jest.spyOn(feedRepository, 'ingestFeedItems').mockImplementation(async (...args) => {
             if (++batches === 2) await saving
-            return ingest(items)
+            return ingest(...args)
         })
         const { updates, reported } = await runImport()
         // Skipped and unrelated emails still count as handled, even when they produce no releases.
@@ -1331,6 +1354,37 @@ describe('FeedBackendService email import', () => {
         )
     })
 
+    it('attributes only this pass when a 20-email re-read starts in the same stored second', async () => {
+        jest.useFakeTimers({ now: new Date('2026-10-10T12:00:00Z'), doNotFake: ['setImmediate', 'nextTick'] })
+        try {
+            for (const total of [25, 20]) {
+                emails$ = new Subject()
+                const measurement = new ImportMeasurements(
+                    crypto.randomUUID(),
+                    'manual',
+                    jest.fn(),
+                    jest.fn(),
+                )
+                const { updates } = await runImport(undefined, measurement)
+                for (let current = 1; current <= total; current++)
+                    emails$.next({
+                        ...releasePacket('2026-10-01T21:40:12', 'https://test.bandcamp.com/album/' + current),
+                        current,
+                        total,
+                    })
+                emails$.complete()
+                const newlyImported = total === 25 ? 25 : 0
+                expect((await updates).at(-1)).toMatchObject({ phase: 'completed', newlyImported })
+                expect(measurement.snapshot()).toMatchObject({
+                    mode: total === 25 ? 'full' : 'incremental',
+                    newlyImported,
+                    saved: total,
+                })
+            }
+        } finally {
+            jest.useRealTimers()
+        }
+    })
     it('only reads mail received since a day before the checkpoint', async () => {
         const checkpoint = new Date('2026-10-01T21:40:12')
         await feedRepository.advanceEmailImportCheckpoint('APPLE_MAIL', 'Bandcamp', checkpoint)

@@ -1,0 +1,69 @@
+<div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 class="type-section-title">HTTP starts and rate limits</h2>
+    <div class="flex gap-2">
+        <button
+            hlmBtn
+            variant="outline"
+            size="sm"
+            [attr.aria-pressed]="!daily()"
+            (click)="daily.set(false); time.set(null)"
+        >
+            24 hours
+        </button>
+        <button
+            hlmBtn
+            variant="outline"
+            size="sm"
+            [attr.aria-pressed]="daily()"
+            (click)="daily.set(true); time.set(null)"
+        >
+            30 days
+        </button>
+    </div>
+</div>
+<div class="grid gap-2 rounded-lg bg-background-surface p-4">
+    <p class="type-body-sm text-content-muted">
+        Starts per {{ daily() ? 'day' : 'hour' }} · UTC ·
+        <span class="text-content-warning">● HTTP 429 received</span>
+    </p>
+    <div class="traffic-chart | flex h-32 items-stretch gap-1 border-b border-border-subtle">
+        @for (row of rows(); track row.start) {
+            <button
+                hlmBtn
+                variant="plain"
+                size="none"
+                class="flex min-w-0 flex-1 flex-col items-center justify-end gap-0 rounded-none hover:bg-background-elevated"
+                [attr.aria-label]="
+                    (row.start | date: 'MMM d HH:mm' : 'UTC') +
+                    ' UTC · ' +
+                    row.starts +
+                    ' starts · ' +
+                    row.limited +
+                    ' HTTP 429s'
+                "
+                [attr.aria-pressed]="selected()?.start === row.start"
+                (focus)="time.set(row.start)"
+                (click)="time.set(row.start)"
+            >
+                @if (row.limited) {
+                    <span class="text-content-warning">●</span>
+                }
+                <span
+                    class="w-full rounded-t-sm bg-content-secondary"
+                    [class.bg-content-success]="selected()?.start === row.start"
+                    [style.height.%]="row.starts ? row.percent * 0.8 : 1"
+                ></span>
+            </button>
+        }
+    </div>
+    <div class="flex justify-between type-body-sm text-content-secondary">
+        <span>{{ rows()[0]?.start | date: 'MMM d HH:mm' : 'UTC' }}</span>
+        <span>{{ now() | date: 'MMM d HH:mm' : 'UTC' }}</span>
+    </div>
+    @if (selected(); as row) {
+        <p class="type-body-sm tabular-nums">
+            {{ row.start | date: 'MMM d HH:mm' : 'UTC' }} UTC · {{ row.starts }} starts · {{ row.feed }} feed
+            · {{ row.import }} import · {{ row.preview }} preview · {{ row.limited }} HTTP 429s
+        </p>
+    }
+</div>

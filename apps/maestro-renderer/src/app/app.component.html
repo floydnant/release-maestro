@@ -366,6 +366,9 @@
                         }
                     }
                 </p>
+                @if (!isImportRoute()) {
+                    <app-import-delay />
+                }
                 <app-email-import-indicator
                     [update]="feedService.emailImportUpdate()"
                     [hidden]="isImportRoute()"

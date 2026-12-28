@@ -89,12 +89,19 @@ const feedItemsForEmail = (
  * their place too, which keeps the saved count in step with the export.
  */
 export class EmailImportQueue {
+    private blocking?: number
+    get blocked() {
+        return { front: this.blocking, behind: Math.max(0, this.waiting.length - 1) }
+    }
     /** Not yet ready, in export order: the first waits for a parent album, the rest wait behind it. */
     private readonly waiting: (BandcampEmailFeedSourceItem | null)[] = []
     /** Ready to save, in export order: each email's feed items. */
     private readonly ready: FeedItemWithPurchases[][] = []
-    /** Track and custom-domain links, shared across emails. Null while the lookup runs. */
-    private readonly releases = new Map<string, ResolvedRelease | null>()
+    /** The lookup number belongs to the existing per-pass deduplication index. */
+    private readonly releases = new Map<string, { lookup: number; release?: ResolvedRelease }>()
+    lookup(url: string) {
+        return this.releases.get(url)?.lookup
+    }
 
     /** Emails not yet handed out for saving. */
     get size(): number {
@@ -102,7 +109,10 @@ export class EmailImportQueue {
     }
 
     /** Queues an email and returns the release links that still need a lookup. */
-    enqueue(email: BandcampEmailFeedSourceItem | null): string[] {
+    enqueue(
+        email: BandcampEmailFeedSourceItem | null,
+        observe?: (urls: string[], lookups: string[]) => void,
+    ): string[] {
         this.waiting.push(email)
         const urls =
             email === null
@@ -113,14 +123,16 @@ export class EmailImportQueue {
         const lookups: string[] = []
         for (const url of urls) {
             if (!needsLookup(url) || this.releases.has(url)) continue
-            this.releases.set(url, null)
+            this.releases.set(url, { lookup: this.releases.size + 1 })
             lookups.push(url)
         }
+        observe?.(urls, lookups)
         return lookups
     }
 
     resolve(url: string, release: ResolvedRelease): void {
-        this.releases.set(url, release)
+        const item = this.releases.get(url)
+        if (item) item.release = release
     }
 
     /**
@@ -144,8 +156,13 @@ export class EmailImportQueue {
 
     /** Builds each email's feed items once, when it and every email before it are ready. */
     private moveReadyEmails(): void {
-        const releaseUrlOf = (url: string) =>
-            this.releases.has(url) ? (this.releases.get(url) ?? undefined) : { releaseUrl: url }
+        this.blocking = undefined
+        const releaseUrlOf = (url: string) => {
+            const item = this.releases.get(url)
+            if (!item) return { releaseUrl: url }
+            if (!item.release) this.blocking = item.lookup
+            return item.release
+        }
         let moved = 0
         for (const email of this.waiting) {
             const feedItems = email === null ? [] : feedItemsForEmail(email, releaseUrlOf)

@@ -2,6 +2,7 @@ import { inject, Injectable } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import {
     assertUnreachable,
+    delayLabels,
     EmailImportProgressUpdate,
     EmailImportTrigger,
     FeedItemView,
@@ -9,7 +10,7 @@ import {
     ScrapedLinkMetadata,
     USE_SAME_MESSAGE,
 } from '@release-maestro/core'
-import { EMPTY, merge, Subject } from 'rxjs'
+import { EMPTY, merge, Subject, switchMap, timer, map, of } from 'rxjs'
 import { UiSideException } from '../../shared/ui-facing.exceptions'
 import { ElectronService } from './electron/electron.service'
 
@@ -84,6 +85,35 @@ export class FeedService {
     readonly emailImportUpdate = toSignal(merge(this.emailImportProgress$, this.manualStartFailures), {
         initialValue: null,
     })
+
+    readonly delay = toSignal(
+        (this.electronService.isElectron
+            ? (this.electronService.api.emailImportDelay$ ?? EMPTY)
+            : EMPTY
+        ).pipe(
+            switchMap(reason => {
+                if (!reason) return of(null)
+                const label = delayLabels[reason.phase]
+                const until = reason.until
+                return until
+                    ? timer(0, 1000).pipe(
+                          map(() => {
+                              const seconds = Math.ceil((until - Date.now()) / 1000)
+                              return {
+                                  id: reason.importId,
+                                  label:
+                                      seconds > 0 ? label + ' · ' + seconds + 's' : 'Checking availability',
+                              }
+                          }),
+                      )
+                    : of({ id: reason.importId, label })
+            }),
+        ),
+        { initialValue: null },
+    )
+    inspectImport(id: string) {
+        return this.electronService.api.inspectImport(id)
+    }
 
     /** Resolves when the import settles. An `auto` request is a no-op unless the last import is stale. */
     async triggerEmailImport(trigger: EmailImportTrigger) {

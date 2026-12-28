@@ -30,6 +30,7 @@ describe('EmailImportService', () => {
             fromPartial({ triggerEmailImport }),
             fromPartial({ getMailboxName: () => mailboxName }),
             stateStore,
+            undefined,
             update => updates.push(update),
             () => now,
             platform,

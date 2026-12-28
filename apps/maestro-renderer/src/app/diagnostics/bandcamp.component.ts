@@ -1,0 +1,137 @@
+import { DatePipe, DecimalPipe } from '@angular/common'
+import {
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    input,
+    linkedSignal,
+    output,
+    signal,
+} from '@angular/core'
+import { toSignal } from '@angular/core/rxjs-interop'
+import {
+    delayLabels,
+    type BandcampView,
+    type ImportSummary,
+    type TrafficInterval,
+    type ViewerApi,
+    type RecentRequest,
+} from '@release-maestro/core'
+import { HlmButton } from '@spartan-ng/helm/button'
+import { HlmInput } from '@spartan-ng/helm/input'
+import { catchError, defer, expand, of, scan, startWith, Subject, switchMap, timer } from 'rxjs'
+import { ImportSummaryComponent } from './import-summary.component'
+import { TrafficChartComponent } from './traffic-chart.component'
+
+const tabs = ['Gate', 'Traffic', 'Imports', 'Requests'] as const
+type Tab = (typeof tabs)[number]
+function observe(api: ViewerApi) {
+    return defer(() => api.traffic(null)).pipe(
+        expand(page => timer(1000).pipe(switchMap(() => api.traffic(page.revision))), 1),
+        scan((last: BandcampView, current) => ({ ...current, data: current.data ?? last.data })),
+        catchError(() => of(null)),
+    )
+}
+@Component({
+    selector: 'app-bandcamp',
+    imports: [HlmButton, HlmInput, DatePipe, DecimalPipe, ImportSummaryComponent, TrafficChartComponent],
+    templateUrl: './bandcamp.component.html',
+    changeDetection: ChangeDetectionStrategy.OnPush,
+    host: { class: 'min-h-0 flex-1 overflow-y-auto' },
+})
+export class BandcampComponent {
+    readonly target = input.required<{ id: string } | null>()
+    readonly session = input.required<string>()
+    readonly inspect = output<{ session: string; operation: string; query?: string }>()
+    readonly tabs = tabs
+    readonly tab = linkedSignal<Tab>(() => (this.target() ? 'Imports' : 'Gate'))
+    readonly pinned = linkedSignal(() => this.target()?.id ?? '')
+    readonly selected = linkedSignal(() => this.pinned())
+    readonly query = signal('')
+    readonly limit = signal(30)
+    readonly retry = new Subject<void>()
+    readonly state = toSignal(
+        this.retry.pipe(
+            startWith(undefined),
+            switchMap(() => (window.diagnostics ? observe(window.diagnostics) : of(null))),
+        ),
+    )
+    readonly delayLabels = delayLabels
+    readonly history = computed(() => this.state()?.data?.history ?? [])
+    readonly intervals = computed(() =>
+        this.history().filter((r): r is TrafficInterval => r.kind === 'traffic'),
+    )
+    readonly totals = computed(() => {
+        const totals = {
+            feed: 0,
+            import: 0,
+            preview: 0,
+            starts: 0,
+            admissions: 0,
+            rateLimited: 0,
+            cooldowns: 0,
+            affected: 0,
+            refused: 0,
+            cacheHits: 0,
+            afterAdmission: 0,
+            retries: 0,
+            redirects: 0,
+            failed: 0,
+            finished: 0,
+            durationMs: 0,
+        }
+        for (const row of this.intervals()) {
+            for (const key of Object.keys(totals) as (keyof typeof totals)[]) {
+                if (key === 'feed' || key === 'preview' || key === 'import') continue
+                totals[key] += row[key]
+            }
+            totals[row.purpose] += row.starts
+        }
+        return totals
+    })
+    readonly imports = computed(() => {
+        const selected = this.pinned()
+        const rows = this.history()
+            .filter((r): r is ImportSummary => r.kind === 'import')
+            .reverse()
+        const active = this.state()?.active
+        if (active) rows.unshift(active)
+        const i = rows.findIndex(row => row.importId === selected)
+        if (i > 0) rows.unshift(...rows.splice(i, 1))
+        return rows
+    })
+    readonly missing = computed(
+        () => !!this.selected() && !this.imports().some(r => r.importId === this.selected()),
+    )
+    openImport(id: string) {
+        this.pinned.set(id)
+        this.selected.set(id)
+        this.show('Imports')
+    }
+    readonly decisions = computed(
+        () => this.state()?.data?.decisions.filter(r => r.importId === this.selected()) ?? [],
+    )
+    readonly requests = computed(() => {
+        const query = this.query().toLowerCase().trim()
+        return (
+            this.state()
+                ?.data?.requests.filter(r => !query || JSON.stringify(r).toLowerCase().includes(query))
+                .reverse() ?? []
+        )
+    })
+    show(tab: Tab) {
+        this.tab.set(tab)
+        this.limit.set(30)
+    }
+    find(id: string) {
+        this.query.set(id)
+        this.show('Requests')
+    }
+    related(row: RecentRequest) {
+        this.inspect.emit({
+            session: this.session(),
+            operation: row.importId ?? '',
+            query: row.importId ? '' : (row.itemId ?? '"chainId":' + row.chainId),
+        })
+    }
+}

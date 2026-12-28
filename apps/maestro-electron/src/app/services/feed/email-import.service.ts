@@ -1,4 +1,7 @@
+import type { ImportMeasurements } from '../bandcamp/import-measurements'
+import type { BandcampRequestJournal } from '../bandcamp/bandcamp-request-journal'
 import {
+    delayLabels,
     diagnosticErrorSummary,
     EmailImportProgress,
     EmailImportProgressUpdate,
@@ -45,6 +48,7 @@ const broadcastToMain: BroadcastProgress = update => {
 }
 
 interface RunningImport {
+    measurement?: ImportMeasurements
     readonly importId: string
     startedAt: number
     /** Mutable: a manual request takes over the reporting of a running auto import. */
@@ -75,6 +79,7 @@ export class EmailImportService {
         private readonly email: EmailBackendRepository,
         /** Lives in the data dir next to the library state; wired in di.ts. */
         private readonly stateStore: PersistentStore<EmailImportState>,
+        private readonly journal?: BandcampRequestJournal,
         private readonly broadcast: BroadcastProgress = broadcastToMain,
         private readonly now: () => number = () => Date.now(),
         private readonly platform: NodeJS.Platform = process.platform,
@@ -113,6 +118,15 @@ export class EmailImportService {
             mailboxName: this.mailboxName(),
             latest: { phase: 'started' },
         }
+        started.measurement = this.journal?.begin(started.importId, trigger, delay => {
+            const win = appWindows.main
+            if (!win || win.isDestroyed()) return
+            try {
+                toRendererEmitter(win.webContents).send(ipcOperations.emailImportDelay, delay)
+            } catch {
+                // A renderer closing during a status update must never interrupt admission.
+            }
+        })
         this.running = started
         log.info('feed.import.started', { importId: started.importId, trigger })
         this.settled = importContext
@@ -124,6 +138,7 @@ export class EmailImportService {
                 }),
             )
             .finally(() => {
+                if (started.measurement) this.journal?.complete(started.measurement)
                 this.running = null
             })
         return this.settled
@@ -135,7 +150,13 @@ export class EmailImportService {
         const progress = running.latest
         const phase =
             progress.phase === 'finishing' ? 'Resolving releases and saving in order' : 'Reading Mail'
-        return { operation: running.importId, label: 'Email import', phase, startedAt: running.startedAt }
+        const delay = running.measurement?.delay
+        return {
+            operation: running.importId,
+            label: 'Email import',
+            phase: delay ? delayLabels[delay.phase] : phase,
+            startedAt: running.startedAt,
+        }
     }
 
     cancel(): void {
@@ -165,6 +186,7 @@ export class EmailImportService {
     }
 
     private report(running: RunningImport, progress: EmailImportProgress): void {
+        running.measurement?.progress(progress, running.trigger)
         running.latest = progress
         this.broadcast({ ...progress, trigger: running.trigger })
         if (progress.phase === 'started' || progress.phase === 'processing') return
@@ -197,6 +219,7 @@ export class EmailImportService {
             const progress$ = await this.feed.triggerEmailImport(
                 running.abortController.signal,
                 running.importId,
+                running.measurement,
             )
             await lastValueFrom(progress$.pipe(tap(report)), { defaultValue: undefined })
         } catch (error) {

@@ -45,6 +45,9 @@ for (const [width, height] of [
                             })),
                         }
                     },
+                    traffic: async () => {
+                        throw new Error('Unavailable')
+                    },
                     pin: async () => undefined,
                     logDiagnostic: async () => undefined,
                     copyEvent: async () => {
@@ -170,6 +173,9 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
                         }))
                         .slice(reset ? 0 : (cursor?.offset ?? 0)),
                 }
+            },
+            traffic: async () => {
+                throw new Error('Unavailable')
             },
             pin: async () => undefined,
             logDiagnostic: async () => undefined,
