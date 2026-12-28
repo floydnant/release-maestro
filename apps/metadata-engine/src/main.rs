@@ -310,7 +310,7 @@ fn handle_read_file(emitter: &Emitter, request: Request) {
             ));
         }
     };
-    ensure_cache_dir(&params.cover_art_cache_dir);
+    ensure_cache_dir(&params.cover_art_cache_dir, &request.id);
 
     match read_song_metadata_v2(Path::new(&params.path), params.cover_art_cache_dir) {
         Ok(song) => match serde_json::to_value(&song) {
@@ -337,7 +337,7 @@ fn handle_write_tags(emitter: &Emitter, request: Request) {
             ));
         }
     };
-    ensure_cache_dir(&params.cover_art_cache_dir);
+    ensure_cache_dir(&params.cover_art_cache_dir, &request.id);
 
     match update_song_metadata(&params.path, params.update, params.cover_art_cache_dir) {
         Ok(song) => match serde_json::to_value(&song) {
@@ -520,7 +520,7 @@ fn run_read_files(
     cancel: Arc<AtomicBool>,
     finished: Arc<AtomicBool>,
 ) {
-    ensure_cache_dir(&params.cover_art_cache_dir);
+    ensure_cache_dir(&params.cover_art_cache_dir, &id);
     let total = params.paths.len();
     let mut count = 0usize;
 
@@ -616,7 +616,7 @@ fn run_scan(
     cancel: Arc<AtomicBool>,
     finished: Arc<AtomicBool>,
 ) {
-    ensure_cache_dir(&params.cover_art_cache_dir);
+    ensure_cache_dir(&params.cover_art_cache_dir, &id);
 
     // Collect the file list up front so progress events can report a total.
     let mut files: Vec<PathBuf> = Vec::new();
@@ -728,8 +728,12 @@ fn prescan_fact(path: &Path, metadata: &std::fs::Metadata) -> Option<PrescanFile
     })
 }
 
-fn ensure_cache_dir(dir: &str) {
+fn ensure_cache_dir(dir: &str, request_id: &str) {
     if std::fs::create_dir_all(dir).is_err() {
-        diagnostic("error", "metadata.cover-art.cache-dir-failed", None);
+        diagnostic(
+            "error",
+            "metadata.cover-art.cache-dir-failed",
+            Some(request_id),
+        );
     }
 }

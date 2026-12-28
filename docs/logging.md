@@ -20,4 +20,7 @@ positions. Do not log individual files, scan ticks or successful request URLs.
 OpenTelemetry semantics offline. No exporter runs. Normal writes batch for up to 100 ms and drain
 early at 64 KiB. Pending and in-flight batches are bounded independently. A write failure leaves
 the app running. The next successful batch reports lost data. Shutdown flushes inside the shared
-deadline. The fatal monitor attempts one final synchronous append.
+ten-second deadline. If cleanup is still running with 250 ms left, the app records the current
+step and requests an asynchronous flush. A stalled disk can prevent that record from reaching the file.
+Only the uncaught exception monitor attempts a synchronous append. If Electron continues running,
+subsequent events resume ordinary batching.

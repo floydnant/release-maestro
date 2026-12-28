@@ -1,11 +1,38 @@
-import { ErrorHandler, Injectable } from '@angular/core'
+import type { ErrorHandler } from '@angular/core'
 import { createRendererLogger } from './logger'
 
-const log = createRendererLogger('angular')
+const angular = createRendererLogger('angular')
+const bootstrap = createRendererLogger('bootstrap')
 
-@Injectable()
 export class LoggingErrorHandler implements ErrorHandler {
+    private starting = true
+    private readonly pending = new Map<unknown, ReturnType<typeof setTimeout>>()
+
     handleError(error: unknown): void {
-        log.error('angular.unhandled-error', error)
+        if (!this.starting) return angular.error('angular.unhandled-error', error)
+        // Angular forwards startup errors here before rejecting bootstrapApplication
+        // with the same value. Give the rejection handler one turn to classify it.
+        if (this.pending.has(error)) return
+        this.pending.set(
+            error,
+            setTimeout(() => {
+                this.pending.delete(error)
+                angular.error('angular.unhandled-error', error)
+            }, 0),
+        )
+    }
+
+    async start(application: Promise<unknown>) {
+        try {
+            await application
+        } catch (error) {
+            clearTimeout(this.pending.get(error))
+            this.pending.delete(error)
+            bootstrap.error('renderer.bootstrap.failed', error)
+        } finally {
+            this.starting = false
+        }
     }
 }
+
+export const rendererErrors = new LoggingErrorHandler()

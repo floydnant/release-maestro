@@ -108,17 +108,53 @@ it('correlates a failed request with the scan that issued it on a reused worker'
         for (const scanId of [1, 2]) {
             const { id, done } = scanContext.run(scanId, () => service.startRequest('prescan', {}))
             child.stdout.write(
-                JSON.stringify({ type: 'response', id, ok: false, error: { message: 'private' } }) + '\n',
+                JSON.stringify({
+                    type: 'response',
+                    id,
+                    ok: false,
+                    error: { code: scanId === 1 ? 'BUSY' : 'private', message: 'private' },
+                }) + '\n',
             )
             await done
             expect(warn).toHaveBeenLastCalledWith('[main:metadata-worker] worker.request.failed', {
                 requestId: id,
                 method: 'prescan',
+                ...(scanId === 1 ? { errorCode: 'BUSY' } : {}),
                 scanId,
             })
         }
     } finally {
         warn.mockRestore()
+        service.stop()
+    }
+})
+
+it('reports cooperative scan cancellation without a failure warning', async () => {
+    const child = worker()
+    mockSpawn.mockReturnValueOnce(child)
+    const service = new SidecarProcessService('metadata-engine')
+    const { id, done } = service.startRequest('read_files', {})
+    const warn = jest.spyOn(console, 'warn').mockImplementation()
+    const info = jest.spyOn(console, 'info').mockImplementation()
+    try {
+        child.stdout.write(
+            JSON.stringify({
+                type: 'response',
+                id,
+                ok: false,
+                error: { code: 'CANCELLED', message: 'private' },
+            }) + '\n',
+        )
+        await done
+        expect(warn).not.toHaveBeenCalled()
+        expect(info).toHaveBeenCalledWith('[main:metadata-worker] worker.request.cancelled', {
+            requestId: id,
+            method: 'read_files',
+            errorCode: 'CANCELLED',
+        })
+    } finally {
+        warn.mockRestore()
+        info.mockRestore()
         service.stop()
     }
 })

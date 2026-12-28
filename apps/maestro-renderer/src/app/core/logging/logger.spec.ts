@@ -29,3 +29,26 @@ describe('renderer logging', () => {
             })
     })
 })
+
+it('reports a bootstrap rejection once even if Angular forwarded it first', async () => {
+    const { LoggingErrorHandler } = await import('./logging-error-handler')
+    const handler = new LoggingErrorHandler()
+    const error = new Error('private')
+    const report = jest.spyOn(console, 'error').mockImplementation()
+    jest.useFakeTimers()
+    try {
+        handler.handleError(error)
+        await handler.start(Promise.reject(error))
+        jest.runOnlyPendingTimers()
+        expect(report).toHaveBeenCalledTimes(1)
+        expect(report).toHaveBeenCalledWith(
+            '[bootstrap] renderer.bootstrap.failed',
+            expect.objectContaining({ errorName: 'Error' }),
+        )
+        handler.handleError(error)
+        expect(report).toHaveBeenLastCalledWith('[angular] angular.unhandled-error', expect.anything())
+    } finally {
+        jest.useRealTimers()
+        report.mockRestore()
+    }
+})

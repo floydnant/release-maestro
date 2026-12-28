@@ -312,3 +312,31 @@ fn accepts_the_next_batch_immediately_after_a_terminal_response() {
     child.wait().expect("worker exit");
     let _ = std::fs::remove_dir_all(cache);
 }
+
+#[test]
+fn cache_failure_on_stderr_identifies_the_request_without_the_path() {
+    let path = unique_temp_path("me-private-cache");
+    std::fs::write(&path, "occupied").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_metadata-engine"))
+        .arg("--jsonl")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = serde_json::json!({
+        "type":"request", "id":"req-7", "method":"read_file",
+        "params":{"path":"missing.flac", "coverArtCacheDir":path}
+    });
+    writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+    let output = child.wait_with_output().unwrap();
+    std::fs::remove_file(path).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!stderr.contains("me-private-cache"));
+    assert!(stderr.lines().any(|line| {
+        let record = serde_json::from_str::<Value>(line).unwrap();
+        record["event"] == "metadata.cover-art.cache-dir-failed" && record["requestId"] == "req-7"
+    }));
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["id"], "req-7");
+}

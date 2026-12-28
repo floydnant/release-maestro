@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { metadataErrorCodes } from '../schemas/metadata.schema'
 
 export type DiagnosticFields = Record<string, string | number | boolean | null>
 const level = z.enum(['debug', 'info', 'warn', 'error'])
@@ -144,7 +145,7 @@ const providerNames =
 const options: Record<string, RegExp> = {
     provider: providerNames,
     step: new RegExp(
-        `^(?:loading the DI container|running global cleanup|destroying '${providerNames.source.slice(1, -1)}'|waiting for '${providerNames.source.slice(1, -1)}' to initialize)$`,
+        `^(?:flushing diagnostics|loading the DI container|running global cleanup|destroying '${providerNames.source.slice(1, -1)}'|waiting for '${providerNames.source.slice(1, -1)}' to initialize)$`,
     ),
     trigger: /^(auto|startup|manual|debug|onboarding)$/,
     outcome: /^(completed|cancelled|failed)$/,
@@ -155,8 +156,9 @@ const options: Record<string, RegExp> = {
     reason: /^(clean-exit|abnormal-exit|killed|crashed|oom|launch-failed|integrity-failure|unknown|idle|success|rate-limit)$/,
     errorName:
         /^(Unknown|Error|AppleMailExportError|TypeError|RangeError|SyntaxError|ReferenceError|AbortError|DOMException|NotAllowedError|NotSupportedError|TimeoutError)$/,
-    errorCode:
-        /^(EACCES|EIO|ENOENT|ENOSPC|EPERM|EBUSY|ECONNRESET|ETIMEDOUT|EPIPE|SCAN_ERROR|APPLE_MAIL_EXPORT_FAILED|SQLITE_[A-Z_]{1,24})$/,
+    errorCode: new RegExp(
+        `^(${metadataErrorCodes.join('|')}|EACCES|EIO|ENOENT|ENOSPC|EPERM|EBUSY|ECONNRESET|ETIMEDOUT|EPIPE|SCAN_ERROR|APPLE_MAIL_EXPORT_FAILED|SQLITE_[A-Z_]{1,24})$`,
+    ),
     method: /^(ping|cancel|scan|prescan|read_file|write_tags|read_files)$/,
     exportMode: /^(full|incremental)$/,
     purpose: /^(feed|import|preview)$/,

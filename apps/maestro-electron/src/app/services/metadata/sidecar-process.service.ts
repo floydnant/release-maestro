@@ -159,12 +159,16 @@ export class SidecarProcessService {
             const pending = this.pending.get(message.id)
             if (!pending) return
             this.pending.delete(message.id)
-            if (!message.ok)
-                log.warn('worker.request.failed', {
+            if (!message.ok) {
+                const fields = {
+                    errorCode: message.error?.code ?? null,
                     requestId: message.id,
                     method: pending.method,
                     scanId: pending.scanId,
-                })
+                }
+                if (fields.errorCode === 'CANCELLED') log.info('worker.request.cancelled', fields)
+                else log.warn('worker.request.failed', fields)
+            }
             pending.resolve(message)
         }
     }

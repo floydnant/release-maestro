@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { Observable } from 'rxjs'
 import {
     MetadataEvent,
@@ -16,7 +17,7 @@ import {
     SongMetadata,
     SongMetadataUpdate,
 } from '@release-maestro/core'
-import { createMainLogger } from '../../logging/logger'
+import { createMainLogger, scanContext } from '../../logging/logger'
 import { SidecarProcessService } from './sidecar-process.service'
 
 const log = createMainLogger('metadata')
@@ -97,7 +98,7 @@ export class MetadataBackendService {
     private cancel(requestId: string): void {
         // The worker can exit before it acknowledges cancellation. The scan reports its own outcome.
         void this.sidecar.send('cancel', { requestId }).catch(error => {
-            log.error('metadata.cancel.failed', error)
+            log.error('metadata.cancel.failed', error, { requestId, scanId: scanContext.getStore() ?? null })
         })
     }
 
@@ -126,7 +127,7 @@ export class MetadataBackendService {
                 },
             )
 
-            const onAbort = () => this.cancel(id)
+            const onAbort = AsyncLocalStorage.bind(() => this.cancel(id))
             abortSignal?.addEventListener('abort', onAbort, { once: true })
 
             done.then(
@@ -163,7 +164,7 @@ export class MetadataBackendService {
                 event => subscriber.next(translateScanEvent(event)),
             )
 
-            const onAbort = () => this.cancel(id)
+            const onAbort = AsyncLocalStorage.bind(() => this.cancel(id))
             abortSignal?.addEventListener('abort', onAbort, { once: true })
 
             done.then(
@@ -201,7 +202,7 @@ export class MetadataBackendService {
                 event => subscriber.next(translateScanEvent(event)),
             )
 
-            const onAbort = () => this.cancel(id)
+            const onAbort = AsyncLocalStorage.bind(() => this.cancel(id))
             abortSignal?.addEventListener('abort', onAbort, { once: true })
 
             done.then(

@@ -23,7 +23,7 @@ test('keeps named diagnostics private and flushes through app shutdown', async (
                     url: 'https://private.invalid/?key=secret',
                 },
             })
-            console.warn('NG0913: Never persist private mail')
+            for (let i = 0; i < 3; i++) console.warn('NG0913: Never persist private mail')
             console.warn('[feed] feed.retry')
         }, sourceTime)
         await expect(
@@ -49,6 +49,8 @@ test('keeps named diagnostics private and flushes through app shutdown', async (
             fields: { window: 'main', attempt: 2 },
         }),
     )
-    expect(events.filter(event => event.event === 'renderer.console')).toHaveLength(1)
+    expect(
+        events.filter(event => event.event === 'renderer.console').map(event => event.fields.repeated),
+    ).toEqual([0, 2])
     expect(await readFile(join(directory, 'log', 'README.md'), 'utf8')).toContain('sessionId')
 })

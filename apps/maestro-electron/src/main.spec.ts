@@ -129,6 +129,24 @@ describe('main-process shutdown', () => {
         expect(jest.getTimerCount()).toBe(0)
     })
 
+    it('keeps the original deadline when the diagnostic drive stalls', async () => {
+        const logger = await import('./app/logging/logger')
+        const stalled = deferred()
+        jest.spyOn(logger, 'flushLogging').mockReturnValue(stalled.promise)
+        const report = jest.spyOn(console, 'error').mockImplementation()
+        mockDestroyAll.mockResolvedValue()
+        mockApp.emit('before-quit', { preventDefault: jest.fn() })
+        await jest.advanceTimersByTimeAsync(9999)
+        expect(mockApp.quit).not.toHaveBeenCalled()
+        await jest.advanceTimersByTimeAsync(1)
+        expect(mockApp.quit).toHaveBeenCalledTimes(1)
+        expect(report).toHaveBeenCalledWith('[main:app-shutdown] app.cleanup.timed-out', {
+            step: 'flushing diagnostics',
+            timeoutMs: 10000,
+        })
+        stalled.resolve()
+    })
+
     it('still quits if dependency cleanup fails', async () => {
         const failure = new Error('database cleanup failed')
         mockDestroyAll.mockRejectedValue(failure)

@@ -1,3 +1,4 @@
+import { rendererErrors } from './app/core/logging/logging-error-handler'
 import { enableProdMode } from '@angular/core'
 import { bootstrapApplication } from '@angular/platform-browser'
 import { AppComponent } from './app/app.component'
@@ -14,4 +15,4 @@ if (webEnv.production) {
     enableProdMode()
 }
 
-bootstrapApplication(AppComponent, appConfig).catch(err => log.error('renderer.bootstrap.failed', err))
+void rendererErrors.start(bootstrapApplication(AppComponent, appConfig))

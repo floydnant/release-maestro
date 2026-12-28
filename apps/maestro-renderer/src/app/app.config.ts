@@ -11,12 +11,12 @@ import { provideTranslateService } from '@ngx-translate/core'
 import { provideTranslateHttpLoader } from '@ngx-translate/http-loader'
 import { appRoutes } from './app.routes'
 import { CoreModule } from './core/core.module'
-import { LoggingErrorHandler } from './core/logging/logging-error-handler'
+import { rendererErrors } from './core/logging/logging-error-handler'
 import { SharedModule } from './shared/shared.module'
 
 export const appConfig: ApplicationConfig = {
     providers: [
-        { provide: ErrorHandler, useClass: LoggingErrorHandler },
+        { provide: ErrorHandler, useValue: rendererErrors },
         provideZoneChangeDetection({ eventCoalescing: true }),
         provideHttpClient(withXhr(), withInterceptorsFromDi()),
         provideRouter(appRoutes),

@@ -63,12 +63,6 @@ export function writeDiagnosticEntry(entry: DiagnosticEntry, source: DiagnosticR
     files.enqueue(record(entry, source))
 }
 
-export function writeShutdownTimeout(timeoutMs: number, step: string) {
-    const entry = diagnosticEntry('error', 'app-shutdown', 'app.cleanup.timed-out', { timeoutMs, step })
-    console.error('[main:app-shutdown] app.cleanup.timed-out', entry.fields)
-    files?.finalWrite(record(entry))
-}
-
 export function createMainLogger(scope: string) {
     const emit = (
         level: DiagnosticEntry['level'],
