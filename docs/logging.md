@@ -29,3 +29,15 @@ The installation key stays in the configuration directory. First launch publishe
 private file with a hard link so concurrent launches use the same key. If the filesystem cannot
 create that link or the existing key is unsafe, logging continues without release IDs and records
 `diagnostics.identity.unavailable`. Keep the configuration directory out of support reports.
+
+## Watch a running operation
+
+Open Settings → Support → Diagnostics or press Cmd/Ctrl+Shift+D. Overview reads the current
+scan and import from their owners. In Logs, Cmd/Ctrl+F focuses search. Scrolling away from the
+newest row, inspecting an event or choosing Pause holds the current view. Resume catches up.
+
+Diagnostics has a separate preload and root component. Only the main window receives mail progress
+and artwork. macOS keeps Diagnostics open when the main window closes. Other platforms close both.
+The viewer pulls one page at a time, following the same file position across rotation. It checks
+for changes every 250 ms when caught up. Closing the window stops delivery. No reader timer runs
+in main. A gap means some events could not be retained, saved or read.

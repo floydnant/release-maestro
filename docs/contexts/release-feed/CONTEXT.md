@@ -46,7 +46,7 @@ _Avoid_: new emails only
 
 **Import**:
 One pass that turns exported emails into feed items. Only one runs at a time (`EmailImportService`).
-It streams progress to every window as `started`, then `processing` for each exported email (none
+It streams progress to the main window as `started`, then `processing` for each exported email (none
 when nothing was exported). After export ends, `finishing` keeps the import visibly active while
 queued release processing and saving settle. It remains cancellable in this phase.
 Progress in this phase counts handled emails after their release data is saved, including work
@@ -72,7 +72,7 @@ import includes them again.
 _Avoid_: scan (that is a music-library word), refresh
 
 **Auto import**:
-An _import_ the app starts on its own, on app start and on window focus, when the last import of any
+An _import_ the app starts on its own, on app start and when the app regains focus in its main window, when the last import of any
 trigger started more than an hour ago and a _mailbox_ is configured on macOS. It reports in the title
 bar like the startup library scan, except on the import route. A completed or failed one ends in a
 summary that hides after four seconds; a cancelled one ends in nothing. A manual request while one

@@ -1,0 +1,171 @@
+@let f = filter();
+<div class="log-filters | flex flex-wrap items-center gap-2 border-b border-border-subtle px-5 py-3">
+    <input
+        hlmInput
+        #search
+        type="search"
+        aria-label="Search logs"
+        placeholder="Search events and fields"
+        class="min-w-52 flex-1"
+        [value]="f.query"
+        (input)="update('query', search.value)"
+    />
+    <input
+        hlmInput
+        #operation
+        aria-label="Operation"
+        placeholder="Operation ID"
+        class="w-32"
+        [value]="f.operation"
+        (input)="update('operation', operation.value)"
+    />
+    <button hlmBtn size="sm" variant="ghost" (click)="reset()">Clear filters</button>
+    <div class="flex w-full flex-wrap items-end gap-2">
+        @for (key of filters; track key) {
+            <div class="grid gap-1">
+                <label class="type-label-sm text-content-muted" [for]="'filter-' + key">{{ key }}</label>
+                <hlm-select [value]="f[key]" (valueChange)="update(key, $event)">
+                    <hlm-select-trigger class="max-w-32" [buttonId]="'filter-' + key"
+                        ><hlm-select-value placeholder="All"
+                    /></hlm-select-trigger>
+                    <hlm-select-content *hlmSelectPortal>
+                        <hlm-select-item value="">All</hlm-select-item>
+                        @for (value of choices()[key]; track value) {
+                            <hlm-select-item [value]="value">{{
+                                key === 'Session'
+                                    ? value === sessionId()
+                                        ? 'Current'
+                                        : value.slice(0, 8)
+                                    : value
+                            }}</hlm-select-item>
+                        }
+                    </hlm-select-content>
+                </hlm-select>
+            </div>
+        }
+        <label class="grid gap-1 type-label-sm text-content-muted"
+            >From<input
+                hlmInput
+                #after
+                type="datetime-local"
+                [value]="f.after"
+                (input)="update('after', after.value)"
+        /></label>
+        <label class="grid gap-1 type-label-sm text-content-muted"
+            >Until<input
+                hlmInput
+                #before
+                type="datetime-local"
+                [value]="f.before"
+                (input)="update('before', before.value)"
+        /></label>
+    </div>
+</div>
+<div class="log-status | flex items-center justify-between px-5 py-2">
+    <span class="type-body-sm text-content-secondary"
+        >{{ visible().length }} events · {{ paused() ? 'Paused' : 'Following newest' }}</span
+    >
+    @if (paused()) {
+        <button hlmBtn size="sm" (click)="resume()">Resume · {{ incoming() }} new</button>
+    } @else {
+        <button hlmBtn size="sm" variant="secondary" (click)="pause()">Pause</button>
+    }
+</div>
+<div
+    #viewport
+    class="event-viewport | min-h-24 flex-1 overflow-auto px-3 [overflow-anchor:none]"
+    tabindex="0"
+    role="region"
+    aria-label="Events"
+    (scroll)="scroll()"
+>
+    <table
+        hlmTable
+        class="table-fixed"
+        aria-label="Diagnostic events"
+        [attr.aria-rowcount]="visible().length + 1"
+    >
+        <thead hlmTHead class="sticky top-0 z-10 bg-background-elevated">
+            <tr>
+                <th hlmTh class="w-32" scope="col">Time</th>
+                <th hlmTh class="w-22" scope="col">Level</th>
+                <th hlmTh scope="col">Event</th>
+                <th hlmTh class="w-24" scope="col">Process</th>
+                <th hlmTh class="w-32" scope="col">Subsystem</th>
+            </tr>
+        </thead>
+        <tbody hlmTBody>
+            @if (offset()) {
+                <tr aria-hidden="true" [style.height.px]="offset() * rowHeight">
+                    <td colspan="5"></td>
+                </tr>
+            }
+            @for (row of page(); track row; let i = $index) {
+                <tr
+                    hlmTr
+                    class="diagnostic-event | relative"
+                    [style.height.px]="rowHeight"
+                    [attr.aria-rowindex]="offset() + i + 2"
+                >
+                    <td hlmTd>
+                        <time class="type-code-sm text-content-secondary tabular-nums">{{
+                            row.time | date: 'HH:mm:ss.SSS'
+                        }}</time>
+                    </td>
+                    <td hlmTd>
+                        <span
+                            class="type-label-sm capitalize"
+                            [class.text-content-danger]="row.level === 'error'"
+                            [class.text-content-warning]="row.level === 'warn'"
+                            >{{ row.level }}</span
+                        >
+                    </td>
+                    <td hlmTd>
+                        <button
+                            hlmBtn
+                            variant="plain"
+                            size="none"
+                            class="max-w-full after:absolute after:inset-0"
+                            [hlmOverflowTooltip]="row.event"
+                            [attr.aria-expanded]="selected() === row"
+                            (focus)="pause()"
+                            (click)="toggle(row)"
+                        >
+                            <span class="truncate type-code-sm">{{ row.event }}</span>
+                        </button>
+                    </td>
+                    <td hlmTd class="text-content-secondary">{{ row.source }}</td>
+                    <td hlmTd class="truncate text-content-secondary" [hlmOverflowTooltip]="row.scope">
+                        {{ row.scope }}
+                    </td>
+                </tr>
+            } @empty {
+                <tr>
+                    <td colspan="5" class="p-8 text-center text-content-secondary">
+                        {{
+                            entries().length
+                                ? 'No matching events. Try a different search or filter.'
+                                : 'No events recorded yet.'
+                        }}
+                    </td>
+                </tr>
+            }
+            @if (visible().length > offset() + page().length) {
+                <tr
+                    aria-hidden="true"
+                    [style.height.px]="(visible().length - offset() - page().length) * rowHeight"
+                >
+                    <td colspan="5"></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+@if (selected(); as row) {
+    <aside
+        aria-label="Event details"
+        class="max-h-[38%] overflow-auto border-t border-border-subtle bg-background-surface p-4"
+    >
+        <app-diagnostic-details [entry]="row" />
+    </aside>
+}

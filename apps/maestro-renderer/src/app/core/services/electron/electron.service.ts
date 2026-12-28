@@ -1,10 +1,11 @@
 import { Injectable } from '@angular/core'
-import type { DesktopApi, DesktopEventPayloads } from '@release-maestro/core'
+import type { ViewerApi, DesktopApi, DesktopEventPayloads } from '@release-maestro/core'
 import { fromEventPattern, type Observable, share } from 'rxjs'
 
 declare global {
     interface Window {
         maestro?: DesktopApi
+        diagnostics?: ViewerApi
     }
 }
 

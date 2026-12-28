@@ -1,0 +1,65 @@
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
+import { DatePipe } from '@angular/common'
+import { HlmButton } from '@spartan-ng/helm/button'
+import type { DiagnosticRecord } from '@release-maestro/core'
+import { operation, type ViewerState } from './viewer-state'
+
+export function outcome(row: DiagnosticRecord) {
+    const fields = row.fields
+    const name = row.event === 'library.scan.finished' ? 'Library scan' : 'Email import'
+    const result = fields['outcome'] ?? row.event.split('.').at(-1)
+    const details = [
+        [fields['skipped'], 'skipped emails'],
+        [fields['failedFiles'], 'file errors'],
+        [fields['coverFailureCount'], 'cover errors'],
+        [fields['unavailableFolders'], 'unavailable folders'],
+    ]
+        .filter(([n]) => Number(n) > 0)
+        .map(([n, label]) => n + ' ' + label)
+    return [name + ' · ' + result, fields['durationMs'] + ' ms', ...details].join(' · ')
+}
+export function groupProblems(rows: DiagnosticRecord[]) {
+    const groups = new Map<string, { row: DiagnosticRecord; count: number }>()
+    for (const row of rows) {
+        if (row.level !== 'warn' && row.level !== 'error') continue
+        const key = [
+            row.sessionId,
+            operation(row),
+            row.event,
+            row.level,
+            row.fields['category'],
+            row.fields['errorCode'],
+        ].join(':')
+        const group = groups.get(key) ?? { row, count: 0 }
+        group.count += Number(row.fields['repeated']) || 1
+        groups.set(key, group)
+    }
+    return [...groups.values()].slice(0, 10)
+}
+@Component({
+    selector: 'app-overview',
+    imports: [HlmButton, DatePipe],
+    templateUrl: './overview.component.html',
+    changeDetection: ChangeDetectionStrategy.OnPush,
+    host: { class: 'min-h-0 flex-1 overflow-y-auto' },
+})
+export class OverviewComponent {
+    readonly state = input.required<ViewerState>()
+    readonly inspect = output<{ operation: string; session: string; query?: string }>()
+    readonly rows = computed(() => this.state().rows)
+    readonly outcomes = computed(() =>
+        this.rows()
+            .filter(
+                e =>
+                    e.event === 'library.scan.finished' ||
+                    /^feed\.import\.(completed|cancelled|failed)$/.test(e.event),
+            )
+            .slice(0, 12),
+    )
+    readonly problems = computed(() => groupProblems(this.rows()))
+    readonly outcome = outcome
+    select(row: DiagnosticRecord) {
+        const id = operation(row)
+        this.inspect.emit({ operation: id, session: row.sessionId, query: id ? '' : row.event })
+    }
+}

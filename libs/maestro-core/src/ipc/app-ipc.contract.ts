@@ -72,6 +72,7 @@ export const ipcOperations = {
     toggleMaximizeWindow: defineIpcRequest<boolean>()({ channel: 'window-toggle-maximize' }),
     closeWindow: defineIpcRequest()({ channel: 'window-close' }),
     logDiagnostic: defineIpcRequest()({ channel: 'diagnostics:log', input: rendererDiagnosticSchema }),
+    openDiagnostics: defineIpcRequest()({ channel: 'diagnostics:open' }),
     openLogFolder: defineIpcRequest()({ channel: 'diagnostics:open-folder' }),
     getAppVersion: defineIpcRequest<string>()({ channel: 'get-app-version' }),
     openUrl: defineIpcRequest()({

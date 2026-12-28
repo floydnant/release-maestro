@@ -23,7 +23,7 @@ export type EmailImportStreamPacket = {
 }
 
 /**
- * What started an import. An `auto` import runs on app start or window focus when the last one is
+ * What started an import. An `auto` import runs on app start or external activation of the main window when the last one is
  * stale; the title bar paces and summarizes it. A `manual` one is the user's, started from the Apple
  * Mail settings page; the title bar shows it live and the settings page reports its result.
  */
@@ -67,5 +67,5 @@ export type EmailImportProgress =
           errorMessage: string
       }
 
-/** A step of the running import, broadcast to every window. */
+/** A step of the running import, sent to the main window. */
 export type EmailImportProgressUpdate = EmailImportProgress & { trigger: EmailImportTrigger }

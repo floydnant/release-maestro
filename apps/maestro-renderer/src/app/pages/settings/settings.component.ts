@@ -19,13 +19,14 @@ export class SettingsComponent {
     private readonly router = inject(Router)
 
     readonly electron = inject(ElectronService)
-    readonly unavailable = signal(false)
-    async openLogs() {
-        this.unavailable.set(false)
+    readonly unavailable = signal('')
+    async openSupport(target: 'viewer' | 'folder') {
+        this.unavailable.set('')
         try {
-            await this.electron.api.openLogFolder()
+            if (target === 'viewer') await this.electron.api.openDiagnostics()
+            else await this.electron.api.openLogFolder()
         } catch {
-            this.unavailable.set(true)
+            this.unavailable.set(target === 'viewer' ? 'Diagnostics' : 'the folder')
         }
     }
     readonly showDevelopmentSettings = !webEnv.production

@@ -1,3 +1,4 @@
+import { closeDiagnostics } from './diagnostics-window'
 import { flushWindowWarnings } from './logging/window-events'
 import { createMainLogger, flushLogging } from './logging/logger'
 
@@ -29,6 +30,7 @@ async function waitForCleanup(): Promise<void> {
             resolve()
         }, SHUTDOWN_TIMEOUT_MS)
     })
+    const bounds = closeDiagnostics()
     const teardown = import('./di')
         .then(({ diContainer }) =>
             diContainer.destroyAll(current => {
@@ -45,7 +47,7 @@ async function waitForCleanup(): Promise<void> {
 
     // Only release the quit request. Skipping a stalled hook could close a dependency it still uses.
     try {
-        await Promise.race([teardown, deadline])
+        await Promise.race([Promise.all([bounds, teardown]), deadline])
     } finally {
         clearTimeout(warning)
         clearTimeout(timer)

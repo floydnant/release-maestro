@@ -149,6 +149,30 @@ describe('diagnostic files', () => {
                 .map(line => readRecord(line)?.seq),
         ).toEqual([1, 2])
     })
+    it('resumes across rotation, detects expiry, and never replays a committed page', async () => {
+        files = start()
+        files.enqueue(event(1))
+        await files.flush()
+        const empty = await files.read(null)
+        const first = await files.read(empty.cursor)
+        expect(first.records.map(r => r.seq)).toEqual([1])
+        expect((await files.read(first.cursor)).records).toHaveLength(0)
+        const rotate = async (seq: number) => {
+            fs.truncateSync(current, 5 * 1024 * 1024)
+            files.enqueue(event(seq))
+            await files.flush()
+        }
+        await rotate(2)
+        let page = await files.read(first.cursor)
+        const records = [...page.records]
+        while (page.more) {
+            page = await files.read(page.cursor)
+            records.push(...page.records)
+        }
+        expect(records.map(r => r.seq)).toEqual([2])
+        await rotate(3)
+        expect(await files.read(first.cursor)).toMatchObject({ gap: true })
+    })
     it('recovers after a locked destination without overwriting the old backup', async () => {
         fs.mkdirSync(backup)
         files = start()

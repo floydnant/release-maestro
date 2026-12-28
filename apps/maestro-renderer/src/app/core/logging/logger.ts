@@ -13,9 +13,10 @@ function write(entry: DiagnosticEntry, error?: unknown): void {
         ...(error === undefined ? [] : [error]),
     )
     try {
-        if (!window.maestro) return
+        const desktop = window.diagnostics ?? window.maestro
+        if (!desktop) return
         const parsed = rendererDiagnosticSchema.safeParse(entry)
-        if (parsed.success) void window.maestro.logDiagnostic(parsed.data).catch(() => undefined)
+        if (parsed.success) void desktop.logDiagnostic(parsed.data).catch(() => undefined)
     } catch {
         /* The preload may have gone away during teardown. */
     }

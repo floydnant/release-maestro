@@ -1,0 +1,56 @@
+<header
+    class="diagnostics-header | flex flex-wrap items-center gap-4 border-b border-border-subtle bg-background-surface px-6 py-3"
+>
+    <h1 class="type-section-title">Diagnostics</h1>
+    <nav aria-label="Diagnostics" class="flex flex-wrap gap-1">
+        @for (item of sections; track item) {
+            <button
+                hlmBtn
+                size="sm"
+                [variant]="section() === item ? 'secondary' : 'ghost'"
+                [attr.aria-current]="section() === item ? 'page' : null"
+                (click)="show(item)"
+            >
+                {{ item }}
+            </button>
+        }
+    </nav>
+    <button
+        hlmBtn
+        size="sm"
+        [variant]="pinned() ? 'default' : 'outline'"
+        class="ml-auto"
+        [attr.aria-pressed]="pinned()"
+        (click)="pin()"
+    >
+        Always on top
+    </button>
+</header>
+@if (pinError()) {
+    <p role="alert" class="px-6 py-2 text-content-danger">Could not change window position. Try again.</p>
+}
+@if (state().gap) {
+    <p role="status" class="px-6 py-2 type-body-sm text-content-warning">
+        Some events expired, were damaged or could not be saved.
+    </p>
+}
+@if (state().unavailable) {
+    <div role="alert" class="m-auto flex items-center gap-3">
+        Diagnostics unavailable. <button hlmBtn (click)="retry.next()">Retry</button>
+    </div>
+} @else if (state().snapshot; as snapshot) {
+    @switch (section()) {
+        @case ('Overview') {
+            <app-overview [state]="state()" (inspect)="inspect($event)" />
+        }
+        @case ('Logs') {
+            <app-diagnostic-table
+                [entries]="state().rows"
+                [scope]="scope()"
+                [sessionId]="snapshot.sessionId"
+            />
+        }
+    }
+} @else {
+    <p role="status" class="m-auto text-content-secondary">Reading local logs…</p>
+}

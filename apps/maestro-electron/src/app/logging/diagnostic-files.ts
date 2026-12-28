@@ -2,7 +2,8 @@ import { appendFileSync, mkdirSync, lstatSync, chmodSync } from 'node:fs'
 import { chmod, lstat, mkdir, open, readFile, rename, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
-import type { DiagnosticRecord } from '@release-maestro/core'
+import { readRecord } from './records'
+import type { DiagnosticRecord, LogCursor, LogPage } from '@release-maestro/core'
 
 const MAX_PENDING = 256 * 1024
 const FILE_LIMIT = 5 * 1024 * 1024
@@ -47,6 +48,9 @@ export class DiagnosticFiles {
     private active?: Promise<void>
     private lost = 0
     private prepared = false
+    private rotation?: Promise<void>
+    private generation = 0
+    private revision = 1
     private readonly ready: Promise<void>
 
     constructor(
@@ -158,13 +162,20 @@ export class DiagnosticFiles {
                             // The backup will never receive our next batch. Finish
                             // a recoverable final record before readers switch files.
                             await this.tryAppend('', true)
-                            await rename(this.current, this.backup)
+                            this.rotation = rename(this.current, this.backup)
+                            try {
+                                await this.rotation
+                                this.generation++
+                            } finally {
+                                this.rotation = undefined
+                            }
                         }
                     } finally {
                         lock.close()
                     }
                 }
                 await this.append(batch)
+                this.revision++
             } catch {
                 this.prepared = false
                 this.noteLoss(lost + batch.split('\n').length - 1 - (lost ? 1 : 0))
@@ -192,10 +203,90 @@ export class DiagnosticFiles {
             if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('Invalid diagnostic file')
             if (stat && process.platform !== 'win32') chmodSync(this.current, 0o600)
             appendFileSync(this.current, (stat?.size ? '\n' : '') + batch, { mode: 0o600 })
+            this.revision++
         } catch {
             this.prepared = false
             this.noteLoss(dropped + batch.split('\n').length - 1 - (dropped ? 1 : 0))
         }
+    }
+
+    /** Each reader owns its next byte, across both history and live delivery.
+     * Rotation moves a generation to backup. Never block the writer on a reader.
+     * Discard a read that raced rename and resume from the same cursor. */
+    async read(cursor: LogCursor | null): Promise<LogPage> {
+        await this.ready
+        if (cursor && cursor.generation === this.generation && cursor.revision === this.revision)
+            return { cursor, records: [], gap: false, more: false, dropped: this.lost }
+        for (let attempt = 0; attempt < 3; attempt++) {
+            await this.rotation
+            const current = this.generation
+            const revision = this.revision
+            let generation = cursor?.generation ?? current - 1
+            let offset = cursor?.offset ?? 0
+            let gap = generation < current - 1 || generation > current
+            if (gap) {
+                generation = current - 1
+                offset = 0
+            }
+            const path = generation === current ? this.current : this.backup
+            try {
+                const size = await inspect(path)
+                if (offset > size) {
+                    gap = true
+                    offset = 0
+                }
+                const length = Math.min(size - offset, 96 * 1024)
+                let buffer = Buffer.alloc(length)
+                if (length) {
+                    const file = await open(path, 'r')
+                    try {
+                        const { bytesRead } = await file.read(buffer, 0, length, offset)
+                        buffer = buffer.subarray(0, bytesRead)
+                    } finally {
+                        await file.close()
+                    }
+                }
+                if (this.rotation || current !== this.generation) continue
+                const records: DiagnosticRecord[] = []
+                const end = buffer.lastIndexOf(10) + 1
+                if (end) {
+                    for (const line of buffer.toString('utf8', 0, end - 1).split('\n')) {
+                        if (!line) continue
+                        const record = readRecord(line)
+                        if (record) records.push(record)
+                        else gap = true
+                    }
+                    offset += end
+                } else if (length && (this.active || revision !== this.revision) && generation === current) {
+                    return {
+                        cursor: { generation, offset, revision: 0 },
+                        more: false,
+                        records,
+                        gap,
+                        dropped: this.lost,
+                    }
+                } else if (length) {
+                    // Ignore a torn tail or skip an overlong damaged line.
+                    gap = true
+                    offset += length
+                }
+                if (offset >= size && generation < current) {
+                    generation++
+                    offset = 0
+                }
+                const more = (offset < size && (end > 0 || length > 0)) || path === this.backup
+                return {
+                    cursor: { generation, offset, revision: more ? 0 : revision },
+                    more,
+                    records,
+                    gap,
+                    dropped: this.lost,
+                }
+            } catch (error) {
+                if (!this.rotation && current === this.generation) throw error
+            }
+        }
+        throw new Error('Logs rotated during every read')
     }
 
     get dropped() {

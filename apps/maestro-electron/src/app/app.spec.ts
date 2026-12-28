@@ -82,3 +82,12 @@ describe('App main window', () => {
         expect(openExternal).not.toHaveBeenCalled()
     })
 })
+
+it('restores a secondary display position or recenters in the remaining work area', async () => {
+    const { visibleBounds } = await import('./diagnostics-window')
+    const primary = { x: 0, y: 30, width: 1200, height: 800 }
+    const secondary = { ...primary, x: -1200 }
+    const previous = { x: -1000, y: 90, width: 900, height: 600 }
+    expect(visibleBounds(previous, primary, [primary, secondary])).toEqual(previous)
+    expect(visibleBounds(previous, primary, [primary])).toEqual({ x: 150, y: 130, width: 900, height: 600 })
+})

@@ -1,5 +1,5 @@
 import { tmpdir } from 'node:os'
-import { ipcOperations } from '@release-maestro/core'
+import { ipcOperations, viewerRequests } from '@release-maestro/core'
 import { fromPartial } from '@total-typescript/shoehorn'
 import { environment } from '../../environments/environment'
 import { rendererAppPort } from '../constants'
@@ -148,7 +148,7 @@ it.each([
             env.restore()
         }
 
-        const expected = Object.values(ipcOperations).filter(
+        const expected = [...Object.values(ipcOperations), ...Object.values(viewerRequests)].filter(
             operation => debug || !('developmentOnly' in operation && operation.developmentOnly),
         )
         const requests = handle.mock.calls
@@ -209,4 +209,27 @@ it('lets the folder service validate relative paths from existing settings', asy
     await registration[1](trustedEvent, { paths: ['Music', '/Volumes/Library'] })
 
     expect(validate).toHaveBeenCalledWith(['Music', '/Volumes/Library'])
+})
+
+it('rejects desktop requests from Diagnostics and viewer requests from the main window', async () => {
+    const windows = await import('../diagnostics-window')
+    const viewerFrame = { ...frame }
+    const viewerSender = { mainFrame: viewerFrame }
+    const viewerEvent = { sender: viewerSender, senderFrame: viewerFrame }
+    const pin = jest.fn()
+    const viewer = jest
+        .spyOn(windows, 'diagnosticsWindow')
+        .mockReturnValue(fromPartial({ webContents: viewerSender, setAlwaysOnTop: pin }))
+    try {
+        const handler = handle.mock.calls.find(([name]) => name === viewerRequests.pin.channel)?.[1]
+        if (!handler) throw new Error('Missing pin handler')
+        expect(() => handler(trustedEvent, true)).toThrow('untrusted frame')
+        expect(() => handler({ ...viewerEvent, senderFrame: { ...frame } }, true)).toThrow('untrusted frame')
+        expect(() => openUrlHandler(viewerEvent, 'https://example.com')).toThrow('untrusted frame')
+        expect(() => handler(viewerEvent, 'yes')).toThrow('Invalid IPC payload')
+        await handler(viewerEvent, true)
+        expect(pin).toHaveBeenCalledTimes(1)
+    } finally {
+        viewer.mockRestore()
+    }
 })

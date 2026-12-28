@@ -79,7 +79,6 @@ const TEXT_ENTRY_SELECTOR = 'input, textarea, [contenteditable]:not([contentedit
     host: {
         class: 'block min-h-full',
         '(document:keydown)': 'onDocumentKeydown($event)',
-        '(window:focus)': 'autoImportEmails()',
     },
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
@@ -118,6 +117,20 @@ export class AppComponent {
      * the line", and taking that over would break the search box for anyone who uses it.
      */
     protected onDocumentKeydown(event: KeyboardEvent): void {
+        if (
+            this.isElectron &&
+            !event.repeat &&
+            !event.altKey &&
+            event.shiftKey &&
+            (this.isMacos ? event.metaKey : event.ctrlKey) &&
+            event.code === 'KeyD'
+        ) {
+            event.preventDefault()
+            void this.electronService.api
+                .openDiagnostics()
+                .catch(error => log.error('diagnostics.open.failed', error))
+            return
+        }
         const direction = this.historyDirection(event)
         if (!direction) return
         if (event.target instanceof Element && event.target.closest(TEXT_ENTRY_SELECTOR)) return
@@ -143,7 +156,7 @@ export class AppComponent {
         return null
     }
 
-    /** On app start and window focus. The main process only runs it when the last import is stale. */
+    /** On app start. Electron handles external app activation. The main process only runs it when the last import is stale. */
     autoImportEmails() {
         if (!this.isElectron) return
         this.feedService.triggerEmailImport('auto').catch(err => {

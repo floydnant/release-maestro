@@ -1,12 +1,14 @@
 import { app, BrowserWindow, screen, session } from 'electron'
 import { join } from 'path'
 import { environment } from '../environments/environment'
-import { showMainWindow } from './app-window'
+import { appWindows, showMainWindow } from './app-window'
 import { developmentAppName } from './constants'
 import { nativeWindowBackgroundColor } from './design-tokens.generated'
 import { configurePermissionPolicy } from './permissions'
 import { openUrlInNativeBrowser } from './external-url'
 import { configureRendererProtocol, isRendererUrl, rendererOrigin } from './renderer-protocol'
+import { observeWindow } from './logging/window-events'
+import { closeDiagnostics } from './diagnostics-window'
 import { createMainLogger } from './logging/logger'
 
 const log = createMainLogger('app')
@@ -14,7 +16,12 @@ const log = createMainLogger('app')
 export default class App {
     // Keep a global reference of the window object, if you don't, the window will
     // be closed automatically when the JavaScript object is garbage collected.
-    static mainWindow: Electron.BrowserWindow | null = null
+    static get mainWindow() {
+        return appWindows.main
+    }
+    static set mainWindow(window: Electron.BrowserWindow | null) {
+        appWindows.main = window
+    }
     static application: Electron.App
     static BrowserWindow: typeof BrowserWindow
 
@@ -128,6 +135,7 @@ export default class App {
             },
         })
         App.mainWindow.setMenu(null)
+        observeWindow(App.mainWindow)
 
         if (developmentAppName) {
             App.mainWindow.on('page-title-updated', event => event.preventDefault())
@@ -159,11 +167,19 @@ export default class App {
             // in an array if your app supports multi windows, this is the time
             // when you should delete the corresponding element.
             App.mainWindow = null
+            if (process.platform !== 'darwin') void closeDiagnostics()
         })
     }
 
     private static loadMainWindow() {
         void App.mainWindow?.loadURL(`${rendererOrigin(app.isPackaged)}/`)
+    }
+
+    private static async resumeImports() {
+        const { diContainer } = await import('./di')
+        const { EmailImportService } = await import('./services/feed/email-import.service')
+        const service = await diContainer.getExisting(EmailImportService)
+        if (App.mainWindow?.isFocused()) await service?.start('auto')
     }
 
     static main(app: Electron.App, browserWindow: typeof BrowserWindow) {
@@ -181,6 +197,14 @@ export default class App {
             configureRendererProtocol(session.defaultSession, app.isPackaged)
             void App.onReady()
         })
+        // Changing focus inside the app must not export mail. macOS sends this
+        // once on external activation, including when Diagnostics is frontmost.
+        App.application.on('did-become-active', () =>
+            setImmediate(() => {
+                if (!App.mainWindow?.isFocused()) return
+                void App.resumeImports().catch(error => log.error('feed.auto-import.trigger-failed', error))
+            }),
+        )
         App.application.on('activate', App.onActivate) // App is activated
     }
 }

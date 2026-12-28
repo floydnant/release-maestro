@@ -7,6 +7,8 @@ import type {
     ResponseOf,
 } from '@release-maestro/core'
 import App from '../app'
+import { diagnosticsWindow } from '../diagnostics-window'
+import { viewerRequests } from '@release-maestro/core'
 import { isRendererFrame } from '../renderer-protocol'
 
 function parseArgs<T extends IpcRequestDef>(operation: T, args: unknown[]): PayloadArgs<PayloadOf<T>> {
@@ -20,8 +22,8 @@ function parseArgs<T extends IpcRequestDef>(operation: T, args: unknown[]): Payl
     throw new Error(`Invalid IPC payload for ${channel}`)
 }
 
-function isTrustedSender(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
-    const contents = App.mainWindow?.webContents
+function isTrustedSender(event: IpcMainEvent | IpcMainInvokeEvent, viewer = false): boolean {
+    const contents = (viewer ? diagnosticsWindow() : App.mainWindow)?.webContents
     const frame = event.senderFrame
     return (
         !!contents &&
@@ -32,7 +34,10 @@ function isTrustedSender(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
     )
 }
 
-export function handle<T extends IpcOperationOfKind<'request'>>(
+type ViewerRequest = (typeof viewerRequests)[keyof typeof viewerRequests]
+const viewerOperations = new Set<IpcRequestDef>(Object.values(viewerRequests))
+
+export function handle<T extends IpcOperationOfKind<'request'> | ViewerRequest>(
     operation: T,
     listener: (
         event: IpcMainInvokeEvent,
@@ -41,7 +46,8 @@ export function handle<T extends IpcOperationOfKind<'request'>>(
 ): void {
     if ('developmentOnly' in operation && operation.developmentOnly && !App.debugIpcEnabled) return
     ipcMain.handle(operation.channel, (event, ...args: unknown[]) => {
-        if (!isTrustedSender(event)) throw new Error('Rejected IPC from an untrusted frame')
+        if (!isTrustedSender(event, viewerOperations.has(operation)))
+            throw new Error('Rejected IPC from an untrusted frame')
         return listener(event, ...parseArgs(operation, args))
     })
 }

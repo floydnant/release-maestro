@@ -61,3 +61,4 @@ export type DesktopApi = DesktopRequests<keyof typeof desktopRequests> & {
     getPathForFile(file: File): string | null
     readonly debug?: DesktopRequests<keyof typeof desktopDebugRequests>
 }
+export { viewerRequests, type ViewerApi } from '../logging/viewer'

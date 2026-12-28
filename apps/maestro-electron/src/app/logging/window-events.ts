@@ -10,9 +10,8 @@ export function flushWindowWarnings() {
 
 /** Chromium receives the app's own console output too. Only classify known platform
  * warnings, and never forward the console text, source URL or page data. */
-export function observeWindow(win: BrowserWindow) {
+export function observeWindow(win: BrowserWindow, window: 'main' | 'diagnostics' = 'main') {
     const log = createMainLogger('electron')
-    const window = 'main'
     win.on('unresponsive', () => log.warn('renderer.unresponsive', { window }))
     win.on('responsive', () => log.info('renderer.responsive', { window }))
     win.webContents.on('render-process-gone', (_event, details) =>

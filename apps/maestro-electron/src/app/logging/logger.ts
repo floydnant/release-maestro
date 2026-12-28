@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import {
     type DiagnosticEntry,
+    type LogCursor,
     type DiagnosticFields,
     type DiagnosticRecord,
     diagnosticEntry,
@@ -23,6 +24,10 @@ let identify: ((url: string) => string | undefined) | undefined
 export const isDebugLoggingEnabled = () => debug
 export const releaseUrlId = (url: string) => identify?.(url)
 export const flushLogging = () => files?.flush()
+export function readLogPage(cursor: LogCursor | null) {
+    if (!files) throw new Error('Diagnostics unavailable')
+    return files.read(cursor)
+}
 function record(entry: DiagnosticEntry, source: DiagnosticRecord['source'] = 'main') {
     return localRecord(entry, source, sessionId, ++seq, version)
 }

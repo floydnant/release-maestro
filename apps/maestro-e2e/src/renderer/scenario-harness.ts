@@ -144,6 +144,7 @@ const defaultScenario = (): RendererScenario => ({
         'window-toggle-maximize': { kind: 'resolve', value: false },
         'window-close': { kind: 'resolve' },
         'diagnostics:log': { kind: 'resolve' },
+        'diagnostics:open': { kind: 'resolve' },
         'diagnostics:open-folder': { kind: 'resolve' },
         'get-app-version': { kind: 'resolve', value: '0.0.0-scenario' },
         'open-url': { kind: 'resolve' },

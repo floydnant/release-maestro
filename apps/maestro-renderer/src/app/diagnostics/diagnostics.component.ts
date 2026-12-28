@@ -1,0 +1,90 @@
+import {
+    ChangeDetectionStrategy,
+    Component,
+    ErrorHandler,
+    computed,
+    signal,
+    viewChild,
+    afterNextRender,
+    inject,
+    Injector,
+    provideZoneChangeDetection,
+    type ApplicationConfig,
+} from '@angular/core'
+import { toSignal } from '@angular/core/rxjs-interop'
+import { Subject, startWith, switchMap } from 'rxjs'
+import { HlmButton } from '@spartan-ng/helm/button'
+import { rendererErrors } from '../core/logging/logging-error-handler'
+import { empty, followViewer } from './viewer-state'
+import { OverviewComponent } from './overview.component'
+import { DiagnosticTableComponent } from './diagnostic-table.component'
+
+export const viewerConfig: ApplicationConfig = {
+    providers: [
+        provideZoneChangeDetection({ eventCoalescing: true }),
+        { provide: ErrorHandler, useValue: rendererErrors },
+    ],
+}
+const sections = ['Overview', 'Logs'] as const
+type Section = (typeof sections)[number]
+function lastSection(): Section {
+    try {
+        return sections.find(s => s === localStorage.getItem('diagnostics-section')) ?? 'Overview'
+    } catch {
+        return 'Overview'
+    }
+}
+@Component({
+    selector: 'app-root',
+    imports: [HlmButton, OverviewComponent, DiagnosticTableComponent],
+    templateUrl: './diagnostics.component.html',
+    changeDetection: ChangeDetectionStrategy.OnPush,
+    host: { class: 'flex h-full flex-col', '(document:keydown)': 'shortcut($event)' },
+})
+export class DiagnosticsComponent {
+    private readonly injector = inject(Injector)
+    readonly sections = sections
+    readonly section = signal(lastSection())
+    readonly retry = new Subject<void>()
+    readonly state = toSignal(
+        this.retry.pipe(
+            startWith(undefined),
+            switchMap(() => followViewer(window.diagnostics)),
+        ),
+        { initialValue: empty },
+    )
+    readonly pinned = computed(() => !!this.state().snapshot?.pinned)
+    readonly pinError = signal(false)
+    readonly logs = viewChild(DiagnosticTableComponent)
+    readonly scope = signal<{ operation: string; session: string; query?: string }>({
+        operation: '',
+        session: '',
+    })
+    show(section: Section) {
+        this.section.set(section)
+        try {
+            localStorage.setItem('diagnostics-section', section)
+        } catch {
+            /* Current selection remains usable. */
+        }
+    }
+    inspect(scope: { operation: string; session: string; query?: string }) {
+        this.scope.set(scope)
+        this.show('Logs')
+    }
+    shortcut(event: KeyboardEvent) {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+            event.preventDefault()
+            this.show('Logs')
+            afterNextRender(() => this.logs()?.find(), { injector: this.injector })
+        }
+    }
+    async pin() {
+        this.pinError.set(false)
+        try {
+            await window.diagnostics?.pin(!this.pinned())
+        } catch {
+            this.pinError.set(true)
+        }
+    }
+}

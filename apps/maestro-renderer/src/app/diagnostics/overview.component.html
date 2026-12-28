@@ -1,0 +1,66 @@
+@let snapshot = state().snapshot;
+<main class="diagnostics-overview | mx-auto grid max-w-6xl gap-6 p-6">
+    <section>
+        <h2 class="mb-3 type-section-title">Active now</h2>
+        @for (work of snapshot?.active; track work.operation) {
+            <button
+                hlmBtn
+                variant="navigation"
+                size="none"
+                class="flex w-full flex-wrap gap-3 rounded-lg bg-background-surface p-4"
+                (click)="inspect.emit({ operation: work.operation, session: snapshot?.sessionId ?? '' })"
+            >
+                <strong>{{ work.label }}</strong>{{ work.phase }}
+                <span class="ml-auto type-body-sm text-content-muted"
+                    >Since {{ work.startedAt | date: 'HH:mm:ss' }}</span
+                >
+            </button>
+        } @empty {
+            <p class="rounded-lg bg-background-surface p-4 text-content-secondary">
+                No scan or email import is running.
+            </p>
+        }
+    </section>
+    <section>
+        <h2 class="mb-2 type-section-title">Recent problems</h2>
+        @for (group of problems(); track group.row) {
+            <button
+                hlmBtn
+                size="none"
+                variant="navigation"
+                class="flex w-full flex-wrap gap-3 border-b border-border-subtle py-3"
+                (click)="select(group.row)"
+            >
+                <span class="type-label-sm text-content-warning">{{ group.row.level }}</span>
+                <span class="type-code-sm wrap-anywhere"
+                    >{{ group.row.event }} {{ group.row.fields['category'] }}</span
+                >
+                <span class="type-label-sm">× {{ group.count }}</span>
+                <time class="ml-auto type-body-sm text-content-muted">{{
+                    group.row.time | date: 'MMM d, HH:mm:ss'
+                }}</time>
+            </button>
+        } @empty {
+            <p class="text-content-secondary">No warnings or errors in the available logs.</p>
+        }
+    </section>
+    <section>
+        <h2 class="mb-2 type-section-title">Recent outcomes</h2>
+        @for (row of outcomes(); track row) {
+            <button
+                hlmBtn
+                variant="navigation"
+                size="none"
+                class="flex w-full flex-wrap gap-3 border-b border-border-subtle py-3 text-left"
+                (click)="select(row)"
+            >
+                {{ outcome(row) }}
+                <time class="ml-auto type-body-sm text-content-muted">{{
+                    row.time | date: 'MMM d, HH:mm:ss'
+                }}</time>
+            </button>
+        } @empty {
+            <p class="text-content-secondary">Completed scans and imports will appear here.</p>
+        }
+    </section>
+</main>

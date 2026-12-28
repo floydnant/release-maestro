@@ -7,7 +7,7 @@ import {
     toRendererEmitter,
 } from '@release-maestro/core'
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow } from 'electron'
+import { appWindows } from '../../app-window'
 import { lastValueFrom, tap } from 'rxjs'
 import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { PersistentStore } from '../../utils/persistent-store.util'
@@ -38,11 +38,10 @@ export function deserializeEmailImportState(json: string): EmailImportState {
 
 type BroadcastProgress = (update: EmailImportProgressUpdate) => void
 
-const broadcastToAllWindows: BroadcastProgress = update => {
-    for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed())
-            toRendererEmitter(win.webContents).send(ipcOperations.emailImportProgress, update)
-    }
+const broadcastToMain: BroadcastProgress = update => {
+    const win = appWindows.main
+    if (win && !win.isDestroyed())
+        toRendererEmitter(win.webContents).send(ipcOperations.emailImportProgress, update)
 }
 
 interface RunningImport {
@@ -76,7 +75,7 @@ export class EmailImportService {
         private readonly email: EmailBackendRepository,
         /** Lives in the data dir next to the library state; wired in di.ts. */
         private readonly stateStore: PersistentStore<EmailImportState>,
-        private readonly broadcast: BroadcastProgress = broadcastToAllWindows,
+        private readonly broadcast: BroadcastProgress = broadcastToMain,
         private readonly now: () => number = () => Date.now(),
         private readonly platform: NodeJS.Platform = process.platform,
     ) {}
@@ -128,6 +127,15 @@ export class EmailImportService {
                 this.running = null
             })
         return this.settled
+    }
+
+    get activity() {
+        const running = this.running
+        if (!running) return
+        const progress = running.latest
+        const phase =
+            progress.phase === 'finishing' ? 'Resolving releases and saving in order' : 'Reading Mail'
+        return { operation: running.importId, label: 'Email import', phase, startedAt: running.startedAt }
     }
 
     cancel(): void {

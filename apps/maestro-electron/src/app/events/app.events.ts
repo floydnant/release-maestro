@@ -10,6 +10,9 @@ import { diContainer } from '../di'
 // import { DatabaseClient } from '../database/database.client' // TODO: Use when needed
 import { Exception, diagnosticEntry, ipcOperations, type FeedLoadError } from '@release-maestro/core'
 import App from '../app'
+import { diagnosticsWindow, openDiagnostics } from '../diagnostics-window'
+import { viewerRequests, type ActiveOperation } from '@release-maestro/core'
+import { readLogPage, sessionId } from '../logging/logger'
 import { openUrlInNativeBrowser } from '../external-url'
 import { EmailImportService } from '../services/feed/email-import.service'
 import { LibraryBrowseRepository } from '../services/library/library-browse.repository'
@@ -84,7 +87,7 @@ handle(ipcOperations.patchSettings, async (_event, patch) => {
     return settingsService.patchSettings(patch)
 })
 
-// Email imports (lifecycle owned by EmailImportService; progress is streamed to all windows on
+// Email imports (lifecycle owned by EmailImportService; progress is streamed to the main window on
 // `email-import-progress`)
 handle(ipcOperations.triggerEmailImport, async (_event, request) => {
     const importService = await diContainer.get(EmailImportService)
@@ -125,6 +128,40 @@ handle(ipcOperations.logDiagnostic, (_event, entry) => {
         ),
         'renderer',
     )
+})
+handle(ipcOperations.openDiagnostics, () => openDiagnostics())
+handle(viewerRequests.pin, (_event, pin) => diagnosticsWindow()?.setAlwaysOnTop(pin))
+handle(viewerRequests.logDiagnostic, (_event, entry) => {
+    writeDiagnosticEntry(
+        diagnosticEntry(
+            entry.level,
+            entry.scope,
+            entry.event,
+            { ...entry.fields, window: 'diagnostics' },
+            undefined,
+            entry.time,
+        ),
+        'renderer',
+    )
+})
+let reading: Electron.WebFrameMain | null = null
+handle(viewerRequests.read, async (event, cursor) => {
+    if (reading === event.senderFrame) throw new Error('Already reading diagnostics')
+    const frame = event.senderFrame
+    reading = frame
+    try {
+        const [page, scan, mail] = await Promise.all([
+            readLogPage(cursor),
+            diContainer.getExisting(LibraryScanService),
+            diContainer.getExisting(EmailImportService),
+        ])
+        const active: ActiveOperation[] = []
+        if (scan?.activity) active.push(scan.activity)
+        if (mail?.activity) active.push(mail.activity)
+        return { ...page, sessionId, active, pinned: diagnosticsWindow()?.isAlwaysOnTop() ?? false }
+    } finally {
+        if (reading === frame) reading = null
+    }
 })
 handle(ipcOperations.openLogFolder, async () => {
     const { appPaths } = await import('../app-env')
@@ -173,7 +210,7 @@ handle(ipcOperations.writeMetadata, async (_event, request) => {
 
 // ---------------------------------------------------------------------------
 // Library scans (lifecycle owned by LibraryScanService; status is streamed to
-// all windows on `library:scan-status`)
+// the main window on `library:scan-status`)
 // ---------------------------------------------------------------------------
 
 handle(ipcOperations.pickFolders, async () => {

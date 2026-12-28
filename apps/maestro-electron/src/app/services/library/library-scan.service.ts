@@ -13,7 +13,7 @@ import {
     ipcOperations,
     toRendererEmitter,
 } from '@release-maestro/core'
-import { BrowserWindow } from 'electron'
+import { appWindows } from '../../app-window'
 import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { PersistentStore } from '../../utils/persistent-store.util'
 import { SettingsBackendService } from '../settings.backend.service'
@@ -42,7 +42,7 @@ export interface LibraryScanState extends Record<string, unknown> {
  *
  * Exactly one scan runs at a time: a background startup rescan attaches to the
  * scan in flight, while a user-initiated one takes over (see `startScan`).
- * Status is kept as a full snapshot and broadcast to all windows on a dirty-flag
+ * Status is kept as a full snapshot and sent to the main window on a dirty-flag
  * throttle; `revision` orders snapshots within a scan so pushes and pulls can
  * race safely. Only the album cover previews for the import mosaic are
  * delta-shaped (`newAlbums`).
@@ -324,6 +324,17 @@ export class LibraryScanService {
         this.abortController?.abort()
     }
 
+    get activity() {
+        const status = this.status
+        if (!status || !this.isScanning) return
+        return {
+            operation: 'scan ' + status.scanId,
+            label: 'Library scan',
+            phase: status.phase === 'reading' ? 'Reading metadata' : 'Discovering tracks',
+            startedAt: status.startedAt,
+        }
+    }
+
     getSnapshot(): LibraryScanSnapshot {
         return {
             status: this.status,
@@ -475,10 +486,8 @@ export class LibraryScanService {
             status: { ...this.status },
             newAlbums: this.pendingNewAlbums.splice(0),
         }
-        for (const win of BrowserWindow.getAllWindows()) {
-            if (!win.isDestroyed()) {
-                toRendererEmitter(win.webContents).send(ipcOperations.scanStatus, event)
-            }
-        }
+        const win = appWindows.main
+        if (win && !win.isDestroyed())
+            toRendererEmitter(win.webContents).send(ipcOperations.scanStatus, event)
     }
 }

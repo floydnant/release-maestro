@@ -1,0 +1,25 @@
+import { DatePipe, KeyValuePipe } from '@angular/common'
+import { ChangeDetectionStrategy, Component, input, linkedSignal } from '@angular/core'
+import { DiagnosticRecord } from '@release-maestro/core'
+import { HlmButton } from '@spartan-ng/helm/button'
+
+@Component({
+    selector: 'app-diagnostic-details',
+    imports: [DatePipe, KeyValuePipe, HlmButton],
+    templateUrl: './diagnostic-details.component.html',
+    changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class DiagnosticDetailsComponent {
+    readonly entry = input.required<DiagnosticRecord>()
+    readonly copyStatus = linkedSignal({ source: this.entry, computation: () => '' as string })
+
+    async copy(): Promise<void> {
+        this.copyStatus.set('')
+        try {
+            await navigator.clipboard.writeText(JSON.stringify(this.entry(), null, 2))
+            this.copyStatus.set('Copied')
+        } catch {
+            this.copyStatus.set('Could not copy. Select the text instead.')
+        }
+    }
+}

@@ -57,14 +57,22 @@
                     <div hlmSidebarGroupLabel id="support-label">Support</div>
                     <ul hlmSidebarMenu aria-labelledby="support-label">
                         <li hlmSidebarMenuItem>
-                            <button hlmSidebarMenuButton type="button" (click)="openLogs()">
+                            <button hlmSidebarMenuButton type="button" (click)="openSupport('viewer')">
+                                Diagnostics
+                                <span class="ml-auto type-label-sm text-content-muted">{{
+                                    electron.platform === 'darwin' ? '⌘⇧D' : 'Ctrl+Shift+D'
+                                }}</span>
+                            </button>
+                        </li>
+                        <li hlmSidebarMenuItem>
+                            <button hlmSidebarMenuButton type="button" (click)="openSupport('folder')">
                                 Open log folder
                             </button>
                         </li>
                     </ul>
                     @if (unavailable()) {
                         <p role="alert" class="px-2 type-body-sm text-content-muted">
-                            Could not open the folder. Try again.
+                            Could not open {{ unavailable() }}. Try again.
                         </p>
                     }
                 </div>

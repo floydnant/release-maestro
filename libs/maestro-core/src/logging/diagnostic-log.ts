@@ -12,6 +12,7 @@ const fields = z
 
 export const rendererEvents = [
     'renderer.ready',
+    'diagnostics.open.failed',
     'renderer.bootstrap.failed',
     'renderer.exception',
     'renderer.rejection',
