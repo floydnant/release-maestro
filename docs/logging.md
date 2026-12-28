@@ -11,7 +11,9 @@ The Rust worker uses stderr for timestamped JSON and reserves stdout for its req
 Use `RELEASE_MAESTRO_LOG_LEVEL=debug` for worker request correlation in a packaged build.
 
 Choose stable event names at the operation owner. Allow only bounded scalar fields in
-`diagnosticFields`. Add renderer names to the preload schema. Omit settings, credentials, message
+`diagnosticFields`. Add renderer names to the preload schema and main event names, worker
+events and scopes to `logging/report-events.ts`. Main loggers and the worker decoder use this
+same vocabulary. The report reader skips unrecognized names and marks a gap. Omit settings, credentials, message
 text, mail contents, paths, raw URLs, pages and metadata. Keep error types, safe codes and stack
 positions. Do not log individual files, scan ticks or successful request URLs.
 [ADR 0008](./adr/0008-diagnostics-keeps-bandcamp-request-details-in-memory.md) governs URL IDs.
@@ -53,3 +55,17 @@ Bandcamp reads gate state, traffic, imports and recent requests once a second wh
 A revision avoids retransmitting unchanged history. The observer never loads a release.
 The main process batches changes to `bandcamp.jsonl` for ten seconds and flushes on shutdown.
 The [local reader guide](./diagnostics/README.md) defines counts, intervals and retention.
+
+## Prepare a support report
+
+Select Reports in Diagnostics, or Create report on an import. Main reads the two bounded files,
+copies in-memory measurements and revalidates the records. The preview and save share one immutable
+sequence of JSON Lines pages. Switching sections during a save leaves the write active. Closing or
+reloading Diagnostics releases its preview. New events belong to the next preview.
+
+Use a private local folder outside app storage. The save dialog chooses the path. The app writes a
+private sibling file and replaces the destination after the write succeeds. On Windows this requires
+Windows PowerShell and a local drive with file permissions. The Windows helper creates a protected
+file for the current user, checks the access rules and then copies the report bytes from standard
+input. An unavailable helper or unsupported filesystem fails the save. See the [reader guide](./diagnostics/README.md)
+for the record order, selection boundaries and privacy implications.

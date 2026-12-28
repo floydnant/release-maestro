@@ -14,7 +14,7 @@ import {
     type ApplicationConfig,
 } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
-import { ReportsComponent } from './reports.component'
+import { ReportsComponent, ReportSave } from './reports.component'
 import type { ImportSummary } from '@release-maestro/core'
 import { Subject } from 'rxjs'
 import { HlmButton } from '@spartan-ng/helm/button'
@@ -41,6 +41,7 @@ function lastSection(): Section {
 }
 @Component({
     selector: 'app-root',
+    providers: [ReportSave],
     imports: [HlmButton, OverviewComponent, DiagnosticTableComponent, BandcampComponent, ReportsComponent],
     templateUrl: './diagnostics.component.html',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -66,6 +67,11 @@ export class DiagnosticsComponent {
             if (!this.state().unavailable && retry && retry === document.activeElement)
                 this.navigation().nativeElement.querySelector<HTMLElement>('[aria-current]')?.focus()
         })
+    }
+    readonly writer = inject(ReportSave)
+    dismissSave() {
+        this.writer.status.set('')
+        this.navigation().nativeElement.querySelector<HTMLElement>('[aria-current]')?.focus()
     }
     readonly reportTarget = signal<ImportSummary | null>(null)
     report(row: ImportSummary) {

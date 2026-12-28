@@ -551,6 +551,8 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await expect(page.getByRole('heading', { name: 'Create a support report' })).toBeFocused()
     await expect(page.getByRole('button', { name: 'One import' })).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByText(/Selected ·/)).toContainText('40687d20-ae63-4d23-8146-08fb1ca5924b')
+    await page.getByRole('button', { name: 'Browse imports' }).press('Enter')
+    await expect(page.getByRole('group', { name: 'Available imports' })).toBeFocused()
     await page.getByRole('button', { name: 'Time range' }).press('Enter')
     const prepare = page.getByRole('button', { name: 'Preview report' })
     await expect(prepare).toBeDisabled()

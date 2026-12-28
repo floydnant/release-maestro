@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { viewerRequests, type SaveOutcome } from '@release-maestro/core'
 import { buildReport, type FrozenReport } from '../logging/support-report'
-import { releaseUrlId, sessionId, snapshotLogs } from '../logging/logger'
+import { releaseUrlId, sessionId, snapshotLogs, latestSequence } from '../logging/logger'
 import { diagnosticsWindow } from '../diagnostics-window'
 import { bandcamp } from '../di'
 import { environment } from '../../environments/environment'
@@ -50,6 +50,7 @@ handle(viewerRequests.prepareReport, async (event, selection) => {
     preparing = true
     try {
         const { appPaths } = await import('../app-env')
+        const cutoff = latestSequence()
         const [logs, readme] = await Promise.all([
             snapshotLogs(),
             readFile(join(appPaths.resources, 'docs/diagnostics/README.md'), 'utf8'),
@@ -68,7 +69,7 @@ handle(viewerRequests.prepareReport, async (event, selection) => {
         const report = await buildReport(
             selection,
             {
-                logs,
+                logs: { ...logs, advanced: latestSequence() !== cutoff },
                 traffic,
                 sessionId,
                 readme,

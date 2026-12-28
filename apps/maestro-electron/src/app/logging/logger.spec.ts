@@ -265,6 +265,33 @@ describe('diagnostic files', () => {
         }
         expect(gap).toBe(true)
     })
+    it('restarts a frozen snapshot across rotation and flags an unavailable backup', async () => {
+        fs.writeFileSync(backup, JSON.stringify(event(1)) + '\n')
+        const line = JSON.stringify(event(2)) + '\n'
+        fs.writeFileSync(current, line.repeat(Math.floor((5 * 1024 * 1024) / line.length)))
+        files = start()
+        await files.flush()
+        const lstat = fs.promises.lstat
+        jest.spyOn(fs.promises, 'lstat').mockImplementationOnce(async path => {
+            files.enqueue(event(3))
+            files.enqueue(event(4))
+            await files.flush()
+            return lstat(path)
+        })
+        const { buffers, gap } = await files.snapshot()
+        expect(gap).toBe(false)
+        expect(buffers[0]?.toString().startsWith(line)).toBe(true)
+        expect(
+            buffers[1]
+                ?.toString()
+                .trim()
+                .split('\n')
+                .map(s => readRecord(s)?.seq),
+        ).toEqual([3, 4])
+        fs.unlinkSync(backup)
+        fs.mkdirSync(backup)
+        expect(await files.snapshot()).toMatchObject({ gap: true })
+    })
     it('recovers valid history before a damaged oversized line', async () => {
         fs.writeFileSync(
             current,

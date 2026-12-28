@@ -18,16 +18,10 @@ import {
     writeDiagnosticEntry,
 } from '../../logging/logger'
 
+import { workerEvents } from '../../logging/report-events'
 const workerDiagnostic = z.strictObject({
     level: z.enum(['info', 'debug', 'warn', 'error']),
-    event: z.enum([
-        'engine.started',
-        'engine.unknown-argument',
-        'protocol.serialize-failed',
-        'protocol.stdin-read-failed',
-        'protocol.request-received',
-        'metadata.cover-art.cache-dir-failed',
-    ]),
+    event: z.enum(workerEvents),
     time: z.number().int().nonnegative(),
     requestId: z.uuid().nullable(),
 })

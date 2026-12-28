@@ -90,6 +90,7 @@ function records() {
         ],
         gap: false,
         dropped: 0,
+        advanced: false,
     }
     return {
         traffic,
@@ -156,6 +157,24 @@ describe('local report', () => {
                 .filter(r => r.event)
                 .map(r => r.time),
         ).toEqual([start, start, start])
+    })
+    it('distinguishes missing logs from a quiet range and flags collection during a read', async () => {
+        const data = records()
+        const { preview } = await make(
+            { type: 'range', from: start + 10, until: start + 80 },
+            { ...data, logs: { ...data.logs, advanced: true } },
+        )
+        const messages = preview.manifest.gaps.join(' ')
+        expect(messages).toContain('outside this time range')
+        expect(messages).not.toContain('expired')
+        expect(messages).toContain('newer activity')
+    })
+    it('reports expired summaries even when their events remain', async () => {
+        const data = records()
+        data.traffic.data = undefined
+        const { preview } = await make({ type: 'all' }, data)
+        expect(preview.manifest.imports).toBe(0)
+        expect(preview.manifest.gaps.join(' ')).toContain('no matching import summary')
     })
     it('marks a restart with only a summary and unavailable request detail', async () => {
         const data = records()

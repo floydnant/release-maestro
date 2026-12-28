@@ -1,3 +1,4 @@
+import { writeWindowsReport } from './windows-report'
 import { randomUUID } from 'node:crypto'
 import { lstat, open, realpath, rename, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, posix, win32 } from 'node:path'
@@ -14,7 +15,7 @@ export function safeReportPath(
         windows &&
         (!/^[a-z]:\\/i.test(path) ||
             path.slice(2).includes(':') ||
-            /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]) *\./i.test(name))
+            /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *\./i.test(name))
     )
         return false
     return protectedPaths.every(root => {
@@ -50,21 +51,30 @@ export async function writeReport(
     })
     if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('Invalid file')
     const temporary = join(directory, '.maestro-' + randomUUID() + '.tmp')
-    const file = await open(temporary, 'wx', 0o600)
+    let created = false
     try {
-        try {
-            for (const page of pages) {
-                signal.throwIfAborted()
-                await file.writeFile(page)
+        signal.throwIfAborted()
+        if (process.platform === 'win32') {
+            await writeWindowsReport(temporary, pages, signal, () => {
+                created = true
+            })
+        } else {
+            const file = await open(temporary, 'wx', 0o600)
+            created = true
+            try {
+                for (const page of pages) {
+                    signal.throwIfAborted()
+                    await file.writeFile(page)
+                }
+                await file.sync()
+            } finally {
+                await file.close()
             }
-            await file.sync()
-        } finally {
-            await file.close()
         }
         signal.throwIfAborted()
         await rename(temporary, destination)
     } catch (error) {
-        await rm(temporary, { force: true }).catch(() => undefined)
+        if (created) await rm(temporary, { force: true }).catch(() => undefined)
         throw error
     }
 }

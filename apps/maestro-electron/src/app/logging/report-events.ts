@@ -2,8 +2,15 @@ import { rendererEvents, type DiagnosticRecord } from '@release-maestro/core'
 
 // A file can predate our input checks or have been edited outside the app.
 // Only shipped vocabulary may leave the machine, even in otherwise valid rows.
-const events = new Set<string>([
-    ...rendererEvents,
+export const workerEvents = [
+    'engine.started',
+    'engine.unknown-argument',
+    'protocol.serialize-failed',
+    'protocol.stdin-read-failed',
+    'protocol.request-received',
+    'metadata.cover-art.cache-dir-failed',
+] as const
+const mainEvents = [
     'app.cleanup.completed',
     'app.cleanup.failed',
     'app.cleanup.stalled',
@@ -38,8 +45,6 @@ const events = new Set<string>([
     'diagnostics.identity.unavailable',
     'diagnostics.lost',
     'electron.child-process-gone',
-    'engine.started',
-    'engine.unknown-argument',
     'external-url.open.failed',
     'external-url.refused',
     'feed.auto-import.trigger-failed',
@@ -68,12 +73,8 @@ const events = new Set<string>([
     'library.scan.started',
     'library.startup-scan.failed',
     'metadata.cancel.failed',
-    'metadata.cover-art.cache-dir-failed',
     'process.uncaught-exception',
     'process.unhandled-rejection',
-    'protocol.request-received',
-    'protocol.serialize-failed',
-    'protocol.stdin-read-failed',
     'renderer.console',
     'renderer.process-gone',
     'renderer.responsive',
@@ -93,8 +94,10 @@ const events = new Set<string>([
     'worker.request.write-failed',
     'worker.started',
     'worker.stderr.unstructured',
-])
-const scopes = new Set([
+] as const
+export type MainEvent = (typeof mainEvents)[number]
+const events = new Set<string>([...rendererEvents, ...workerEvents, ...mainEvents])
+const scopeNames = [
     'angular',
     'app',
     'app-shutdown',
@@ -122,7 +125,9 @@ const scopes = new Set([
     'process',
     'settings',
     'updates',
-])
+] as const
+export type DiagnosticScope = (typeof scopeNames)[number]
+const scopes = new Set<string>(scopeNames)
 export function exportableEvent(row: DiagnosticRecord) {
     return (
         events.has(row.event) &&

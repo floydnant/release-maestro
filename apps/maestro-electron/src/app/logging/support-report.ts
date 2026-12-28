@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { setImmediate as yieldTurn } from 'node:timers/promises'
-import { z } from 'zod'
 import {
     bandcampRecordSchema,
-    requestPurposes,
+    requestSchema,
+    decisionSchema,
     reportSelectionSchema,
     type BandcampRecord,
     type BandcampView,
@@ -15,50 +15,8 @@ import {
 import { readRecord } from './records'
 import { exportableEvent } from './report-events'
 
-const n = z.int().nonnegative()
-const requestSchema = z.strictObject({
-    id: n,
-    chainId: n,
-    hop: n,
-    retry: n,
-    purpose: z.enum(requestPurposes),
-    importId: z.uuid().optional(),
-    lookup: n.optional(),
-    itemId: z.uuid().optional(),
-    host: z.enum(['custom', 'Bandcamp']),
-    url: z.string().optional(),
-    redirectTo: z.string().optional(),
-    startedAt: n,
-    headersAt: n.optional(),
-    queueWaitMs: n,
-    status: n.nullable(),
-    durationMs: n.nullable(),
-    retryAfterMs: n.nullable(),
-    epoch: n,
-    failed: z.boolean(),
-})
-const decisionSchema = z.strictObject({
-    importId: z.uuid(),
-    notification: n,
-    lookup: n,
-    result: z.enum([
-        'direct',
-        'shared',
-        'pending',
-        'cancelled',
-        'stopped',
-        'stored',
-        'parent',
-        'resolved',
-        'kept',
-        'failed',
-    ]),
-    itemId: z.uuid().optional(),
-    hydration: z.enum(['loaded', 'failed', 'rate limited']).optional(),
-})
-
 interface Sources {
-    logs: { buffers: Buffer[]; gap: boolean; dropped: number }
+    logs: { buffers: Buffer[]; gap: boolean; dropped: number; advanced?: boolean }
     traffic: BandcampView
     sessionId: string
     version: string
@@ -102,6 +60,10 @@ export async function buildReport(
         decisions: 0,
         gaps: [],
     }
+    if (logs.advanced)
+        gaps.add(
+            'Events arrived while reading logs. Traffic and import summaries may include newer activity.',
+        )
     if (logs.gap) gaps.add('One or more log files could not be read.')
     if (logs.dropped) gaps.add('The current writer reports dropped events.')
     if (traffic.gap) gaps.add('Some history or release decisions are unavailable.')
@@ -116,7 +78,10 @@ export async function buildReport(
         signal.throwIfAborted()
         nextYield = performance.now() + 5
     }
-    const invalid = 'Skipped damaged, unsupported or unrecognized records.'
+    const invalid = 'Skipped damaged or unsupported records.'
+    const retainedImports = new Set<string>()
+    const retainedLogs = new Set<string>()
+    const retainedSessions = new Set<string>()
     for (const bytes of logs.buffers) {
         let start = 0
         while (start < bytes.length) {
@@ -133,20 +98,30 @@ export async function buildReport(
             const empty = end === start
             start = end + 1
             if (empty) continue
-            if (!row || !exportableEvent(row)) {
+            if (row && !exportableEvent(row)) {
+                gaps.add('Skipped events outside the report vocabulary.')
+                continue
+            }
+            if (!row) {
                 gaps.add(invalid)
                 continue
             }
             if (row.seq !== (previous.get(row.sessionId) ?? 0) + 1) missingSequence.add(row.sessionId)
             previous.set(row.sessionId, row.seq)
+            retainedSessions.add(row.sessionId)
+            if (typeof row.fields.importId === 'string')
+                retainedLogs.add(row.sessionId + ':' + row.fields.importId)
             events.push(row)
         }
     }
     for (const raw of [...(traffic.data?.history ?? []), ...(traffic.active ? [traffic.active] : [])]) {
         if (performance.now() >= nextYield) await pause()
         const result = bandcampRecordSchema.safeParse(raw)
-        if (result.success && result.data.start <= result.data.end) history.push(result.data)
-        else gaps.add(invalid)
+        if (result.success && result.data.start <= result.data.end) {
+            history.push(result.data)
+            if (result.data.kind === 'import')
+                retainedImports.add(result.data.sessionId + ':' + result.data.importId)
+        } else gaps.add(invalid)
     }
     let from = Infinity,
         until = -Infinity
@@ -199,7 +174,7 @@ export async function buildReport(
     const includedImports = new Set<string>()
     const decisionImports = new Set<string>()
     const sessions = new Set<string>()
-    const loggedSessions = new Set<string>()
+
     const loggedImports = new Set<string>()
     let older = false
     for (const row of history) {
@@ -231,7 +206,7 @@ export async function buildReport(
                 gaps.add(invalid)
                 continue
             }
-            const { url, redirectTo, ...row } = parsed.data
+            const row = parsed.data
             if ((scope.type === 'range' || scope.type === 'import') && !overlaps(row.startedAt)) continue
             if (scope.type === 'import' && row.importId && row.importId !== scope.importId) continue
             if (scope.type === 'all' || scope.type === 'session') cover(row.startedAt)
@@ -242,7 +217,30 @@ export async function buildReport(
                 gaps.add('Some release identifiers were unavailable.')
                 return undefined
             }
-            add({ v: 1, kind: 'request', sessionId, ...row, urlId: id(url), redirectId: id(redirectTo) })
+            add({
+                v: 1,
+                kind: 'request',
+                sessionId,
+                id: row.id,
+                chainId: row.chainId,
+                hop: row.hop,
+                retry: row.retry,
+                purpose: row.purpose,
+                importId: row.importId,
+                lookup: row.lookup,
+                itemId: row.itemId,
+                host: row.host,
+                startedAt: row.startedAt,
+                headersAt: row.headersAt,
+                queueWaitMs: row.queueWaitMs,
+                status: row.status,
+                durationMs: row.durationMs,
+                retryAfterMs: row.retryAfterMs,
+                epoch: row.epoch,
+                failed: row.failed,
+                urlId: id(row.url),
+                redirectId: id(row.redirectTo),
+            })
             manifest.requests++
             if (row.durationMs === null) gaps.add('Some attempts were still in flight at preview time.')
         }
@@ -254,7 +252,17 @@ export async function buildReport(
                 continue
             }
             if (!decisionImports.has(row.data.importId)) continue
-            add({ v: 1, kind: 'decision', sessionId, ...row.data })
+            add({
+                v: 1,
+                kind: 'decision',
+                sessionId,
+                importId: row.data.importId,
+                notification: row.data.notification,
+                lookup: row.data.lookup,
+                result: row.data.result,
+                itemId: row.data.itemId,
+                hydration: row.data.hydration,
+            })
             manifest.decisions++
         }
     }
@@ -267,20 +275,27 @@ export async function buildReport(
         if (row.event === 'diagnostics.lost') gaps.add('The writer reported lost events in this selection.')
         if (typeof row.fields['importId'] === 'string')
             loggedImports.add(row.sessionId + ':' + row.fields['importId'])
-        loggedSessions.add(row.sessionId)
+
         if (missingSequence.has(row.sessionId))
             gaps.add('Log sequences have gaps or are out of order. Older events may have rotated away.')
         add(row)
         manifest.events++
     }
     if (page) pages.push(page)
-    if ([...sessions].some(id => !loggedSessions.has(id)))
-        gaps.add('Some sessions lack matching log events in this selection.')
+    if ([...sessions].some(id => !retainedSessions.has(id)))
+        gaps.add('Some sessions lack retained log events.')
     if (scope.type === 'range' && scope.until > exportedAt + 1)
         gaps.add('The range extends beyond this snapshot.')
     if (!manifest.events) gaps.add('No retained events in this scope.')
-    if ([...includedImports].some(id => !loggedImports.has(id)))
+    if (
+        scope.type === 'range' &&
+        [...includedImports].some(id => !loggedImports.has(id) && retainedLogs.has(id))
+    )
+        gaps.add('Some import events fall outside this time range.')
+    if ([...includedImports].some(id => !retainedLogs.has(id)))
         gaps.add('Some imports have only a summary. Related logs have expired or are missing.')
+    if ([...loggedImports].some(id => !retainedImports.has(id)))
+        gaps.add('Some events have no matching import summary. History may have expired.')
     if (older && selection.includeRequests) gaps.add('Request details do not survive restart.')
     if (scope.type === 'range' && (!events.length || !events.some(row => row.observed <= from)))
         gaps.add('The start of the range predates retained log coverage.')

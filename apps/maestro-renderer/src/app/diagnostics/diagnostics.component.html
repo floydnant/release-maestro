@@ -26,6 +26,14 @@
         Always on top
     </button>
 </header>
+@if (writer.status(); as status) {
+    <p role="status" class="flex items-center gap-2 px-6 py-2 type-body-sm">
+        {{ status }}
+        @if (!writer.busy()) {
+            <button hlmBtn variant="ghost" size="sm" (click)="dismissSave()">Dismiss</button>
+        }
+    </p>
+}
 @if (pinError()) {
     <p role="alert" class="px-6 py-2 text-content-danger">Could not change window position. Try again.</p>
 }

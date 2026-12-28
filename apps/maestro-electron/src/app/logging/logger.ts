@@ -7,6 +7,7 @@ import {
     diagnosticEntry,
 } from '@release-maestro/core'
 import { randomUUID } from 'node:crypto'
+import type { MainEvent, DiagnosticScope } from './report-events'
 import { DiagnosticFiles } from './diagnostic-files'
 import { releaseIdentity } from './identity'
 import { localRecord } from './records'
@@ -24,6 +25,7 @@ let identify: ((url: string) => string | undefined) | undefined
 export const isDebugLoggingEnabled = () => debug
 export const releaseUrlId = (url: string) => identify?.(url)
 export const flushLogging = () => files?.flush()
+export const latestSequence = () => seq
 export function snapshotLogs() {
     if (!files) throw new Error('Diagnostics unavailable')
     return files.snapshot()
@@ -72,10 +74,10 @@ export function writeDiagnosticEntry(entry: DiagnosticEntry, source: DiagnosticR
     files.enqueue(record(entry, source))
 }
 
-export function createMainLogger(scope: string) {
+export function createMainLogger(scope: DiagnosticScope) {
     const emit = (
         level: DiagnosticEntry['level'],
-        event: string,
+        event: MainEvent,
         fields?: DiagnosticFields,
         error?: unknown,
     ) => {
@@ -86,11 +88,11 @@ export function createMainLogger(scope: string) {
         )
     }
     return {
-        debug: (event: string, fields?: DiagnosticFields) => emit('debug', event, fields),
-        info: (event: string, fields?: DiagnosticFields) => emit('info', event, fields),
-        warn: (event: string, fields?: DiagnosticFields) => emit('warn', event, fields),
-        error: (event: string, error: unknown, fields?: DiagnosticFields) =>
+        debug: (event: MainEvent, fields?: DiagnosticFields) => emit('debug', event, fields),
+        info: (event: MainEvent, fields?: DiagnosticFields) => emit('info', event, fields),
+        warn: (event: MainEvent, fields?: DiagnosticFields) => emit('warn', event, fields),
+        error: (event: MainEvent, error: unknown, fields?: DiagnosticFields) =>
             emit('error', event, fields, error),
-        errorEvent: (event: string, fields?: DiagnosticFields) => emit('error', event, fields),
+        errorEvent: (event: MainEvent, fields?: DiagnosticFields) => emit('error', event, fields),
     }
 }

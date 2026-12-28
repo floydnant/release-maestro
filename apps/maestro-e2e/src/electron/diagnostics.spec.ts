@@ -1,6 +1,7 @@
 import type { ViewerApi } from '@release-maestro/core'
 import { expect, test } from '@playwright/test'
-import { mkdir, readFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, readFile, writeFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { launchReleaseMaestro } from './launch-release-maestro'
 
@@ -187,6 +188,28 @@ test('on macOS, closing the main window leaves Diagnostics independent', async (
     }
 })
 
+async function verifyPrivateReport(path: string) {
+    if (process.platform !== 'win32') {
+        expect((await stat(path)).mode & 0o777).toBe(0o600)
+        return
+    }
+    const result = execFileSync(
+        'powershell.exe',
+        [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `
+        $acl=Get-Acl -LiteralPath $env:MAESTRO_TEST_FILE
+        $rules=$acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
+        $me=[Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl.AreAccessRulesProtected -and $rules.Count -eq 1 -and $rules[0].IdentityReference.Value -eq $me.Value
+    `,
+        ],
+        { env: { ...process.env, MAESTRO_TEST_FILE: path }, encoding: 'utf8' },
+    )
+    expect(result.trim()).toBe('True')
+}
 test('saves exactly the preview from Diagnostics while live collection continues', async ({}, testInfo) => {
     const directory = testInfo.outputPath('profile')
     await mkdir(directory, { recursive: true })
@@ -236,13 +259,35 @@ test('saves exactly the preview from Diagnostics while live collection continues
         await expect(viewer.getByText('Save cancelled. Your preview is unchanged.')).toBeVisible()
         await expect(save).toBeFocused()
         await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+        await writeFile(path, 'previous report', { mode: 0o644 })
         await save.press('Enter')
         await expect(viewer.getByText('Report saved locally.')).toBeVisible()
         expect(await readFile(path, 'utf8')).toBe(first + second)
+        await verifyPrivateReport(path)
         await viewer.getByRole('button', { name: 'Change selection' }).press('Enter')
         await prepare.press('Enter')
         await viewer.getByRole('button', { name: 'Next page' }).press('Enter')
         await expect(text).toHaveValue(/"attempt":42/)
+        await app.evaluate(({ dialog }, path) => {
+            Reflect.set(
+                dialog,
+                'showSaveDialog',
+                () =>
+                    new Promise(resolve => {
+                        Reflect.set(globalThis, 'confirmReport', () =>
+                            resolve({ canceled: false, filePath: path }),
+                        )
+                    }),
+            )
+        }, path)
+        await save.press('Enter')
+        await expect(viewer.getByText('Saving report…')).toBeVisible()
+        await viewer.keyboard.press('ControlOrMeta+f')
+        await expect(viewer.getByRole('searchbox', { name: 'Search logs' })).toBeFocused()
+        await app.evaluate(() => Reflect.get(globalThis, 'confirmReport')())
+        await expect(viewer.getByText('Report saved locally.')).toBeVisible()
+        expect(await readFile(path, 'utf8')).toContain('"attempt":42')
+        await verifyPrivateReport(path)
         const id = await viewer.evaluate(
             async () =>
                 (await window.diagnostics?.prepareReport({ scope: { type: 'all' }, includeRequests: true }))

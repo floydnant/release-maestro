@@ -1,5 +1,6 @@
 import { DatePipe, DecimalPipe } from '@angular/common'
 import {
+    Injectable,
     Component,
     ChangeDetectionStrategy,
     computed,
@@ -29,8 +30,29 @@ const outcomes: Record<SaveOutcome, string> = {
     saved: 'Report saved locally.',
     cancelled: 'Save cancelled. Your preview is unchanged.',
     unavailable: 'This preview has expired. Return to the selection to prepare a new one.',
-    failed: 'Could not save. Choose a writable .jsonl file outside app folders.',
+    failed: 'Could not save. Choose a writable .jsonl file on a private local drive outside app folders.',
 }
+/** The owner outlives the Reports section. Switching to Logs during a slow
+ * save must not cancel an approved write or hide its outcome. */
+@Injectable()
+export class ReportSave {
+    readonly busy = signal(false)
+    readonly status = signal('')
+    async write(id: string) {
+        const api = window.diagnostics
+        if (this.busy() || !api) return
+        this.busy.set(true)
+        this.status.set('Saving report…')
+        try {
+            this.status.set(outcomes[await api.saveReport(id)])
+        } catch {
+            this.status.set(outcomes.failed)
+        } finally {
+            this.busy.set(false)
+        }
+    }
+}
+
 @Component({
     selector: 'app-reports',
     templateUrl: './reports.component.html',
@@ -67,9 +89,13 @@ export class ReportsComponent {
         }
         return { type }
     })
+    readonly writer = inject(ReportSave)
+    private saving = false
     private readonly api = window.diagnostics
     private readonly injector = inject(Injector)
     private readonly destroy = inject(DestroyRef)
+    private readonly browse = viewChild<ElementRef<HTMLButtonElement>>('browse')
+    private readonly list = viewChild<ElementRef<HTMLElement>>('list')
     private readonly title = viewChild.required<ElementRef<HTMLElement>>('title')
     private readonly text = viewChild<ElementRef<HTMLTextAreaElement>>('text')
     private readonly saveButton = viewChild<ElementRef<HTMLButtonElement>>('saveButton')
@@ -77,12 +103,15 @@ export class ReportsComponent {
         afterNextRender(() => {
             if (this.target()) this.title().nativeElement.focus()
         })
-        this.destroy.onDestroy(() => this.discard(this.preview()))
+        this.destroy.onDestroy(() => {
+            if (!this.saving) this.discard(this.preview())
+        })
     }
     private discard(report: ReportPreview | null) {
         if (report) void this.api?.discardReport(report.id).catch(() => undefined)
     }
     edit() {
+        this.writer.status.set('')
         this.discard(this.preview())
         this.preview.set(null)
         this.page.set('')
@@ -93,15 +122,22 @@ export class ReportsComponent {
         if (this.busy()) return
         this.type.set(type)
         this.message.set('')
-        if (type !== 'import' || this.imports() || !this.api) return
+        if (type !== 'import' || !this.api) return
         this.busy.set('Reading import history…')
         try {
             const view = await this.api.traffic(null)
             const history =
                 view.data?.history.filter((r): r is ImportSummary => r.kind === 'import').reverse() ?? []
             if (view.active) history.unshift(view.active)
+            this.offset.set(0)
+            const selected = this.selected()
+            if (selected) this.selected.set(history.find(row => row.importId === selected.importId) ?? null)
+            const focus = this.browse()?.nativeElement === document.activeElement
             this.imports.set(history)
+            if (focus && !this.destroy.destroyed)
+                afterNextRender(() => this.list()?.nativeElement.focus(), { injector: this.injector })
         } catch {
+            this.imports.set(null)
             this.message.set('Could not read history. Select One import to try again.')
         } finally {
             this.busy.set('')
@@ -109,7 +145,8 @@ export class ReportsComponent {
     }
     async prepare() {
         const scope = this.scope()
-        if (!scope || this.busy() || !this.api) return
+        if (!scope || this.busy() || this.writer.busy() || !this.api) return
+        this.writer.status.set('')
         this.busy.set('Preparing a local preview…')
         this.message.set('')
         try {
@@ -159,16 +196,13 @@ export class ReportsComponent {
     async save() {
         const report = this.preview()
         if (!report || !this.api || this.busy()) return
+        this.saving = true
         this.busy.set('Saving report…')
         this.message.set('')
-        try {
-            this.message.set(outcomes[await this.api.saveReport(report.id)])
-        } catch {
-            this.message.set(outcomes.failed)
-        } finally {
-            this.busy.set('')
-            if (!this.destroy.destroyed)
-                afterNextRender(() => this.saveButton()?.nativeElement.focus(), { injector: this.injector })
-        }
+        await this.writer.write(report.id)
+        this.saving = false
+        this.busy.set('')
+        if (this.destroy.destroyed) this.discard(report)
+        else afterNextRender(() => this.saveButton()?.nativeElement.focus(), { injector: this.injector })
     }
 }

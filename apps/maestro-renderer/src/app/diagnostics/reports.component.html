@@ -43,7 +43,7 @@
             <button hlmBtn #saveButton (click)="save()" [attr.aria-disabled]="!!busy()">Save report…</button>
             <button hlmBtn variant="outline" (click)="edit()" [disabled]="!!busy()">Change selection</button>
         </div>
-        <p role="status" class="type-body-sm">{{ busy() || message() }}</p>
+        <p role="status" class="type-body-sm">{{ writer.busy() ? '' : busy() || message() }}</p>
         <div class="flex flex-wrap items-center gap-3 type-body-sm">
             <strong>File contents</strong>
             <span class="ml-auto">Page {{ index() + 1 }} of {{ report.pages }}</span>
@@ -140,7 +140,13 @@
                         </p>
                     }
                     @if (imports(); as history) {
-                        <div class="grid max-h-52 gap-1 overflow-y-auto">
+                        <div
+                            #list
+                            tabindex="-1"
+                            role="group"
+                            aria-label="Available imports"
+                            class="grid max-h-52 gap-1 overflow-y-auto"
+                        >
                             @for (job of history.slice(offset(), offset() + 20); track job.importId) {
                                 <button
                                     hlmBtn
@@ -189,6 +195,7 @@
                             hlmBtn
                             variant="outline"
                             class="justify-self-start"
+                            #browse
                             (click)="choose('import')"
                         >
                             Browse imports
@@ -215,12 +222,12 @@
         <button
             hlmBtn
             class="justify-self-start"
-            [disabled]="!scope()"
+            [disabled]="!scope() || writer.busy()"
             [attr.aria-disabled]="!!busy()"
             (click)="prepare()"
         >
             Preview report
         </button>
-        <p role="status" class="type-body-sm">{{ busy() || message() }}</p>
+        <p role="status" class="type-body-sm">{{ writer.busy() ? '' : busy() || message() }}</p>
     }
 </main>

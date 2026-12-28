@@ -106,45 +106,49 @@ export interface GateView {
     readyAt: number
     quietUntil: number
 }
-export interface RecentRequest {
-    id: number
-    chainId: number
-    hop: number
-    retry: number
-    purpose: TrafficPurpose
-    importId?: string
-    lookup?: number
-    itemId?: string
-    host: 'Bandcamp' | 'custom'
-    url?: string
-    redirectTo?: string
-    startedAt: number
-    headersAt?: number
-    queueWaitMs: number
-    status: number | null
-    durationMs: number | null
-    retryAfterMs: number | null
-    epoch: number
-    failed: boolean
-}
-export interface ReleaseDecision {
-    importId: string
-    notification: number
-    lookup: number
-    result:
-        | 'direct'
-        | 'shared'
-        | 'pending'
-        | 'cancelled'
-        | 'stopped'
-        | 'stored'
-        | 'parent'
-        | 'resolved'
-        | 'kept'
-        | 'failed'
-    itemId?: string
-    hydration?: 'loaded' | 'failed' | 'rate limited'
-}
+export const requestSchema = z.strictObject({
+    id: count,
+    chainId: count,
+    hop: count,
+    retry: count,
+    purpose: z.enum(requestPurposes),
+    importId: z.uuid().optional(),
+    lookup: count.optional(),
+    itemId: z.uuid().optional(),
+    host: z.enum(['custom', 'Bandcamp']),
+    url: z.string().optional(),
+    redirectTo: z.string().optional(),
+    startedAt: count,
+    headersAt: count.optional(),
+    queueWaitMs: count,
+    status: count.nullable(),
+    durationMs: count.nullable(),
+    retryAfterMs: count.nullable(),
+    epoch: count,
+    failed: z.boolean(),
+})
+export const decisionSchema = z.strictObject({
+    importId: z.uuid(),
+    notification: count,
+    lookup: count,
+    result: z.enum([
+        'direct',
+        'shared',
+        'pending',
+        'cancelled',
+        'stopped',
+        'stored',
+        'parent',
+        'resolved',
+        'kept',
+        'failed',
+    ]),
+    itemId: z.uuid().optional(),
+    hydration: z.enum(['loaded', 'failed', 'rate limited']).optional(),
+})
+
+export type RecentRequest = z.infer<typeof requestSchema>
+export type ReleaseDecision = z.infer<typeof decisionSchema>
 export interface BandcampView {
     gate: GateView
     now: number
