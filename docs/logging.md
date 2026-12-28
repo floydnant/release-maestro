@@ -45,8 +45,8 @@ in main. A gap means some events could not be retained, saved or read.
 ## Investigate Bandcamp traffic
 
 After five seconds without visible progress, the title bar and Apple Mail settings explain the
-current wait. A cooldown affecting an import appears immediately. A countdown indicates when a
-known constraint expires. The gate can still be waiting on another constraint. Details opens
+current wait. A cooldown affecting an import appears immediately. For known deadlines, the app shows
+the local date and time for waits of at least two minutes, then counts down in seconds. The gate can still be waiting on another constraint. Details opens
 the import in Diagnostics.
 
 Bandcamp reads gate state, traffic, imports and recent requests once a second while selected.

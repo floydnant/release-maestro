@@ -198,6 +198,21 @@ test.describe('manual import', () => {
         await expect
             .poll(async () => JSON.stringify(await controller.calls('diagnostics:import')))
             .toContain(importId)
+        await controller.setHandler('diagnostics:import', { kind: 'reject', message: 'Unavailable' })
+        await detail.click()
+        const failure = settingsPage.getByText('Could not open Diagnostics.')
+        await expect(failure).toBeVisible()
+        const nextImport = '40687d20-ae63-4d23-8146-08fb1ca5924c'
+        await controller.emit('email-import-delay', { importId: nextImport, phase: 'network' })
+        await expect(failure).toHaveCount(0)
+        await controller.setHandler('diagnostics:import', { kind: 'pending' })
+        await detail.click()
+        await expect
+            .poll(async () => JSON.stringify(await controller.calls('diagnostics:import')))
+            .toContain(nextImport)
+        await controller.emit('email-import-delay', { importId, phase: 'network' })
+        await controller.rejectPending('diagnostics:import', 'Unavailable')
+        await expect(failure).toHaveCount(0)
         await detail.focus()
         await controller.emit('email-import-delay', null)
         await expect(page.getByRole('status', { name: 'Last email import' })).toBeFocused()

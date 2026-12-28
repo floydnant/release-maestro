@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { BandcampHistory } from './bandcamp-history'
 import { Response } from 'undici'
+import { requestContext } from './import-measurements'
 import { BandcampRequestGate } from './bandcamp-request-gate'
 import { BandcampRequestJournal } from './bandcamp-request-journal'
 
@@ -97,6 +98,21 @@ describe(BandcampRequestJournal.name, () => {
             { purpose: 'import', starts: 1005, rateLimited: 0 },
             { purpose: 'feed', starts: 1, rateLimited: 1 },
         ])
+    })
+
+    it('counts the start of a retried chain and an independently retried redirect hop once each', async () => {
+        const journal = new BandcampRequestJournal()
+        const gate = new BandcampRequestGate().state
+        const url = 'https://test.bandcamp.com/track/first'
+        requestContext.run({ retry: 1 }, () => {
+            const chain = { purpose: 'import', chainId: 2, queuedAt: Date.now() } as const
+            journal.start({ ...chain, url, hop: 0 }, gate)
+            journal.start({ ...chain, url: url + '-next', hop: 1 }, gate)
+            journal.start({ ...chain, url: url + '-next', hop: 1, retry: 1 }, gate)
+        })
+        const { data } = await journal.view(gate, null)
+        expect(data?.requests.map(row => row.retry)).toEqual([1, 0, 1])
+        expect(data?.history).toMatchObject([{ starts: 3, retries: 2 }])
     })
 
     it('records redirect destinations without retaining cookies, credentials or tracking values', async () => {

@@ -29,7 +29,7 @@ import { FeedService } from './core/services/feed.service'
             >
                 <span class="truncate">{{ delay.label }}</span> · Details
             </button>
-            @if (unavailable()) {
+            @if (failedImport() === delay.id) {
                 <span role="alert" class="text-content-danger">Could not open Diagnostics.</span>
             }
         }
@@ -45,13 +45,15 @@ export class ImportDelayComponent {
         })
     }
     readonly feed = inject(FeedService)
-    readonly unavailable = signal(false)
+    readonly failedImport = signal<string | null>(null)
+    private attempt = 0
     async inspect(id: string) {
-        this.unavailable.set(false)
+        const attempt = ++this.attempt
+        this.failedImport.set(null)
         try {
             await this.feed.inspectImport(id)
         } catch {
-            this.unavailable.set(true)
+            if (attempt === this.attempt && this.feed.delay()?.id === id) this.failedImport.set(id)
         }
     }
 }

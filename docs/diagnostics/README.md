@@ -66,9 +66,9 @@ Counts are deltas within the record. Do not group metrics by operation or sessio
   deduplication and `newlyImported` counts distinct new or resurfaced cards committed so far. It can be null before the first save, including on early cancellation.
   A failed or withheld checkpoint can make the next pass repeat work. A stored album or shared
   lookup can avoid HTTP. `parents` counts parent album resolutions. `keptLinks` counts fallback
-  links and `retries` counts transient lookup retries. Traffic retries count repeated HTTP attempts.
-  An automatic or manual feed reload starts a new chain marked as a retry. Only a network
-  start counts toward retries. A local refusal or cached result does not.
+  links and `retries` counts transient lookup retries. Traffic counts the first HTTP
+  start of a retried lookup or feed reload, and each retry of a hop after a cooldown.
+  Following a redirect, a local refusal and a cache hit add no retries by themselves.
   Divide saved emails by elapsed seconds for throughput.
 - `elapsed` partitions the import into milliseconds by primary activity. A save takes precedence,
   then an unblocked Mail export, then the first lookup blocking ordered saves or the checkpoint.

@@ -93,7 +93,9 @@ export class BandcampRequestJournal {
             id: ++this.attempts,
             chainId,
             hop,
-            retry: retry ?? 0,
+            // A lookup retry starts a new chain. Subsequent redirect hops
+            // only count their own retries after a server wait.
+            retry: (retry ?? 0) + (hop === 0 ? (attempt ?? 0) : 0),
             startedAt,
             purpose,
             host: hostname === 'bandcamp.com' || hostname.endsWith('.bandcamp.com') ? 'Bandcamp' : 'custom',
@@ -108,12 +110,11 @@ export class BandcampRequestJournal {
             lookup,
             itemId,
         }
-        entry.retry += attempt ?? 0
         this.entries.push(entry)
         if (this.entries.length > RECENT_ENTRIES) this.entries.shift()
         this.history.increment(purpose, 'starts')
         this.history.increment(purpose, 'queueMs', entry.queueWaitMs)
-        if ((retry ?? 0) > 0 || (!hop && attempt)) this.history.increment(purpose, 'retries')
+        if (entry.retry > 0) this.history.increment(purpose, 'retries')
         const run = this.forImport()
         if (run) {
             run.wait(lookup, 'network')
