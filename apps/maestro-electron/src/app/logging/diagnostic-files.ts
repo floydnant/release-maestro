@@ -280,11 +280,14 @@ export class DiagnosticFiles {
         // Even if the oldest delimiter is the only byte ending a damaged
         // overlong line, continue walking backwards to its valid neighbours.
         const olderEnd = start + (first === bytes.length ? 0 : first)
+        // Remember the original backup even if we rotate before reaching it.
+        const oldest =
+            cursor?.before?.oldest ?? ((await inspect(this.backup).catch(() => 1)) ? current - 1 : current)
         const before =
             olderEnd && olderEnd < end
-                ? { generation, end: olderEnd }
-                : generation === current
-                  ? { generation: generation - 1 }
+                ? { oldest, generation, end: olderEnd }
+                : generation > oldest
+                  ? { oldest, generation: generation - 1 }
                   : undefined
         const live = cursor ?? {
             generation,

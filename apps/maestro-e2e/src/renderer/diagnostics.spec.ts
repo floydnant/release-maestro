@@ -66,12 +66,16 @@ for (const [width, height] of [
             await item.click()
             const details = page.getByRole('complementary', { name: 'Event details' })
             await expect(details).toBeInViewport()
+            const region = page.getByRole('region', { name: 'Events' })
+            await item.focus()
+            await region.evaluate(element => (element.scrollTop = 720))
+            await expect(region).toBeFocused()
             await mode('error')
             const retry = page.getByRole('button', { name: 'Retry' })
             await expect(retry).toBeVisible()
             await expect(details).toContainText('app.event.201')
-            await mode('burst')
             await retry.focus()
+            await mode('burst')
             await page.keyboard.press('Enter')
             await expect(page.getByRole('button', { name: 'Logs' })).toBeFocused()
             await expect(page.getByRole('button', { name: 'Resume · 1 new' })).toBeVisible()
@@ -87,3 +91,67 @@ for (const [width, height] of [
         },
     )
 }
+
+test('Overview updates outcomes during keyboard navigation and clears a previous drill-down', async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        let finished = false
+        Reflect.set(window, 'finish', () => {
+            finished = true
+        })
+        const diagnostics: ViewerApi = {
+            read: async (cursor): Promise<ViewerSnapshot> => {
+                const events = [
+                    'feed.retry',
+                    'renderer.console',
+                    ...(finished ? ['feed.retry', 'library.scan.finished'] : []),
+                ]
+                return {
+                    sessionId: 'session',
+                    pinned: false,
+                    active: [],
+                    more: false,
+                    gap: false,
+                    dropped: 0,
+                    cursor: { generation: 0, offset: events.length, revision: events.length },
+                    records: events
+                        .map((event, i) => ({
+                            event,
+                            v: 1 as const,
+                            version: '1.0.0',
+                            time: i,
+                            observed: i,
+                            seq: i + 1,
+                            source: 'main' as const,
+                            scope: 'app',
+                            fields: { durationMs: 14, scanId: 1, outcome: 'completed' },
+                            level: 'warn' as const,
+                            sessionId: 'session',
+                        }))
+                        .slice(cursor?.offset ?? 0),
+                }
+            },
+            pin: async () => undefined,
+            logDiagnostic: async () => undefined,
+            copyEvent: async () => undefined,
+        }
+        Reflect.set(window, 'diagnostics', diagnostics)
+    })
+    await page.goto('/')
+    const warning = page.getByRole('button', { name: /renderer.console/ })
+    await warning.focus()
+    await page.evaluate(() => Reflect.get(window, 'finish')())
+    await expect(page.getByText(/Library scan · completed/)).toBeVisible()
+    await warning.press('Tab')
+    const retry = page.getByRole('button', { name: /feed.retry/ })
+    await expect(retry).toBeFocused()
+    await retry.press('Enter')
+    await expect(page.getByRole('searchbox')).toBeFocused()
+    const operation = page.getByRole('textbox', { name: 'Operation' })
+    await expect(operation).toHaveValue('scan 1')
+    await page.getByRole('button', { name: 'Clear filters' }).click()
+    await page.getByRole('button', { name: 'Overview' }).click()
+    await page.keyboard.press('ControlOrMeta+f')
+    await expect(operation).toHaveValue('')
+})

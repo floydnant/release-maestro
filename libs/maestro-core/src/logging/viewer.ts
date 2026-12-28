@@ -5,7 +5,9 @@ import { type DiagnosticRecord, rendererDiagnosticSchema, recordSchema } from '.
 const cursor = z.strictObject({
     generation: z.number().int(),
     offset: z.number().int().nonnegative(),
-    before: z.strictObject({ generation: z.int(), end: z.int().nonnegative().optional() }).optional(),
+    before: z
+        .strictObject({ oldest: z.int(), generation: z.int(), end: z.int().nonnegative().optional() })
+        .optional(),
     revision: z.number().int().nonnegative(),
 })
 export type LogCursor = z.infer<typeof cursor>

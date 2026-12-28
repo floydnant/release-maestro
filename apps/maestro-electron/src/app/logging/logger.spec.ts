@@ -192,6 +192,22 @@ describe('diagnostic files', () => {
         }
         expect(ids).toEqual(history.map((_, i) => i + 1))
     })
+    it('reports an unread backup overtaken by rotation during backfill', async () => {
+        fs.writeFileSync(backup, JSON.stringify(event(1)) + '\n')
+        const line = JSON.stringify(event(2)) + '\n'
+        fs.writeFileSync(current, line.repeat(Math.floor((5 * 1024 * 1024) / line.length)))
+        files = start()
+        let page = await files.read(null)
+        files.enqueue(event(3))
+        files.enqueue(event(4))
+        await files.flush()
+        let gap = false
+        while (page.more) {
+            page = await files.read(page.cursor)
+            gap ||= page.gap
+        }
+        expect(gap).toBe(true)
+    })
     it('recovers valid history before a damaged oversized line', async () => {
         fs.writeFileSync(
             current,

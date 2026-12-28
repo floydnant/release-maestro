@@ -21,7 +21,7 @@
             </p>
         }
     </section>
-    <section>
+    <section (focusin)="holdProblems()" (focusout)="leaveProblems($event)">
         <h2 class="mb-2 type-section-title">Recent problems</h2>
         @for (group of problems(); track group.key) {
             <button
@@ -29,8 +29,6 @@
                 size="none"
                 variant="navigation"
                 class="flex w-full flex-wrap gap-3 border-b border-border-subtle py-3"
-                (focus)="held.set(rows())"
-                (blur)="held.set(null)"
                 (click)="select(group.row)"
             >
                 <span class="type-label-sm text-content-warning">{{ group.row.level }}</span>

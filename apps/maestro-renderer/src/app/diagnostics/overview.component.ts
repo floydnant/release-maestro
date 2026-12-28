@@ -46,8 +46,20 @@ export function groupProblems(rows: DiagnosticRecord[]) {
 export class OverviewComponent {
     readonly state = input.required<ViewerState>()
     readonly inspect = output<{ operation: string; session: string; query?: string }>()
-    readonly held = signal<DiagnosticRecord[] | null>(null)
-    readonly rows = computed(() => this.held() ?? this.state().rows)
+    private readonly held = signal<ReturnType<typeof groupProblems> | null>(null)
+    readonly rows = computed(() => this.state().rows)
+    holdProblems() {
+        if (!this.held()) this.held.set(this.problems())
+    }
+    leaveProblems(event: FocusEvent) {
+        if (
+            event.currentTarget instanceof HTMLElement &&
+            event.relatedTarget instanceof Node &&
+            event.currentTarget.contains(event.relatedTarget)
+        )
+            return
+        this.held.set(null)
+    }
     readonly outcomes = computed(() =>
         this.rows()
             .filter(
@@ -57,7 +69,15 @@ export class OverviewComponent {
             )
             .slice(0, 12),
     )
-    readonly problems = computed(() => groupProblems(this.rows()))
+    readonly problems = computed(() => {
+        const latest = groupProblems(this.rows())
+        const held = this.held()
+        if (!held) return latest
+        // Preserve the buttons and their order throughout keyboard navigation.
+        const byKey = new Map(latest.map(g => [g.key, g]))
+        const stable = held.map(g => byKey.get(g.key) ?? g)
+        return [...stable, ...latest.filter(g => !held.some(h => h.key === g.key))].slice(0, 10)
+    })
     readonly outcome = outcome
     select(row: DiagnosticRecord) {
         const id = operation(row)

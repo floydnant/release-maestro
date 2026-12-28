@@ -146,7 +146,10 @@ export class DiagnosticTableComponent {
         this.selected.set(null)
     }
     pause() {
-        if (!this.paused()) this.paused.set({ rows: this.entries(), arrivals: this.arrivals() })
+        const rows = this.searchable()
+        const previous = this.paused()
+        if (!previous || rows.length > previous.rows.length)
+            this.paused.set({ rows, arrivals: previous?.arrivals ?? this.arrivals() })
     }
     resume() {
         this.paused.set(null)
@@ -155,7 +158,14 @@ export class DiagnosticTableComponent {
     scroll() {
         const top = this.viewport().nativeElement.scrollTop
         if (top > 0) this.pause()
-        this.offset.set(Math.max(0, Math.floor(top / this.rowHeight) - 8))
+        const offset = Math.max(0, Math.floor(top / this.rowHeight) - 8)
+        const viewport = this.viewport().nativeElement
+        const focused = document.activeElement
+        if (focused && viewport.contains(focused)) {
+            const row = Number(focused.closest('tr')?.getAttribute('aria-rowindex')) - 2
+            if (row < offset || row >= offset + 80) viewport.focus({ preventScroll: true })
+        }
+        this.offset.set(offset)
     }
     toggle(row: DiagnosticRecord) {
         this.pause()

@@ -66,6 +66,7 @@ export class DiagnosticsComponent {
         session: '',
     })
     show(section: Section) {
+        if (section !== 'Logs') this.scope.set({ operation: '', session: '' })
         this.section.set(section)
         try {
             localStorage.setItem('diagnostics-section', section)
@@ -75,13 +76,16 @@ export class DiagnosticsComponent {
     }
     inspect(scope: { operation: string; session: string; query?: string }) {
         this.scope.set(scope)
+        this.find()
+    }
+    private find() {
         this.show('Logs')
+        afterNextRender(() => this.logs()?.find(), { injector: this.injector })
     }
     shortcut(event: KeyboardEvent) {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
             event.preventDefault()
-            this.show('Logs')
-            afterNextRender(() => this.logs()?.find(), { injector: this.injector })
+            this.find()
         }
     }
     async pin() {
