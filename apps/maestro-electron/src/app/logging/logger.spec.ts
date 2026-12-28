@@ -50,20 +50,38 @@ describe('diagnostic files', () => {
         const rows = fs.readFileSync(current, 'utf8').trim().split('\n')
         expect(rows.map(line => readRecord(line)?.seq)).toEqual([1, undefined, 2, 3, 4])
     })
-    it('preserves the next batch if a peer rotates between inspection and checking the last byte', async () => {
+    it.each(['missing', 'interrupted'])(
+        'preserves a batch if a peer rotates before open and the new file is %s',
+        async state => {
+            files = start()
+            await files.flush()
+            fs.writeFileSync(current, JSON.stringify(event(1)) + '\n')
+            const open = fs.promises.open
+            jest.spyOn(fs.promises, 'open').mockImplementationOnce(async (path, flags, mode) => {
+                fs.renameSync(current, backup)
+                if (state === 'interrupted') fs.writeFileSync(current, '{"partial"', { mode: 0o600 })
+                return open(path, flags, mode)
+            })
+            files.enqueue(event(2))
+            await files.flush()
+            expect(files.dropped).toBe(0)
+            expect(readRecord(fs.readFileSync(backup, 'utf8').trim())?.seq).toBe(1)
+            const lines = fs.readFileSync(current, 'utf8').trim().split('\n')
+            expect(lines.map(line => readRecord(line)?.seq)).toEqual(
+                state === 'interrupted' ? [undefined, 2] : [2],
+            )
+        },
+    )
+    it('detects an interrupted replacement with exactly the previous byte length', async () => {
         files = start()
+        files.enqueue(event(1))
         await files.flush()
-        fs.writeFileSync(current, JSON.stringify(event(1)) + '\n')
-        const open = fs.promises.open
-        jest.spyOn(fs.promises, 'open').mockImplementationOnce(async (path, flags) => {
-            fs.renameSync(current, backup)
-            return open(path, flags)
-        })
+        fs.renameSync(current, backup)
+        fs.writeFileSync(current, '{"partial"'.padEnd(fs.statSync(backup).size), { mode: 0o600 })
         files.enqueue(event(2))
         await files.flush()
-        expect(files.dropped).toBe(0)
-        expect(readRecord(fs.readFileSync(backup, 'utf8').trim())?.seq).toBe(1)
-        expect(readRecord(fs.readFileSync(current, 'utf8').trim())?.seq).toBe(2)
+        const lines = fs.readFileSync(current, 'utf8').trim().split('\n')
+        expect(lines.map(line => readRecord(line)?.seq)).toEqual([undefined, 2])
     })
     it('rotates on a record boundary and bounds queued writes through a burst', async () => {
         fs.writeFileSync(current, ' '.repeat(5 * 1024 * 1024) + '\n')
@@ -139,6 +157,13 @@ describe('diagnostic files', () => {
         expect(id).toBeDefined()
         expect(launches.map(identify => identify(url))).toEqual(Array(launches.length).fill(id))
         expect(fs.readdirSync(directory)).toEqual(['release-identity.key'])
+    })
+    it('cleans up the pending key if publication is unsupported', async () => {
+        jest.spyOn(fs.promises, 'link').mockRejectedValueOnce(
+            Object.assign(new Error('Unsupported'), { code: 'ENOTSUP' }),
+        )
+        await expect(releaseIdentity(directory)).rejects.toMatchObject({ code: 'ENOTSUP' })
+        expect(fs.readdirSync(directory)).toEqual([])
     })
     it('never replaces an invalid existing installation key', async () => {
         const path = join(directory, 'release-identity.key')

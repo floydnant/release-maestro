@@ -1,5 +1,5 @@
 import { appendFileSync, mkdirSync, lstatSync, chmodSync } from 'node:fs'
-import { appendFile, chmod, lstat, mkdir, open, readFile, rename, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, open, readFile, rename, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import type { DiagnosticRecord } from '@release-maestro/core'
@@ -47,7 +47,6 @@ export class DiagnosticFiles {
     private active?: Promise<void>
     private lost = 0
     private prepared = false
-    private expectedEnd = 0
     private readonly ready: Promise<void>
 
     constructor(
@@ -72,25 +71,23 @@ export class DiagnosticFiles {
     private async prepare() {
         await mkdir(this.directory, { recursive: true, mode: 0o700 })
         await inspect(this.backup)
-        const size = await inspect(this.current)
-        if (size && (await this.needsDelimiter(size))) {
-            await appendFile(this.current, '\n')
-            this.expectedEnd = size + 1
-        } else this.expectedEnd = size
+        await inspect(this.current)
         this.prepared = true
     }
 
-    private async needsDelimiter(size: number) {
-        const file = await open(this.current, 'r').catch((error: NodeJS.ErrnoException) => {
-            // A peer can rotate after inspect. The append will create the new file.
-            if (error.code !== 'ENOENT') throw error
-            return undefined
-        })
-        if (!file) return false
+    private async append(batch: string) {
+        // A peer may have rotated since inspect, even to a file of the same
+        // length. Check the actual tail and append on the same handle.
+        const file = await open(this.current, 'a+', 0o600)
         try {
-            const last = Buffer.alloc(1)
-            const { bytesRead } = await file.read(last, 0, 1, size - 1)
-            return bytesRead === 1 && last[0] !== 10
+            const stat = await file.stat()
+            if (!stat.isFile() || stat.nlink !== 1) throw new Error('Invalid diagnostic file')
+            if (stat.size) {
+                const last = Buffer.alloc(1)
+                const { bytesRead } = await file.read(last, 0, 1, stat.size - 1)
+                if (bytesRead !== 1 || last[0] !== 10) batch = '\n' + batch
+            }
+            await file.appendFile(batch)
         } finally {
             await file.close()
         }
@@ -143,17 +140,12 @@ export class DiagnosticFiles {
                         size = await inspect(this.current)
                         if (size && size + Buffer.byteLength(batch) > FILE_LIMIT) {
                             await rename(this.current, this.backup)
-                            size = 0
                         }
                     } finally {
                         lock.close()
                     }
                 }
-                // A peer can leave a torn line even after our startup repair. Check
-                // one byte on unexpected growth, never on a normal local append.
-                const separate = size && size !== this.expectedEnd && (await this.needsDelimiter(size))
-                await appendFile(this.current, separate ? '\n' + batch : batch, { mode: 0o600 })
-                this.expectedEnd = size + Buffer.byteLength(batch) + (separate ? 1 : 0)
+                await this.append(batch)
             } catch {
                 this.prepared = false
                 this.noteLoss(lost + batch.split('\n').length - 1 - (lost ? 1 : 0))
