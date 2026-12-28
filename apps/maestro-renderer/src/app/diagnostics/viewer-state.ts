@@ -36,9 +36,9 @@ export interface ViewerState {
 
 export const empty: ViewerState = { rows: [], arrivals: 0, gap: false, unavailable: false }
 const maxRecords = 65536
+export const eventKey = (entry: DiagnosticRecord) => entry.sessionId + ':' + entry.seq
 function stream(api: ViewerApi, retry: Observable<void>) {
     const seen = new Set<string>()
-    const key = (entry: DiagnosticRecord) => entry.sessionId + ':' + entry.seq
     const pull = (cursor: LogCursor | null) => defer(() => api.read(cursor)).pipe(catchError(() => of(null)))
     let cursor: LogCursor | null = null
     return pull(null).pipe(
@@ -55,7 +55,7 @@ function stream(api: ViewerApi, retry: Observable<void>) {
             if (snapshot.reset) seen.clear()
             const previous = snapshot.reset ? [] : state.rows
             const next = snapshot.records.filter(record => {
-                const id = key(record)
+                const id = eventKey(record)
                 if (seen.has(id)) return false
                 seen.add(id)
                 return true
@@ -72,7 +72,7 @@ function stream(api: ViewerApi, retry: Observable<void>) {
                 next.some(r => r.event === 'diagnostics.lost')
             if (rows.length > maxRecords) {
                 gap = true
-                for (const expired of rows.splice(maxRecords)) seen.delete(key(expired))
+                for (const expired of rows.splice(maxRecords)) seen.delete(eventKey(expired))
             }
             const arrivals = state.arrivals + (snapshot.older ? 0 : next.length)
             return { snapshot, rows, gap, arrivals, unavailable: !!snapshot.logsUnavailable }

@@ -103,7 +103,7 @@
                     <td colspan="5"></td>
                 </tr>
             }
-            @for (row of page(); track row; let i = $index) {
+            @for (row of page(); track eventKey(row); let i = $index) {
                 <tr
                     hlmTr
                     class="diagnostic-event | relative"
@@ -130,7 +130,7 @@
                             size="none"
                             class="max-w-full after:absolute after:inset-0"
                             [hlmOverflowTooltip]="row.event"
-                            [attr.aria-expanded]="selected() === row"
+                            [attr.aria-expanded]="selectedKey() === eventKey(row)"
                             (focus)="pause()"
                             (click)="toggle(row)"
                         >

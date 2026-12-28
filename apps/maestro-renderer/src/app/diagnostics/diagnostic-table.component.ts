@@ -16,7 +16,7 @@ import { HlmSelectImports } from '@spartan-ng/helm/select'
 import { HlmTableImports } from '@spartan-ng/helm/table'
 import { HlmOverflowTooltip } from '@spartan-ng/helm/tooltip'
 import { DiagnosticDetailsComponent } from './diagnostic-details.component'
-import { operation } from './viewer-state'
+import { eventKey, operation } from './viewer-state'
 
 const filters = ['Level', 'Process', 'Subsystem', 'Session'] as const
 export const emptyFilters = {
@@ -71,6 +71,7 @@ export class DiagnosticTableComponent {
     readonly sessionId = input.required<string>()
     readonly scope = input.required<{ operation: string; session: string; query?: string }>()
     readonly filters = filters
+    readonly eventKey = eventKey
     readonly filter = linkedSignal(() => ({
         ...emptyFilters,
         query: this.scope().query ?? '',
@@ -86,7 +87,7 @@ export class DiagnosticTableComponent {
         if (!paused) return 0
         const first = paused.rows[0]
         if (!first) return Math.min(this.entries().length, this.arrivals() - paused.arrivals)
-        const at = this.entries().indexOf(first)
+        const at = this.entries().findIndex(row => row.seq === first.seq && row.sessionId === first.sessionId)
         return at < 0 ? this.entries().length : at
     })
     readonly searchable = computed(() => {
@@ -108,6 +109,10 @@ export class DiagnosticTableComponent {
     readonly search = viewChild.required<ElementRef<HTMLInputElement>>('search')
     readonly viewport = viewChild.required<ElementRef<HTMLElement>>('viewport')
     readonly selected = signal<DiagnosticRecord | null>(null)
+    readonly selectedKey = computed(() => {
+        const row = this.selected()
+        return row && eventKey(row)
+    })
     readonly offset = signal(0)
     readonly visible = computed(() => {
         const filter = this.filter()
@@ -169,6 +174,6 @@ export class DiagnosticTableComponent {
     }
     toggle(row: DiagnosticRecord) {
         this.pause()
-        this.selected.update(current => (current === row ? null : row))
+        this.selected.set(this.selectedKey() === eventKey(row) ? null : row)
     }
 }

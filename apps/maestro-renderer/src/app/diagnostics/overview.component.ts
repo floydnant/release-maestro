@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, output, signal, ef
 import { DatePipe } from '@angular/common'
 import { HlmButton } from '@spartan-ng/helm/button'
 import type { DiagnosticRecord } from '@release-maestro/core'
-import { operation, type ViewerState } from './viewer-state'
+import { eventKey, operation, type ViewerState } from './viewer-state'
 
 export function outcome(row: DiagnosticRecord) {
     const fields = row.fields
@@ -102,9 +102,7 @@ export class OverviewComponent {
                 focused.closest('section')?.querySelector('h2')?.focus()
         })
     }
-    key(row: DiagnosticRecord) {
-        return row.sessionId + ':' + row.seq
-    }
+    readonly key = eventKey
     readonly outcome = outcome
     select(row: DiagnosticRecord) {
         const id = operation(row)

@@ -17,13 +17,16 @@ for (const [width, height] of [
                     read: async (cursor): Promise<ViewerSnapshot> => {
                         if (mode === 'error') throw new Error('Unavailable')
                         const n = mode === 'empty' ? 0 : mode === 'older' ? 203 : mode === 'burst' ? 202 : 201
-                        const start = cursor?.offset ?? 0
+                        // Replacing only the backup reseeds unchanged current rows over IPC.
+                        const reset = mode === 'burst' && cursor?.offset === 201
+                        const start = reset ? 0 : (cursor?.offset ?? 0)
                         return {
                             sessionId: 'session',
                             pinned: false,
                             active: [],
                             more: false,
                             gap: mode === 'burst',
+                            reset,
                             older: mode === 'older',
                             dropped: 0,
                             cursor: { generation: 0, offset: n, revision: n },
@@ -82,6 +85,8 @@ for (const [width, height] of [
             await expect(page.getByText(/Some events expired/)).toBeVisible()
             await expect(details).toContainText('app.event.201')
             await expect(details).toBeInViewport()
+            await region.evaluate(element => (element.scrollTop = 0))
+            await expect(item).toHaveAttribute('aria-expanded', 'true')
             await mode('older')
             await page.getByRole('searchbox').fill('app.event.203')
             await expect(page.getByRole('button', { name: 'app.event.203', exact: true })).toBeVisible()

@@ -73,6 +73,14 @@ function sameHistory(a: FilePair, b: FilePair) {
     return sameFile(a.backup, b.backup) && a.backup.size === b.backup.size
 }
 
+function stillReadable(before: FilePair, after: FilePair) {
+    return (
+        sameHistory(before, after) &&
+        sameFile(before.current, after.current) &&
+        after.current.size >= before.current.size
+    )
+}
+
 function follow(previous: LogView | undefined, pair: FilePair): LogView {
     if (!previous) return { ...pair, revision: 1, generation: 0 }
     const { current, backup } = pair
@@ -299,15 +307,16 @@ export class DiagnosticFiles {
                     more: false,
                     dropped: this.lost,
                 }
-            const result = !cursor || live ? await this.older(cursor, view) : await this.newer(cursor, view)
-            const after = await this.pair()
-            if (
-                previous !== this.observed ||
-                !sameHistory(view, after) ||
-                !sameFile(view.current, after.current) ||
-                after.current.size < view.current.size
-            )
+            let result: LogPage
+            try {
+                result = !cursor || live ? await this.older(cursor, view) : await this.newer(cursor, view)
+            } catch (error) {
+                // A rename between stat and open can also yield a missing or shorter file.
+                if (stillReadable(view, await this.pair())) throw error
                 continue
+            }
+            const after = await this.pair()
+            if (previous !== this.observed || !stillReadable(view, after)) continue
             this.observed = view
             if (view.backup.unavailable) result.gap = true
             return result
@@ -333,7 +342,7 @@ export class DiagnosticFiles {
         const bytes = await readBytes(path, start, end - start)
         const first = start ? bytes.indexOf(10) + 1 : 0
         const last = bytes.lastIndexOf(10) + 1
-        const partial = last < bytes.length && !cursor
+        const partial = last < bytes.length && !cursor && bytes.length - last < PAGE_SIZE
         const { records, gap } = parsePage(bytes.subarray(first, last))
         // Even if the oldest delimiter is the only byte ending a damaged
         // overlong line, continue walking backwards to its valid neighbours.
@@ -349,7 +358,7 @@ export class DiagnosticFiles {
         const live = cursor ?? {
             generation,
             offset: partial ? start + last : end,
-            revision: partial ? 0 : revision,
+            revision,
         }
         return {
             cursor: { ...live, before },
@@ -377,14 +386,15 @@ export class DiagnosticFiles {
         const bytes = await readBytes(path, offset, Math.min(size - offset, PAGE_SIZE))
         const end = bytes.lastIndexOf(10) + 1
         const { records, gap } = parsePage(bytes.subarray(0, end))
-        // A short append may still be in flight. Leave its partial line for the next pull.
+        // A peer may still be appending. Hold a short tail at its first byte
+        // until the file grows. Historical pages can continue in the meantime.
         const partial =
-            !end &&
-            bytes.length > 0 &&
             generation === current &&
-            (this.active || (cursor.revision !== 0 && bytes.length < PAGE_SIZE))
-        if (!partial) offset += end || bytes.length
-        const caughtUp = offset >= size && generation === current
+            offset + bytes.length === size &&
+            end < bytes.length &&
+            bytes.length - end < PAGE_SIZE
+        offset += partial ? end : end || bytes.length
+        const caughtUp = (partial || offset >= size) && generation === current
         if (offset >= size && generation < current) {
             generation++
             offset = 0
@@ -392,7 +402,7 @@ export class DiagnosticFiles {
         return {
             cursor: { ...cursor, generation, offset, revision: caughtUp ? revision : 0 },
             records,
-            more: !partial && (!caughtUp || !!cursor.before),
+            more: !caughtUp || !!cursor.before,
             gap: gap || truncated || (!partial && !end && bytes.length > 0),
             dropped: this.lost,
         }
