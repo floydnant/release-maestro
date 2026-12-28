@@ -78,7 +78,10 @@ export class FeedBackendRepository {
     // before its first import. The merge query ignores IDs that have since been absorbed.
     private legacyItemsByUrl?: Map<string, string[]>
 
-    constructor(private db: DatabaseClient) {}
+    constructor(
+        private db: DatabaseClient,
+        private readonly onMerged?: (resolve: (id: string) => string) => void,
+    ) {}
 
     private resolveItem(id: string, emailId?: string) {
         let alias = this.mergedItemIds.get(id)
@@ -147,6 +150,7 @@ export class FeedBackendRepository {
             newReleases.delete(id)
             this.mergedItemIds.set(id, alias)
         }
+        if (aliases.size) this.onMerged?.(id => this.resolveItem(id).id)
         for (const row of saved) committed?.(this.resolveItem(row.id).id, row.urls)
         return newReleases.size
     }

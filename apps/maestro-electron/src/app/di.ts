@@ -49,7 +49,8 @@ export const diContainer = new DiContainer({
         },
         {
             provide: FeedBackendRepository,
-            useFactory: async di => new FeedBackendRepository(await di.get(DatabaseClient)),
+            useFactory: async di =>
+                new FeedBackendRepository(await di.get(DatabaseClient), resolve => journal.merged(resolve)),
         },
         {
             provide: BandcampHttpClient,

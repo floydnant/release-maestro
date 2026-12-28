@@ -155,6 +155,19 @@ export class BandcampRequestJournal {
             run.wait(entry.lookup)
         }
     }
+    /** A later import can replace a track card with the album. Resolve the
+     * bounded decisions once after commit, keeping earlier attempts historical. */
+    merged(resolve: (id: string) => string) {
+        for (const decision of this.decisions) {
+            if (!decision.itemId) continue
+            const retained = resolve(decision.itemId)
+            if (retained !== decision.itemId) {
+                decision.itemId = retained
+                delete decision.hydration
+                this.changes++
+            }
+        }
+    }
     hydration(itemId: string, result: ReleaseDecision['hydration']) {
         if (result === 'rate limited' && !this.affected.has(itemId)) {
             if (this.affected.size < RECENT_ENTRIES) {

@@ -14,6 +14,8 @@ import {
 } from '../../database/drizzle.schema'
 import { createMigratedTestDatabase } from '../../../test/fixtures/database.fixture'
 import { bandcampFeedItem } from '../../../test/fixtures/feed.fixture'
+import { BandcampRequestJournal } from '../bandcamp/bandcamp-request-journal'
+import { BandcampRequestGate } from '../bandcamp/bandcamp-request-gate'
 import { FeedBackendRepository } from './feed.backend.repository'
 
 const viewOf = (item: FeedItemWithPurchases, isSnoozed = false) => ({
@@ -245,7 +247,11 @@ describe('FeedBackendRepository album purchases', () => {
         async (state, expected) => {
             const database = createMigratedTestDatabase()
             try {
-                const repository = new FeedBackendRepository(database.client)
+                const journal = new BandcampRequestJournal()
+                const gate = new BandcampRequestGate()
+                const repository = new FeedBackendRepository(database.client, resolve =>
+                    journal.merged(resolve),
+                )
                 const pass = new Set<string>()
                 const album = bandcampFeedItem('album', new Date('2026-10-01'))
                 const single = bandcampFeedItem('single', new Date('2026-10-02'))
@@ -256,7 +262,18 @@ describe('FeedBackendRepository album purchases', () => {
                 single.ingestedAt = new Date(album.ingestedAt.getTime() + 10000)
                 await repository.ingestFeedItems([album], state === 'new' ? pass : undefined)
                 if (state === 'viewed') await repository.markFeedItemViewed(viewOf(album))
-                await repository.ingestFeedItems([single], pass)
+                const prior = journal.begin(crypto.randomUUID(), 'manual', jest.fn())
+                prior.notification(
+                    [url],
+                    [],
+                    () => undefined,
+                    () => false,
+                )
+                await repository.ingestFeedItems([single], pass, (id, urls) => prior.committed(id, urls))
+                journal.complete(prior)
+                journal.hydration(single.id, 'failed')
+                const before = await journal.view(gate.state, null)
+                expect(before.data?.decisions).toMatchObject([{ itemId: single.id, hydration: 'failed' }])
                 const purchase = {
                     ...fansBoughtMusicFeedItem,
                     data: album.data,
@@ -265,6 +282,14 @@ describe('FeedBackendRepository album purchases', () => {
                 }
                 expect(await repository.ingestFeedItems([purchase], pass)).toBe(expected)
                 expect([...pass]).toEqual(expected ? [album.id] : [])
+                const merged = await journal.view(gate.state, before.revision)
+                expect(merged.data?.decisions).toMatchObject([{ itemId: album.id }])
+                expect(merged.data?.decisions[0]?.hydration).toBeUndefined()
+                journal.hydration(album.id, 'loaded')
+                const later = await journal.view(gate.state, merged.revision)
+                expect(later.data?.decisions).toMatchObject([
+                    { importId: prior.importId, itemId: album.id, hydration: 'loaded' },
+                ])
             } finally {
                 database.sqlite.close()
             }
