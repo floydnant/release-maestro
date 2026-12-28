@@ -467,6 +467,7 @@ describe('moved songs', () => {
         discover([metadata('/new/song.mp3')], next)
         const result = await finish(next, { complete: false })
         expect(result).toEqual({
+            moves: 0,
             adjustments: { new: 0, changed: 0, unchanged: 0 },
             missing: 0,
             normalizationIssues: null,

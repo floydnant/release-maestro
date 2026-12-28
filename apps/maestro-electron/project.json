@@ -73,7 +73,8 @@
                 "default",
                 "^default",
                 "{workspaceRoot}/package.json",
-                "{workspaceRoot}/electron-builder.json"
+                "{workspaceRoot}/electron-builder.json",
+                "{workspaceRoot}/docs/diagnostics/README.md"
             ],
             "dependsOn": [
                 "maestro-renderer:build",
@@ -104,7 +105,8 @@
                 "default",
                 "^default",
                 "{workspaceRoot}/package.json",
-                "{workspaceRoot}/electron-builder.json"
+                "{workspaceRoot}/electron-builder.json",
+                "{workspaceRoot}/docs/diagnostics/README.md"
             ],
             "dependsOn": [
                 "maestro-renderer:build",

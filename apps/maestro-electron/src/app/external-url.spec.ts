@@ -21,7 +21,7 @@ describe('external URL boundary', () => {
             openUrlInNativeBrowser(url)
 
             expect(openExternal).not.toHaveBeenCalled()
-            expect(warn).toHaveBeenCalledWith(expect.any(String), url)
+            expect(warn).toHaveBeenCalledWith('[main:external-url] external-url.refused', {})
         },
     )
 })

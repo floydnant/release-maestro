@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
+import { ElectronService } from '../../core/services/electron/electron.service'
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core'
 import { Router, RouterModule } from '@angular/router'
 import { HlmDialogImports } from '@spartan-ng/helm/dialog'
 import { HlmSidebarImports } from '@spartan-ng/helm/sidebar'
@@ -17,6 +18,16 @@ import { webEnv } from '../../../environments/environment'
 export class SettingsComponent {
     private readonly router = inject(Router)
 
+    readonly electron = inject(ElectronService)
+    readonly unavailable = signal(false)
+    async openLogs() {
+        this.unavailable.set(false)
+        try {
+            await this.electron.api.openLogFolder()
+        } catch {
+            this.unavailable.set(true)
+        }
+    }
     readonly showDevelopmentSettings = !webEnv.production
 
     /** Escape, the backdrop and the close button dismiss the dialog; leaving the route follows. */

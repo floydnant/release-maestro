@@ -27,13 +27,22 @@ with a full export. Returning to a previously imported mailbox reuses its checkp
 
 **Export**:
 The AppleScript pass that pulls messages out of Apple Mail (`apple-scripts/export-emails.applescript`).
-It leaves the mail app and produces raw emails. Everything downstream is import. Given an _import
-checkpoint_, it exports only the messages received from shortly before it, and Mail does the filtering.
+It leaves the mail app and produces raw emails. Everything downstream is import.
 The export opens Mail when it is closed. Then it quits Mail again when it finishes, fails, or is
 cancelled. When Mail was already open, the export leaves it open.
 Each message is attempted up to three times. A message that still cannot be exported or read is
 skipped for this pass, so the remaining messages can be imported.
 _Avoid_: sync, fetch, download
+
+**Full export**:
+An export of the entire mailbox when Release Maestro has no _import checkpoint_ for it. A retry can
+still require a full export if the previous import saved releases without saving a checkpoint.
+_Avoid_: first import, initial import
+
+**Incremental export**:
+Apple Mail reads messages received from one day before the mailbox's _import checkpoint_ onward.
+Both manual and automatic imports use this overlap to catch late arrivals.
+_Avoid_: new emails only
 
 **Import**:
 One pass that turns exported emails into feed items. Only one runs at a time (`EmailImportService`).
@@ -158,6 +167,16 @@ produce several feed items, and a feed item records which source item it came fr
 **Feed source**:
 An origin from which release information enters the app. Bandcamp notifications are the only one
 today; a pasted-link stash is stubbed but unbuilt, and has no vocabulary yet.
+
+**Bandcamp request budget**:
+The app's allowance for starting background requests over a short burst or a longer window.
+Feed requests spend that allowance even though they can start when it is exhausted.
+_Avoid_: Bandcamp quota
+
+**Bandcamp rate limit response**:
+An HTTP 429 on a request sent through the Bandcamp request gate, including to a custom domain.
+Several responses can trigger one cooldown, and requests held or refused locally add no responses.
+_Avoid_: cooldown, slow request, unavailable release
 
 **Tralbum**:
 Bandcamp's own word for "an album or a track" — the thing a Bandcamp page describes when you don't

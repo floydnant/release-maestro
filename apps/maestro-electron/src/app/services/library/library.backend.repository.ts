@@ -95,6 +95,7 @@ export interface ScanReconciliation {
 }
 
 export interface ScanReconciliationResult {
+    moves: number
     adjustments: { new: number; changed: number; unchanged: number }
     missing: number
     normalizationIssues: number | null
@@ -128,6 +129,7 @@ export class LibraryBackendRepository {
      */
     async reconcileScan(scan: ScanReconciliation): Promise<ScanReconciliationResult> {
         const result: ScanReconciliationResult = {
+            moves: 0,
             adjustments: { new: 0, changed: 0, unchanged: 0 },
             missing: 0,
             normalizationIssues: null,
@@ -244,6 +246,7 @@ export class LibraryBackendRepository {
             )
                 continue
             this.reconcileMovedSong(candidate)
+            result.moves++
             result.normalizationIssues = 0
             if (scan.changedPaths.has(candidate.found.path)) continue
             if (candidate.found.firstSeenAt?.getTime() == scan.seenAt.getTime()) {

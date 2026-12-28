@@ -1,5 +1,8 @@
 import { shell } from 'electron'
 
+import { createMainLogger } from './logging/logger'
+
+const log = createMainLogger('external-url')
 const externalUrlProtocols = new Set(['http:', 'https:'])
 
 const isSafeExternalUrl = (url: string) => {
@@ -16,11 +19,11 @@ const isSafeExternalUrl = (url: string) => {
  */
 export const openUrlInNativeBrowser = (url: string) => {
     if (!isSafeExternalUrl(url)) {
-        console.warn('Refused to open a non-HTTP(S) URL in the native browser:', url)
+        log.warn('external-url.refused')
         return
     }
 
-    void shell.openExternal(url).catch(error => {
-        console.error('Failed to open URL in the native browser:', error)
+    void shell.openExternal(url).catch(() => {
+        log.errorEvent('external-url.open.failed')
     })
 }

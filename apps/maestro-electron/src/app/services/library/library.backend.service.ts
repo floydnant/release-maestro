@@ -30,6 +30,7 @@ export class LibraryBackendService {
                 let prescanCount = 0
                 let unchanged = 0
                 let changed = 0
+                let moves = 0
                 let newCount = 0
                 let errors = 0
                 let discoveryComplete = false
@@ -188,6 +189,7 @@ export class LibraryBackendService {
                     newCount += reconciliation.adjustments.new
                     changed += reconciliation.adjustments.changed
                     unchanged += reconciliation.adjustments.unchanged
+                    moves = reconciliation.moves
                     missing = reconciliation.missing
                     if (reconciliation.normalizationIssues != null) {
                         normalizationIssues = reconciliation.normalizationIssues
@@ -202,6 +204,7 @@ export class LibraryBackendService {
                 subscriber.next({
                     phase: 'completed',
                     count: ingested,
+                    ...(moves ? { moves } : {}),
                     artworkOnly,
                     total: prescanCount,
                     unchanged,

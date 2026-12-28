@@ -52,6 +52,23 @@
                     </li>
                 </ul>
             </div>
+            @if (electron.isElectron) {
+                <div hlmSidebarGroup class="px-0">
+                    <div hlmSidebarGroupLabel id="support-label">Support</div>
+                    <ul hlmSidebarMenu aria-labelledby="support-label">
+                        <li hlmSidebarMenuItem>
+                            <button hlmSidebarMenuButton type="button" (click)="openLogs()">
+                                Open log folder
+                            </button>
+                        </li>
+                    </ul>
+                    @if (unavailable()) {
+                        <p role="alert" class="px-2 type-body-sm text-content-muted">
+                            Could not open the folder. Try again.
+                        </p>
+                    }
+                </div>
+            }
             @if (showDevelopmentSettings) {
                 <div hlmSidebarGroup class="px-0">
                     <div hlmSidebarGroupLabel id="settings-group-development">Development</div>

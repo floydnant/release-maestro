@@ -1,5 +1,8 @@
 import { Injectable, signal } from '@angular/core'
 import { Subject } from 'rxjs'
+import { createRendererLogger } from '../logging/logger'
+
+const log = createRendererLogger('audio-player')
 
 @Injectable({ providedIn: 'root' })
 export class WebAudioPlayer {
@@ -24,30 +27,14 @@ export class WebAudioPlayer {
             this.pause()
             this.ended$.next()
         })
-        this.audioElem.addEventListener('error', e => {
+        this.audioElem.addEventListener('stalled', () => {
+            if (this.isPlaying()) log.warn('audio.interrupted', { playbackId: this.playRequestId })
+        })
+        this.audioElem.addEventListener('error', () => {
             this.isLoading.set(false)
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            switch ((e.target as any)?.error.code) {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                case (e.target as any)?.error.MEDIA_ERR_ABORTED:
-                    break
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                case (e.target as any)?.error.MEDIA_ERR_NETWORK:
-                    this.logError('A network error caused the audio download to fail.')
-                    break
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                case (e.target as any)?.error.MEDIA_ERR_DECODE:
-                    this.logError('The audio playback was aborted due to a decoding issue.')
-                    break
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                case (e.target as any)?.error.MEDIA_ERR_SRC_NOT_SUPPORTED:
-                    this.logError(
-                        'The audio could not be loaded, either because network failed or due to an issue with the format.',
-                    )
-                    break
-                default:
-                    break
-            }
+            const mediaError = this.audioElem.error
+            if (!mediaError || mediaError.code === mediaError.MEDIA_ERR_ABORTED) return
+            log.warn('audio.media.failed', { errorCode: mediaError.code, playbackId: this.playRequestId })
         })
     }
 
@@ -79,7 +66,7 @@ export class WebAudioPlayer {
     }
 
     playSource(url: string, seekPercent = 0) {
-        this.logInfo('Playing source', url)
+        log.debug('audio.source.selected')
 
         this.audioElem.pause()
         this.audioElem.currentTime = 0
@@ -99,7 +86,8 @@ export class WebAudioPlayer {
         this.isLoading.set(true)
         this.audioElem.play().catch(err => {
             if (requestId == this.playRequestId) this.isLoading.set(false)
-            this.logError('Failed to play audio:', err)
+            if (requestId === this.playRequestId)
+                log.error('audio.play.failed', err, { playbackId: requestId })
         })
 
         this.playerTime.set(this.audioElem.currentTime)
@@ -124,14 +112,5 @@ export class WebAudioPlayer {
     private updateDuration() {
         const duration = this.audioElem.duration
         this.duration.set(Number.isFinite(duration) && duration > 0 ? duration : 0)
-    }
-
-    logInfo(message: string, ...args: unknown[]) {
-        // @TODO: Use proper logging
-        console.log(`[${WebAudioPlayer.name.replace(/^_/, '')}] ` + message, ...args)
-    }
-    logError(message: string, ...args: unknown[]) {
-        // @TODO: Use proper logging
-        console.error(`[${WebAudioPlayer.name.replace(/^_/, '')}] ` + message, ...args)
     }
 }

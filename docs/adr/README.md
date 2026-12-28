@@ -16,3 +16,4 @@ ADRs live here at the root rather than per project, because contexts cross proje
 | 0005 | [Album attributes the grid sorts by are denormalized columns, maintained by the write side](./0005-album-attributes-a-grid-sorts-by-are-denormalized-columns.md) | Music library |
 | 0006 | [Only route changes are history steps; filter, sort and search replace the entry](./0006-only-route-changes-are-history-steps.md)                                | Music library |
 | 0007 | [Fan purchases and release URLs are tables, not feed item JSON](./0007-fan-purchases-and-release-urls-are-tables.md)                                             | Release feed  |
+| 0008 | [Diagnostics keeps Bandcamp request details in memory](./0008-diagnostics-keeps-bandcamp-request-details-in-memory.md)                                           | Release feed  |

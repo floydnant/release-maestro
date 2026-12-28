@@ -10,6 +10,9 @@ import type {
 import { EMPTY, merge, scan, Subject } from 'rxjs'
 import { ElectronService } from './electron/electron.service'
 import { SettingsService } from '../settings/settings.service'
+import { createRendererLogger } from '../logging/logger'
+
+const log = createRendererLogger('library')
 
 /**
  * Cap on retained mosaic previews. The mosaic only ever samples the recent tail,
@@ -69,7 +72,7 @@ export class LibraryService {
     async refreshSnapshot(): Promise<void> {
         const snapshot = await this.electronService.api.getScanStatus().catch(error => {
             // Folder selection and later scan events remain usable without an initial snapshot.
-            console.error('Failed to load the library scan status:', error)
+            log.error('library.scan-status.load.failed', error)
         })
         if (snapshot) this.scanReplies$.next(snapshot)
     }

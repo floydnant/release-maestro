@@ -8,6 +8,7 @@
     },
     "files": ["!package.json"],
     "extraFiles": [
+        { "from": "docs/diagnostics/README.md", "to": "docs/diagnostics/README.md" },
         {
             "from": "drizzle",
             "to": "drizzle",

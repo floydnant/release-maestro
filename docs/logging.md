@@ -1,0 +1,23 @@
+# Diagnostic logging
+
+Settings → Support → Open log folder reveals the local logs and the [reader guide](./diagnostics/README.md).
+Development instances use `.app-data.dev/log`. The app data override also isolates the diagnostic
+files and the installation key for tests.
+
+Electron main owns the only file writer. Named renderer calls use the desktop IPC contract and the
+same sender and frame checks as the other desktop requests. DevTools receives each named event in
+both builds. Chromium warnings are recognized by category without retaining arbitrary console text.
+The Rust worker uses stderr for timestamped JSON and reserves stdout for its request protocol.
+Use `RELEASE_MAESTRO_LOG_LEVEL=debug` for worker request correlation in a packaged build.
+
+Choose stable event names at the operation owner. Allow only bounded scalar fields in
+`diagnosticFields`. Add renderer names to the preload schema. Omit settings, credentials, message
+text, mail contents, paths, raw URLs, pages and metadata. Keep error types, safe codes and stack
+positions. Do not log individual files, scan ticks or successful request URLs.
+[ADR 0008](./adr/0008-diagnostics-keeps-bandcamp-request-details-in-memory.md) governs URL IDs.
+
+`localRecord` assigns a session and sequence number. `toLogRecord` maps the compact record to
+OpenTelemetry semantics offline. No exporter runs. Normal writes batch for up to 100 ms and drain
+early at 64 KiB. Pending and in-flight batches are bounded independently. A write failure leaves
+the app running. The next successful batch reports lost data. Shutdown flushes inside the shared
+deadline. The fatal monitor attempts one final synchronous append.

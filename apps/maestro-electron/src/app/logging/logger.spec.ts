@@ -1,0 +1,109 @@
+import fs from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { diagnosticEntry } from '@release-maestro/core'
+import { DiagnosticFiles } from './diagnostic-files'
+import { releaseIdentity } from './identity'
+import { localRecord, readRecord, toLogRecord } from './records'
+
+const session = randomUUID()
+const event = (seq: number) =>
+    localRecord(diagnosticEntry('info', 'app', 'app.start'), 'main', session, seq, '1.2.3')
+describe('diagnostic files', () => {
+    let directory: string, current: string, backup: string, files: DiagnosticFiles
+    const start = () =>
+        new DiagnosticFiles(directory, dropped => ({
+            ...event(99999),
+            event: 'diagnostics.lost',
+            fields: { dropped },
+        }))
+    beforeEach(() => {
+        directory = fs.mkdtempSync(join(tmpdir(), 'maestro-logging-'))
+        current = join(directory, 'main.log')
+        backup = join(directory, 'main.old.log')
+    })
+    afterEach(() => {
+        jest.restoreAllMocks()
+        fs.rmSync(directory, { recursive: true, force: true })
+    })
+    it('repairs interrupted records on restart and restricts both files', async () => {
+        for (const path of [current, backup]) fs.writeFileSync(path, '{"partial"', { mode: 0o644 })
+        files = start()
+        files.enqueue(event(1))
+        await files.flush()
+        const lines = fs.readFileSync(current, 'utf8').trim().split('\n')
+        expect(lines.map(readRecord)).toEqual([undefined, expect.objectContaining({ seq: 1 })])
+        if (process.platform !== 'win32')
+            for (const path of [current, backup]) expect(fs.statSync(path).mode & 0o777).toBe(0o600)
+    })
+    it('rotates on a record boundary and bounds queued writes through a burst', async () => {
+        fs.writeFileSync(current, ' '.repeat(5 * 1024 * 1024) + '\n')
+        files = start()
+        for (let i = 1; i <= 10000; i++) files.enqueue(event(i))
+        await files.flush()
+        expect(fs.existsSync(backup)).toBe(true)
+        const lines = fs.readFileSync(current, 'utf8').trim().split('\n').map(readRecord)
+        expect(lines.length).toBeLessThan(2000)
+        expect(lines.at(-1)).toMatchObject({
+            event: 'diagnostics.lost',
+            fields: { dropped: 10001 - lines.length },
+        })
+        expect(files.dropped).toBe(0)
+    })
+    it('recovers after a locked destination without overwriting the old backup', async () => {
+        fs.mkdirSync(backup)
+        files = start()
+        files.enqueue(event(1))
+        await files.flush()
+        expect(files.dropped).toBeGreaterThan(0)
+        fs.rmdirSync(backup)
+        files.enqueue(event(2))
+        await files.flush()
+        expect(fs.readFileSync(current, 'utf8')).toContain('diagnostics.lost')
+        files.finalWrite(event(3))
+        expect(readRecord(fs.readFileSync(current, 'utf8').trim().split('\n').at(-1) ?? '')?.seq).toBe(3)
+    })
+    it('uses the same key on restart, scoped to this installation and normalized release address', async () => {
+        const identify = await releaseIdentity(directory)
+        const id = identify('https://artist.bandcamp.com/track/test')
+        expect(id).toMatch(/^[a-f0-9]{32}$/)
+        expect(
+            (await releaseIdentity(directory))(
+                'http://name:pw@artist.bandcamp.com/track/test/?token=private#x',
+            ),
+        ).toBe(id)
+        expect(identify('https://artist.bandcamp.com/album/test')).not.toBe(id)
+        expect(identify('https://other.invalid/track/test')).not.toBe(id)
+        expect(identify('https://other.invalid/settings')).toBeUndefined()
+        expect(
+            (await releaseIdentity(join(directory, 'other')))('https://artist.bandcamp.com/track/test'),
+        ).not.toBe(id)
+    })
+    it.each([
+        ['main', 'info', 9],
+        ['renderer', 'warn', 13],
+        ['worker', 'error', 17],
+    ] as const)('maps %s events without invented trace context', (source, level, severity) => {
+        const id = randomUUID()
+        const input = diagnosticEntry(
+            level,
+            'feed',
+            'feed.retry',
+            { importId: id, attempt: 1 },
+            undefined,
+            10,
+        )
+        const record = localRecord(input, source, session, 1, '1.2.3', 42)
+        expect(toLogRecord(record)).toEqual({
+            Timestamp: 10000000n,
+            ObservedTimestamp: 42000000n,
+            SeverityNumber: severity,
+            SeverityText: level.toUpperCase(),
+            EventName: 'feed.retry',
+            InstrumentationScope: { name: 'feed' },
+            Resource: { 'service.name': 'release-maestro', 'service.version': '1.2.3' },
+            Attributes: { source, sessionId: session, seq: 1, v: 1, importId: id, attempt: 1 },
+        })
+    })
+})

@@ -180,7 +180,7 @@ export interface LibraryScanSnapshot {
  */
 export type LibraryScanUpdate =
     | Exclude<MetadataScanUpdate, { phase: 'started' | 'completed' }>
-    | (Extract<MetadataScanUpdate, { phase: 'completed' }> & { artworkOnly?: number })
+    | (Extract<MetadataScanUpdate, { phase: 'completed' }> & { artworkOnly?: number; moves?: number })
     | { phase: 'started'; total: number; refreshTotal: number }
     | { phase: 'coverError'; path: string; error: string }
     | { phase: 'discovery'; discovered: number; new: number; changed: number; unchanged: number }

@@ -252,7 +252,10 @@ describe('MetadataBackendService', () => {
                     result: { count: 0, errors: 0 },
                 })
                 await result
-                expect(report).toHaveBeenCalledWith(expect.stringContaining('cancel'), failure)
+                expect(report).toHaveBeenCalledWith(
+                    '[main:metadata] metadata.cancel.failed',
+                    expect.objectContaining({ errorName: 'Error' }),
+                )
             } finally {
                 report.mockRestore()
             }

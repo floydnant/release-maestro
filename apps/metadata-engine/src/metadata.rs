@@ -940,10 +940,6 @@ pub fn read_song_metadata_cancellable(
                 ImageFormat::from_lofty_mimetype(mime.clone()).map(|format| format.extension())
             });
             if file_ext.is_none() {
-                eprintln!(
-                    "Unsupported or missing MIME type for cover art: {:?}",
-                    cover.mime_type()
-                );
                 return None;
             }
 

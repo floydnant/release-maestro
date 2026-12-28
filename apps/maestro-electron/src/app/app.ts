@@ -7,6 +7,9 @@ import { nativeWindowBackgroundColor } from './design-tokens.generated'
 import { configurePermissionPolicy } from './permissions'
 import { openUrlInNativeBrowser } from './external-url'
 import { configureRendererProtocol, isRendererUrl, rendererOrigin } from './renderer-protocol'
+import { createMainLogger } from './logging/logger'
+
+const log = createMainLogger('app')
 
 export default class App {
     // Keep a global reference of the window object, if you don't, the window will
@@ -49,7 +52,7 @@ export default class App {
         try {
             await App.initializeServices()
         } catch (error) {
-            console.error('Failed to initialize services:', error)
+            log.error('services.initialize.failed', error)
         }
 
         // Added delay to fix black background issue (from original code).
@@ -72,7 +75,7 @@ export default class App {
             const { LibraryScanService } = await import('./services/library/library-scan.service')
             const scanService = await diContainer.get(LibraryScanService)
             await scanService.startScan('startup')
-        })().catch(error => console.error('Failed to start library startup scan:', error))
+        })().catch(error => log.error('library.startup-scan.failed', error))
     }
 
     private static async initializeServices() {
@@ -85,7 +88,7 @@ export default class App {
         await diContainer.get(DatabaseClient)
         await diContainer.get(SettingsBackendService)
 
-        console.log('Services initialized successfully')
+        log.info('services.initialize.completed')
     }
 
     private static onActivate() {

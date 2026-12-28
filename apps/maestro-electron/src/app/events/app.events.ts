@@ -1,3 +1,4 @@
+import { mkdir } from 'node:fs/promises'
 /**
  * This module handles application-specific IPC communications
  * between the frontend and the electron backend.
@@ -7,7 +8,7 @@ import { isAbsolute } from 'node:path'
 import { dialog, ipcMain, shell } from 'electron'
 import { diContainer } from '../di'
 // import { DatabaseClient } from '../database/database.client' // TODO: Use when needed
-import { Exception, ipcOperations, type FeedLoadError } from '@release-maestro/core'
+import { Exception, diagnosticEntry, ipcOperations, type FeedLoadError } from '@release-maestro/core'
 import App from '../app'
 import { openUrlInNativeBrowser } from '../external-url'
 import { EmailImportService } from '../services/feed/email-import.service'
@@ -18,8 +19,10 @@ import { MetadataBackendService } from '../services/metadata/metadata.backend.se
 import { SettingsBackendService } from '../services/settings.backend.service'
 import { WebScrapingService } from '../services/web-scraping/web-scraping.service'
 import type { InjectionToken } from '../utils/dependency-injection.util'
+import { createMainLogger, writeDiagnosticEntry } from '../logging/logger'
 
 import { handle, on } from './desktop-ipc'
+const log = createMainLogger('ipc')
 
 // Cancellation events have no reply channel and can arrive after a provider has stopped.
 async function cancelExisting(token: InjectionToken<{ cancel(): void }>): Promise<void> {
@@ -27,12 +30,12 @@ async function cancelExisting(token: InjectionToken<{ cancel(): void }>): Promis
         const service = await diContainer.getExisting(token)
         service?.cancel()
     } catch (error) {
-        console.error(`Failed to cancel '${token.name}':`, error)
+        log.error('ipc.cancel.failed', error, { provider: token.name })
     }
 }
 
 const feedLoadFailure = (error: unknown): FeedLoadError => {
-    console.error('Error loading feed:', error)
+    log.error('feed.load.failed', error)
     if (!(error instanceof Error)) throw error
     return {
         isError: true,
@@ -110,13 +113,32 @@ handle(ipcOperations.loadLinkPreviews, async (_event, { urls }) => {
     return webScrapingService.getLinkMetaDataBatch(urls)
 })
 
+handle(ipcOperations.logDiagnostic, (_event, entry) => {
+    writeDiagnosticEntry(
+        diagnosticEntry(
+            entry.level,
+            entry.scope,
+            entry.event,
+            { ...entry.fields, window: 'main' },
+            undefined,
+            entry.time,
+        ),
+        'renderer',
+    )
+})
+handle(ipcOperations.openLogFolder, async () => {
+    const { appPaths } = await import('../app-env')
+    await mkdir(appPaths.log, { recursive: true, mode: 0o700 })
+    if (await shell.openPath(appPaths.log)) throw new Error('Could not open the diagnostics folder')
+})
+
 // Check if feed has items
 handle(ipcOperations.hasFeed, async () => {
     const { FeedBackendService } = await import('../services/feed/feed.backend.service')
     const feedService = await diContainer.get(FeedBackendService)
 
     return await feedService.hasFeed().catch(err => {
-        console.error('Error checking if feed exists:', err)
+        log.error('feed.exists-check.failed', err)
         return false
     })
 })

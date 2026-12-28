@@ -1,3 +1,5 @@
+import { createMainLogger, releaseUrlId } from '../../logging/logger'
+import { diagnosticErrorSummary } from '@release-maestro/core'
 import { setTimeout as waitForRetry } from 'node:timers/promises'
 import {
     catchError,
@@ -39,6 +41,7 @@ import {
 } from './email-import-queue'
 import { FeedBackendRepository } from './feed.backend.repository'
 
+const log = createMainLogger('feed')
 /**
  * How far before the import checkpoint the next import starts reading. A message can land in the
  * mailbox after a newer one already has (sync lag, a Mac that was offline), and its date received is
@@ -65,6 +68,7 @@ const lookupRelease = async (
     bandcampApi: BandcampApiBackendService,
     url: string,
     signal: AbortSignal,
+    importId: string,
 ): Promise<ResolvedRelease> => {
     for (let attempt = 0; ; attempt++) {
         try {
@@ -82,6 +86,11 @@ const lookupRelease = async (
             }
             const retryDelay = RELEASE_LOOKUP_RETRY_MS[attempt]
             if (signal.aborted || retryDelay === undefined || !isTransientFailure(error)) throw error
+            log.warn('feed.lookup.retry', {
+                importId,
+                urlId: releaseUrlId(url) ?? null,
+                attempt: attempt + 1,
+            })
             await waitForRetry(retryDelay, undefined, { signal })
         }
     }
@@ -116,6 +125,8 @@ export class EmailImportPass {
     private readonly signal: AbortSignal
 
     // What the export delivered.
+    private storedAlbums = 0
+    private parentAlbums = 0
     private exported = 0
     private skipped = 0
     private newestReceivedAt: Date | null = null
@@ -134,6 +145,7 @@ export class EmailImportPass {
         private readonly feedRepository: FeedBackendRepository,
         private readonly bandcampApi: BandcampApiBackendService,
         private readonly cancellation: AbortSignal,
+        private readonly importId: string,
     ) {
         this.mailboxName = emailRepo.getMailboxName(this.vendor)
         this.signal = AbortSignal.any([cancellation, this.processingFailure.signal])
@@ -143,6 +155,10 @@ export class EmailImportPass {
         const checkpoint = this.mailboxName
             ? await this.feedRepository.getEmailImportCheckpoint(this.vendor, this.mailboxName)
             : null
+        log.info('feed.import.export', {
+            importId: this.importId,
+            exportMode: checkpoint ? 'incremental' : 'full',
+        })
         const receivedSince = checkpoint
             ? new Date(checkpoint.getTime() - EMAIL_IMPORT_CHECKPOINT_OVERLAP_MS)
             : null
@@ -258,10 +274,25 @@ export class EmailImportPass {
     private async resolveRelease(url: string): Promise<void> {
         const { albumUrl, bandcampUrl } = await this.feedRepository.findStoredRelease(url)
         if (albumUrl) {
+            this.storedAlbums++
             this.queue.resolve(url, { releaseUrl: albumUrl, bandcampUrl })
             return
         }
-        const release = await lookupRelease(this.bandcampApi, bandcampUrl ?? url, this.signal)
+        const release = await lookupRelease(
+            this.bandcampApi,
+            bandcampUrl ?? url,
+            this.signal,
+            this.importId,
+        ).catch((error: unknown) => {
+            if (!this.signal.aborted)
+                log.warn('feed.lookup.failed', {
+                    importId: this.importId,
+                    urlId: releaseUrlId(url) ?? null,
+                    ...diagnosticErrorSummary(error),
+                })
+            throw error
+        })
+        if (release.releaseUrl !== url && release.releaseUrl.includes('/album/')) this.parentAlbums++
         this.queue.resolve(url, {
             releaseUrl: release.releaseUrl,
             bandcampUrl: bandcampUrl ?? release.bandcampUrl,
@@ -290,7 +321,10 @@ export class EmailImportPass {
             this.failure ??
             (this.queue.size > 0 ? { error: new Error('Email import ended with unresolved emails') } : null)
         if (failure) {
-            console.error('Error during email import:', failure.error)
+            log.errorEvent('feed.import.pipeline.failed', {
+                importId: this.importId,
+                ...diagnosticErrorSummary(failure.error),
+            })
             return {
                 phase: 'error',
                 errorMessage:
@@ -300,6 +334,11 @@ export class EmailImportPass {
             }
         }
 
+        log.info('feed.import.grouping', {
+            importId: this.importId,
+            storedAlbums: this.storedAlbums,
+            parentAlbums: this.parentAlbums,
+        })
         await this.advanceCheckpoint()
         return {
             phase: 'completed',
@@ -321,6 +360,11 @@ export class EmailImportPass {
         // The import itself succeeded; without a checkpoint the next one is just slower
         await this.feedRepository
             .advanceEmailImportCheckpoint(this.vendor, this.mailboxName, coveredUntil)
-            .catch(error => console.error('Failed to save the email import checkpoint:', error))
+            .catch(error =>
+                log.errorEvent('feed.import.checkpoint.failed', {
+                    importId: this.importId,
+                    ...diagnosticErrorSummary(error),
+                }),
+            )
     }
 }

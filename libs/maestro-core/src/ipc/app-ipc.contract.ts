@@ -1,3 +1,4 @@
+import { rendererDiagnosticSchema } from '../logging/diagnostic-log'
 import type { WebContents } from 'electron'
 import { z } from 'zod'
 import { appSettingsPatchSchema, appSettingsSchema, type AppSettings } from '../schemas/app-settings.schema'
@@ -70,6 +71,8 @@ export const ipcOperations = {
     minimizeWindow: defineIpcRequest()({ channel: 'window-minimize' }),
     toggleMaximizeWindow: defineIpcRequest<boolean>()({ channel: 'window-toggle-maximize' }),
     closeWindow: defineIpcRequest()({ channel: 'window-close' }),
+    logDiagnostic: defineIpcRequest()({ channel: 'diagnostics:log', input: rendererDiagnosticSchema }),
+    openLogFolder: defineIpcRequest()({ channel: 'diagnostics:open-folder' }),
     getAppVersion: defineIpcRequest<string>()({ channel: 'get-app-version' }),
     openUrl: defineIpcRequest()({
         channel: 'open-url',

@@ -1,4 +1,4 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core'
+import { Component, ChangeDetectionStrategy } from '@angular/core'
 import { TranslatePipe } from '@ngx-translate/core'
 import { HlmCardImports } from '@spartan-ng/helm/card'
 
@@ -9,8 +9,4 @@ import { HlmCardImports } from '@spartan-ng/helm/card'
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [TranslatePipe, HlmCardImports],
 })
-export class HomeComponent implements OnInit {
-    ngOnInit(): void {
-        console.log('HomeComponent INIT')
-    }
-}
+export class HomeComponent {}

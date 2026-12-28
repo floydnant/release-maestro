@@ -1,3 +1,5 @@
+import { createMainLogger, releaseUrlId } from '../../logging/logger'
+import { randomUUID } from 'node:crypto'
 import {
     EmailImportProgress,
     FeedItemView,
@@ -20,6 +22,7 @@ import { SettingsBackendService } from '../settings.backend.service'
 import { EmailImportPass } from './email-import-pass'
 import { FeedBackendRepository } from './feed.backend.repository'
 
+const log = createMainLogger('feed')
 const UNPLAYABLE_RELEASE_RECHECK_MS = 1000 * 60 * 5
 const MAX_UNPLAYABLE_RELEASE_CHECKS = 1000
 
@@ -29,10 +32,8 @@ const toHydrationError = (
     error: unknown,
 ): BandcampApiException | FetchFailedException => {
     if (error instanceof BandcampApiException || error instanceof FetchFailedException) {
-        console.log(error)
         return error
     }
-    console.error('Failed to load tralbum:', tralbumUrl, error)
     if (error instanceof Error && error.name !== 'AbortError')
         return new BandcampApiMalformedTralbumDataException(tralbumUrl, error)
     throw error
@@ -48,13 +49,16 @@ export class FeedBackendService {
     ) {}
 
     /** Starts one import pass; see {@link EmailImportPass} for its progress and terminal updates. */
-    async triggerEmailImport(abortSignal: AbortSignal): Promise<Observable<EmailImportProgress>> {
-        console.log('Running email import...')
+    async triggerEmailImport(
+        abortSignal: AbortSignal,
+        importId: string = randomUUID(),
+    ): Promise<Observable<EmailImportProgress>> {
         return new EmailImportPass(
             this.emailRepo,
             this.feedBackendRepository,
             this.bandcampApiService,
             abortSignal,
+            importId,
         ).start()
     }
 
@@ -62,12 +66,17 @@ export class FeedBackendService {
     async hydrateBandcampFeedItem(item: FeedItemWithPurchases): Promise<HydratedBandcampReleaseFeedItem> {
         const { tralbumUrl } = item.data
         if (!tralbumUrl) {
-            console.warn('No tralbum link found:', item)
+            log.warn('feed.release.missing-url', { itemId: item.id })
             return mapBandcampReleaseFeedItemToHydratedFeedItem(item, null, null)
         }
         const tralbum = await this.bandcampApiService
             .scrapeTralbumInfo(tralbumUrl)
             .catch((error: unknown) => toHydrationError(tralbumUrl, error))
+        if (tralbum instanceof Error)
+            log.error('feed.hydration.failed', tralbum, {
+                itemId: item.id,
+                urlId: releaseUrlId(tralbumUrl) ?? null,
+            })
         return tralbum instanceof Error
             ? mapBandcampReleaseFeedItemToHydratedFeedItem(item, null, tralbum)
             : mapBandcampReleaseFeedItemToHydratedFeedItem(item, tralbum, null)
@@ -78,7 +87,7 @@ export class FeedBackendService {
         hideUnplayableReleases = resolveFeedSettings(this.settingsService.getSettings().feed)
             .hideUnplayableReleases,
     ): Promise<HydratedFeedItem[]> {
-        console.log('Hydrating feed items')
+        const start = Date.now()
         const promises = items.map(async item => {
             const checkedAt = this.unplayableReleaseChecks.get(item.data.tralbumUrl)
             if (
@@ -104,7 +113,11 @@ export class FeedBackendService {
             return assertUnreachable(item.type as never, 'Unhandled feed item type:')
         })
         const hydratedFeedItems = await Promise.all(promises)
-        console.log('Hydrated', hydratedFeedItems.length, 'feed items')
+        log.info('feed.hydration.finished', {
+            durationMs: Date.now() - start,
+            count: hydratedFeedItems.length,
+            skipped: hydratedFeedItems.filter(item => !item).length,
+        })
 
         return hydratedFeedItems.filter(
             (item): item is HydratedFeedItem =>
@@ -150,6 +163,7 @@ export class FeedBackendService {
     async reloadFeedItems(ids: string[]): Promise<HydratedFeedItem[]> {
         const release = this.bandcampApiService.holdFeedPriority()
         try {
+            log.info('feed.hydration.retry', { count: ids.length })
             const items = await this.feedBackendRepository.getFeedItems(ids)
             // Retry the requested entries even if they are now viewed or previously looked unplayable.
             return await this.hydrateFeed(items, false)

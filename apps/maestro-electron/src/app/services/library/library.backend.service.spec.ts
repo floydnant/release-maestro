@@ -28,6 +28,7 @@ const newRepositoryMock = () => ({
         changedPaths: [],
     })),
     reconcileScan: jest.fn(async (): Promise<ScanReconciliationResult> => ({
+        moves: 0,
         adjustments: { new: 0, changed: 0, unchanged: 0 },
         missing: 2,
         normalizationIssues: null,
@@ -259,6 +260,7 @@ describe('LibraryBackendService', () => {
     it('reports the classification adjustments returned by reconciliation', async () => {
         const repository = newRepositoryMock()
         repository.reconcileScan.mockResolvedValue({
+            moves: 0,
             adjustments: { new: -1, changed: 1, unchanged: 0 },
             missing: 0,
             normalizationIssues: 1,

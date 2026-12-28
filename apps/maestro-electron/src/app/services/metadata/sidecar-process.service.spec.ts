@@ -10,7 +10,13 @@ const worker = () =>
         stdin: new PassThrough(),
         stdout: new PassThrough(),
         stderr: new PassThrough(),
-        kill: jest.fn(),
+        exitCode: null as number | null,
+        signalCode: null as NodeJS.Signals | null,
+        killed: false,
+        kill: jest.fn(function (this: { killed: boolean }) {
+            this.killed = true
+            return true
+        }),
     })
 
 it('fails pending requests on a broken pipe and ignores the old worker exiting after restart', async () => {
@@ -27,9 +33,67 @@ it('fails pending requests on a broken pipe and ignores the old worker exiting a
     expect(first.kill).toHaveBeenCalledTimes(1)
 
     const ping = sidecar.startRequest('ping', {})
-    first.emit('exit', 1, null)
+    first.emit('close', 1, null)
     const response = { type: 'response', id: ping.id, ok: true }
     second.stdout.write(JSON.stringify(response) + '\n')
     await expect(ping.done).resolves.toEqual(response)
     sidecar.stop()
+})
+
+it('logs the termination requested by stop as a normal worker exit', async () => {
+    const child = worker()
+    mockSpawn.mockReturnValueOnce(child)
+    const sidecar = new SidecarProcessService('metadata-engine')
+    const ping = sidecar.startRequest('ping', {})
+    child.stdout.write(JSON.stringify({ type: 'response', id: ping.id, ok: true }) + '\n')
+    await ping.done
+
+    sidecar.stop()
+    const info = jest.spyOn(console, 'info').mockImplementation()
+    try {
+        child.emit('close', null, 'SIGTERM')
+        expect(info).toHaveBeenCalledWith(
+            '[main:metadata-worker] worker.exited',
+            expect.objectContaining({ signal: 'SIGTERM' }),
+        )
+    } finally {
+        info.mockRestore()
+    }
+})
+
+it.each<[{ exitCode: number | null; signalCode: NodeJS.Signals | null }]>([
+    [{ exitCode: 1, signalCode: null }],
+    [{ exitCode: null, signalCode: 'SIGKILL' }],
+    [{ exitCode: null, signalCode: 'SIGTERM' }],
+])('rejects old requests when the worker exits before its streams close (%o)', async exit => {
+    const oldChild = worker()
+    const newChild = worker()
+    mockSpawn.mockReturnValueOnce(oldChild).mockReturnValueOnce(newChild)
+    const service = new SidecarProcessService('metadata-engine')
+
+    const first = service.startRequest('scan', {})
+    const firstRejection = expect(first.done).rejects.toThrow('exited before its streams closed')
+    // Node sets either exitCode or signalCode before 'close' after stdio drains.
+    oldChild.exitCode = exit.exitCode
+    oldChild.signalCode = exit.signalCode
+
+    const replacement = service.startRequest('cancel', { requestId: first.id })
+    await firstRejection
+
+    oldChild.stdout.end()
+    oldChild.stderr.end()
+    const warn = jest.spyOn(console, 'warn').mockImplementation()
+    try {
+        oldChild.emit('close', exit.exitCode, exit.signalCode)
+        expect(warn).toHaveBeenCalledWith(
+            '[main:metadata-worker] worker.exited',
+            expect.objectContaining({ exitCode: exit.exitCode ?? -1, signal: exit.signalCode ?? 'none' }),
+        )
+    } finally {
+        warn.mockRestore()
+    }
+    newChild.stdout.write(`${JSON.stringify({ type: 'response', id: replacement.id, ok: true })}\n`)
+    await expect(replacement.done).resolves.toMatchObject({ ok: true })
+
+    service.stop()
 })
