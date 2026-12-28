@@ -97,6 +97,15 @@ describe('diagnostic files', () => {
         })
         expect(files.dropped).toBe(0)
     })
+    it('finishes a complete event missing its newline when the first batch rotates on restart', async () => {
+        const last = JSON.stringify(event(1))
+        fs.writeFileSync(current, '\n'.repeat(5 * 1024 * 1024 - Buffer.byteLength(last) - 1) + last)
+        files = start()
+        files.enqueue(event(2))
+        await files.flush()
+        expect(fs.readFileSync(backup, 'utf8').endsWith(last + '\n')).toBe(true)
+        expect(readRecord(fs.readFileSync(current, 'utf8').trim())?.seq).toBe(2)
+    })
     it('preserves the full backup when two launches both see a full active file', async () => {
         const full = ' '.repeat(5 * 1024 * 1024) + '\n'
         fs.writeFileSync(current, full)

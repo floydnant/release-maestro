@@ -87,7 +87,7 @@ export class DiagnosticFiles {
                 const { bytesRead } = await file.read(last, 0, 1, stat.size - 1)
                 if (bytesRead !== 1 || last[0] !== 10) batch = '\n' + batch
             }
-            await file.appendFile(batch)
+            if (batch) await file.appendFile(batch)
         } finally {
             await file.close()
         }
@@ -139,6 +139,9 @@ export class DiagnosticFiles {
                         // A peer may have rotated since our first inspection.
                         size = await inspect(this.current)
                         if (size && size + Buffer.byteLength(batch) > FILE_LIMIT) {
+                            // The backup will never receive our next batch. Finish
+                            // a recoverable final record before readers switch files.
+                            await this.append('')
                             await rename(this.current, this.backup)
                         }
                     } finally {
