@@ -114,6 +114,7 @@ export class BandcampComponent {
     readonly target = input.required<Target>()
     private readonly targets = toObservable(this.target)
     readonly session = input.required<string>()
+    readonly report = output<ImportSummary>()
     readonly inspect = output<{ session: string; operation: string; query?: string }>()
     readonly tabs = tabs
     readonly tab = linkedSignal<Tab>(() => (this.target() ? 'Imports' : 'Gate'))

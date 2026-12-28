@@ -53,6 +53,14 @@ for (const [width, height] of [
                     copyEvent: async () => {
                         throw new Error('Clipboard unavailable')
                     },
+                    prepareReport: async () => {
+                        throw new Error('Unavailable')
+                    },
+                    reportPage: async () => {
+                        throw new Error('Unavailable')
+                    },
+                    discardReport: async () => undefined,
+                    saveReport: async () => 'unavailable',
                 }
                 Reflect.set(window, 'diagnostics', diagnostics)
             })
@@ -180,6 +188,14 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
             pin: async () => undefined,
             logDiagnostic: async () => undefined,
             copyEvent: async () => undefined,
+            prepareReport: async () => {
+                throw new Error('Unavailable')
+            },
+            reportPage: async () => {
+                throw new Error('Unavailable')
+            },
+            discardReport: async () => undefined,
+            saveReport: async () => 'unavailable',
         }
         Reflect.set(window, 'diagnostics', diagnostics)
     })
@@ -429,6 +445,14 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
             pin: async () => undefined,
             logDiagnostic: async () => undefined,
             copyEvent: async () => undefined,
+            prepareReport: async () => {
+                throw new Error('Unavailable')
+            },
+            reportPage: async () => {
+                throw new Error('Unavailable')
+            },
+            discardReport: async () => undefined,
+            saveReport: async () => 'unavailable',
         }
         Reflect.set(window, 'diagnostics', diagnostics)
     })
@@ -523,4 +547,19 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await expect(page.getByText('Bandcamp history unavailable.', { exact: false })).toBeVisible()
     await page.evaluate(() => Reflect.get(window, 'resumeTraffic')())
     await expect(disclosure).toBeFocused()
+    await page.getByRole('button', { name: 'Create report' }).press('Enter')
+    await expect(page.getByRole('heading', { name: 'Create a support report' })).toBeFocused()
+    await expect(page.getByRole('button', { name: 'One import' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByText(/Selected ·/)).toContainText('40687d20-ae63-4d23-8146-08fb1ca5924b')
+    await page.getByRole('button', { name: 'Time range' }).press('Enter')
+    const prepare = page.getByRole('button', { name: 'Preview report' })
+    await expect(prepare).toBeDisabled()
+    await page.getByLabel('From (local)').fill('2026-03-15T10:00')
+    await page.getByLabel(/Until \(exclusive/).fill('2026-03-15T09:00')
+    await expect(page.getByRole('alert')).toHaveText('Choose an end after the start.')
+    await page.getByLabel(/Until \(exclusive/).fill('2026-03-15T11:00')
+    await expect(prepare).toBeEnabled()
+    await prepare.press('Enter')
+    await expect(page.getByText(/Could not prepare/)).toBeVisible()
+    await expect(prepare).toBeFocused()
 })

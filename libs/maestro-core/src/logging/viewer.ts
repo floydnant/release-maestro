@@ -36,9 +36,56 @@ export interface ViewerSnapshot extends Omit<LogPage, 'cursor'> {
     pinned: boolean
 }
 
+const milliseconds = z.int().min(0).max(8640000000000000)
+export const reportSelectionSchema = z
+    .strictObject({
+        includeRequests: z.boolean(),
+        scope: z.discriminatedUnion('type', [
+            z.strictObject({ type: z.literal('import'), importId: z.uuid() }),
+            z.strictObject({ type: z.literal('session') }),
+            z.strictObject({ type: z.literal('range'), from: milliseconds, until: milliseconds }),
+            z.strictObject({ type: z.literal('all') }),
+        ]),
+    })
+    .refine(({ scope }) => scope.type !== 'range' || scope.from < scope.until)
+export type ReportSelection = z.infer<typeof reportSelectionSchema>
+export interface ReportManifest {
+    v: 1
+    kind: 'report'
+    version: string
+    platform: string
+    exportedAt: number
+    selection: ReportSelection
+    from: number | null
+    until: number | null
+    sessionId?: string
+    events: number
+    imports: number
+    intervals: number
+    requests: number
+    decisions: number
+    gaps: string[]
+}
+export interface ReportPreview {
+    id: string
+    manifest: ReportManifest
+    pages: number
+    bytes: number
+    first: string
+}
+export type SaveOutcome = 'cancelled' | 'saved' | 'unavailable' | 'failed'
+const reportPage = z.strictObject({ id: z.uuid(), index: z.int().nonnegative() })
+
 // These requests are deliberately separate from the desktop channel table.
 // Neither preload should acquire new capabilities when the other one grows.
 export const viewerRequests = {
+    prepareReport: defineIpcRequest<ReportPreview>()({
+        channel: 'viewer:report-preview',
+        input: reportSelectionSchema,
+    }),
+    reportPage: defineIpcRequest<string>()({ channel: 'viewer:report-page', input: reportPage }),
+    discardReport: defineIpcRequest()({ channel: 'viewer:report-discard', input: z.uuid() }),
+    saveReport: defineIpcRequest<SaveOutcome>()({ channel: 'viewer:report-save', input: z.uuid() }),
     read: defineIpcRequest<ViewerSnapshot>()({ channel: 'viewer:read', input: cursor.nullable() }),
     traffic: defineIpcRequest<BandcampView>()({
         channel: 'viewer:traffic',

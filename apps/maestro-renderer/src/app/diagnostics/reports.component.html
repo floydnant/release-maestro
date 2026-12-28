@@ -1,0 +1,226 @@
+<main class="reports | mx-auto grid max-w-5xl gap-4 p-6">
+    <h2 #title tabindex="-1" class="type-section-title">
+        {{ preview() ? 'Report preview' : 'Create a support report' }}
+    </h2>
+    <p class="text-content-secondary">
+        Save a local JSON Lines file with the reader guide. Nothing is sent automatically. Matching release
+        IDs can link reports from this installation.
+    </p>
+    @if (preview(); as report) {
+        @let summary = report.manifest;
+        <section class="grid gap-2 rounded-lg bg-background-surface p-4 type-body-sm">
+            <strong
+                >{{ choices[summary.selection.scope.type] }}
+                @if (summary.selection.scope.type === 'import') {
+                    · {{ summary.selection.scope.importId }}
+                }
+            </strong>
+            @if (summary.from !== null && summary.until !== null) {
+                <p>
+                    {{ summary.from | date: 'medium' }} to {{ summary.until | date: 'medium' }} (local time,
+                    end exclusive)
+                </p>
+            } @else {
+                <p>No time coverage available.</p>
+            }
+            <p>
+                Events {{ summary.events | number }} · Imports {{ summary.imports | number }} · Traffic
+                intervals {{ summary.intervals | number }} · Requests {{ summary.requests | number }} ·
+                Decisions {{ summary.decisions | number }}
+            </p>
+            <p>
+                Snapshot at {{ summary.exportedAt | date: 'medium' }} · {{ report.bytes | number }} bytes.
+                Later events stay out of this file.
+            </p>
+            @if (summary.selection.includeRequests) {
+                <p>Request detail was requested. Successful releases also receive linkable IDs.</p>
+            }
+            @for (gap of summary.gaps; track gap) {
+                <p class="text-content-warning">{{ gap }}</p>
+            }
+        </section>
+        <div class="flex flex-wrap items-center gap-3">
+            <button hlmBtn #saveButton (click)="save()" [attr.aria-disabled]="!!busy()">Save report…</button>
+            <button hlmBtn variant="outline" (click)="edit()" [disabled]="!!busy()">Change selection</button>
+        </div>
+        <p role="status" class="type-body-sm">{{ busy() || message() }}</p>
+        <div class="flex flex-wrap items-center gap-3 type-body-sm">
+            <strong>File contents</strong>
+            <span class="ml-auto">Page {{ index() + 1 }} of {{ report.pages }}</span>
+            <button
+                hlmBtn
+                variant="outline"
+                size="sm"
+                (click)="turn(index() - 1)"
+                [disabled]="!!busy() || !index()"
+            >
+                Previous page
+            </button>
+            <button
+                hlmBtn
+                variant="outline"
+                size="sm"
+                (click)="turn(index() + 1)"
+                [disabled]="!!busy() || index() + 1 === report.pages"
+            >
+                Next page
+            </button>
+        </div>
+        <textarea
+            hlmTextarea
+            #text
+            readonly
+            aria-label="File contents"
+            spellcheck="false"
+            class="h-64 resize-y type-code-sm"
+            [value]="page()"
+        ></textarea>
+    } @else {
+        <section class="grid gap-3">
+            <h3 class="type-label-md">Choose what to include</h3>
+            <div role="group" aria-label="Report scope" class="flex flex-wrap gap-2">
+                @for (key of types; track key) {
+                    <button
+                        hlmBtn
+                        [variant]="type() === key ? 'secondary' : 'outline'"
+                        [attr.aria-pressed]="type() === key"
+                        [attr.aria-disabled]="!!busy()"
+                        (click)="choose(key)"
+                    >
+                        {{ choices[key] }}
+                    </button>
+                }
+            </div>
+            <p class="type-body-sm text-content-muted">
+                Log searches and viewer filters do not affect the report.
+            </p>
+            @switch (type()) {
+                @case ('session') {
+                    <p>Available events, import summaries and traffic since this launch.</p>
+                }
+                @case ('all') {
+                    <p>All retained log files, import summaries and traffic across launches.</p>
+                }
+                @case ('range') {
+                    <div class="flex flex-wrap gap-4">
+                        <label
+                            >From (local)<input
+                                hlmInput
+                                #start
+                                type="datetime-local"
+                                [disabled]="!!busy()"
+                                [value]="from()"
+                                (input)="from.set(start.value)"
+                        /></label>
+                        <label
+                            >Until (exclusive, local)<input
+                                hlmInput
+                                #end
+                                type="datetime-local"
+                                [disabled]="!!busy()"
+                                [value]="until()"
+                                (input)="until.set(end.value)"
+                        /></label>
+                    </div>
+                    <p>
+                        Include events in the range and whole summaries and hourly intervals that overlap it.
+                    </p>
+                    @if (from() && until() && !scope()) {
+                        <p role="alert" class="text-content-danger">Choose an end after the start.</p>
+                    }
+                }
+                @case ('import') {
+                    <p>
+                        Include this import, nearby activity from the same session (up to five minutes on
+                        either side) and overlapping hourly traffic.
+                    </p>
+                    @if (selected(); as chosen) {
+                        <p class="type-body-sm select-text">
+                            Selected · {{ chosen.start | date: 'medium' }} · {{ chosen.importId }}
+                        </p>
+                    }
+                    @if (imports(); as history) {
+                        <div class="grid max-h-52 gap-1 overflow-y-auto">
+                            @for (job of history.slice(offset(), offset() + 20); track job.importId) {
+                                <button
+                                    hlmBtn
+                                    variant="navigation"
+                                    [attr.aria-pressed]="job.importId === selected()?.importId"
+                                    class="flex flex-wrap justify-start gap-3 p-3"
+                                    size="none"
+                                    [disabled]="!!busy()"
+                                    (click)="selected.set(job)"
+                                >
+                                    <strong>{{ job.start | date: 'medium' }}</strong> {{ job.mode }} ·
+                                    {{ job.trigger }} · {{ job.outcome }} · {{ job.exported }} emails ·
+                                    {{ job.importId.slice(0, 8) }}
+                                </button>
+                            } @empty {
+                                <p>No retained imports. Choose another scope.</p>
+                            }
+                        </div>
+                        @if (history.length > 20) {
+                            <div class="flex items-center gap-2">
+                                <button
+                                    hlmBtn
+                                    size="sm"
+                                    variant="outline"
+                                    [attr.aria-disabled]="!offset()"
+                                    (click)="offset() && offset.set(offset() - 20)"
+                                >
+                                    Newer
+                                </button>
+                                <button
+                                    hlmBtn
+                                    size="sm"
+                                    variant="outline"
+                                    [attr.aria-disabled]="offset() + 20 >= history.length"
+                                    (click)="offset() + 20 < history.length && offset.set(offset() + 20)"
+                                >
+                                    Older
+                                </button>
+                                <span role="status"
+                                    >Starting at {{ offset() + 1 }} of {{ history.length }}</span
+                                >
+                            </div>
+                        }
+                    } @else if (selected()) {
+                        <button
+                            hlmBtn
+                            variant="outline"
+                            class="justify-self-start"
+                            (click)="choose('import')"
+                        >
+                            Browse imports
+                        </button>
+                    }
+                }
+            }
+        </section>
+        <section class="flex flex-wrap items-center gap-3 rounded-lg bg-background-surface p-4">
+            <button
+                hlmBtn
+                variant="outline"
+                [disabled]="!!busy()"
+                [attr.aria-pressed]="detail()"
+                (click)="detail.set(!detail())"
+            >
+                Request details · {{ detail() ? 'On' : 'Off' }}
+            </button>
+            <p class="min-w-64 flex-1 type-body-sm text-content-secondary">
+                Include recent attempts and release decisions from memory. Release IDs replace URLs. Details
+                expire on restart.
+            </p>
+        </section>
+        <button
+            hlmBtn
+            class="justify-self-start"
+            [disabled]="!scope()"
+            [attr.aria-disabled]="!!busy()"
+            (click)="prepare()"
+        >
+            Preview report
+        </button>
+        <p role="status" class="type-body-sm">{{ busy() || message() }}</p>
+    }
+</main>

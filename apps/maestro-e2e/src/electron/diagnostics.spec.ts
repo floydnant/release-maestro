@@ -1,7 +1,14 @@
+import type { ViewerApi } from '@release-maestro/core'
 import { expect, test } from '@playwright/test'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { launchReleaseMaestro } from './launch-release-maestro'
+
+declare global {
+    interface Window {
+        diagnostics?: ViewerApi
+    }
+}
 
 test('keeps named diagnostics private and flushes through app shutdown', async ({}, testInfo) => {
     const directory = testInfo.outputPath('profile')
@@ -77,9 +84,22 @@ test('Diagnostics is a single isolated observer across focus, pause and reload',
         expect(
             await viewer.evaluate(() => ({
                 desktop: typeof window.maestro,
-                viewer: Object.keys(Reflect.get(window, 'diagnostics')).sort(),
+                viewer: Object.keys(window.diagnostics ?? {}).sort(),
             })),
-        ).toEqual({ desktop: 'undefined', viewer: ['copyEvent', 'logDiagnostic', 'pin', 'read', 'traffic'] })
+        ).toEqual({
+            desktop: 'undefined',
+            viewer: [
+                'copyEvent',
+                'discardReport',
+                'logDiagnostic',
+                'pin',
+                'prepareReport',
+                'read',
+                'reportPage',
+                'saveReport',
+                'traffic',
+            ],
+        })
         await main.evaluate(() => window.maestro.openDiagnostics())
         expect(app.windows()).toHaveLength(2)
         const pin = viewer.getByRole('button', { name: 'Always on top' })
@@ -162,6 +182,78 @@ test('on macOS, closing the main window leaves Diagnostics independent', async (
         })
         const restored = await reopened
         await expect(restored.getByRole('heading', { name: 'Set up your music library' })).toBeVisible()
+    } finally {
+        await app.close()
+    }
+})
+
+test('saves exactly the preview from Diagnostics while live collection continues', async ({}, testInfo) => {
+    const directory = testInfo.outputPath('profile')
+    await mkdir(directory, { recursive: true })
+    const path = testInfo.outputPath('incident.jsonl')
+    const app = await launchReleaseMaestro(directory, testInfo)
+    try {
+        const main = await app.firstWindow()
+        await expect(main.getByRole('heading', { name: 'Set up your music library' })).toBeVisible()
+        const opened = app.waitForEvent('window')
+        await main.evaluate(() => window.maestro.openDiagnostics())
+        const viewer = await opened
+        await viewer.getByRole('button', { name: 'Logs', exact: true }).click()
+        await viewer.getByRole('searchbox', { name: 'Search logs' }).fill('nonexistent')
+        await viewer.getByRole('button', { name: 'Reports' }).press('Enter')
+        const prepare = viewer.getByRole('button', { name: 'Preview report' })
+        await prepare.press('Enter')
+        await expect(viewer.getByRole('heading', { name: 'Report preview' })).toBeFocused()
+        const text = viewer.getByRole('textbox', { name: 'File contents' })
+        const first = await text.inputValue()
+        const manifest = JSON.parse(first.split('\n')[0] ?? '')
+        expect(manifest.selection).toEqual({ scope: { type: 'session' }, includeRequests: false })
+        expect(first).toContain('"kind":"readme"')
+        await main.evaluate(() =>
+            window.maestro.logDiagnostic({
+                event: 'feed.retry',
+                scope: 'feed',
+                time: Date.now(),
+                level: 'warn',
+                fields: { attempt: 42 },
+            }),
+        )
+        await viewer.getByRole('button', { name: 'Next page' }).press('Enter')
+        await expect(text).toBeFocused()
+        const second = await text.inputValue()
+        expect(second).toContain('"event":"app.start"')
+        expect(second).not.toContain('"attempt":42')
+        await app.evaluate(({ dialog, BrowserWindow }, path) => {
+            let calls = 0
+            Reflect.set(dialog, 'showSaveDialog', async (parent: Electron.BrowserWindow) => {
+                if (!BrowserWindow.getAllWindows().includes(parent) || parent.getTitle() !== 'Diagnostics')
+                    throw new Error('Wrong dialog owner')
+                return { canceled: ++calls === 1, filePath: path }
+            })
+        }, path)
+        const save = viewer.getByRole('button', { name: 'Save report…' })
+        await save.press('Enter')
+        await expect(viewer.getByText('Save cancelled. Your preview is unchanged.')).toBeVisible()
+        await expect(save).toBeFocused()
+        await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+        await save.press('Enter')
+        await expect(viewer.getByText('Report saved locally.')).toBeVisible()
+        expect(await readFile(path, 'utf8')).toBe(first + second)
+        await viewer.getByRole('button', { name: 'Change selection' }).press('Enter')
+        await prepare.press('Enter')
+        await viewer.getByRole('button', { name: 'Next page' }).press('Enter')
+        await expect(text).toHaveValue(/"attempt":42/)
+        const id = await viewer.evaluate(
+            async () =>
+                (await window.diagnostics?.prepareReport({ scope: { type: 'all' }, includeRequests: true }))
+                    ?.id,
+        )
+        expect(id).toBeTruthy()
+        await viewer.reload()
+        await expect(viewer.getByRole('heading', { name: 'Diagnostics' })).toBeVisible()
+        expect(await viewer.evaluate(value => window.diagnostics?.saveReport(value), id ?? '')).toBe(
+            'unavailable',
+        )
     } finally {
         await app.close()
     }

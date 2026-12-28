@@ -107,6 +107,7 @@
                                     [decisions]="decisions()"
                                     [current]="row.sessionId === session()"
                                     (logs)="inspect.emit({ session: row.sessionId, operation: row.importId })"
+                                    (report)="report.emit(row)"
                                     (requests)="find(row.importId)"
                                 />
                             }

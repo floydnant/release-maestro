@@ -223,6 +223,16 @@ it('rejects desktop requests from Diagnostics and viewer requests from the main 
             fromPartial({ webContents: viewerSender, setAlwaysOnTop: pin, isAlwaysOnTop: () => true }),
         )
     try {
+        const preview = handle.mock.calls.find(([name]) => name === viewerRequests.prepareReport.channel)?.[1]
+        if (!preview) throw new Error('Missing report handler')
+        const input = { scope: { type: 'all' }, includeRequests: false }
+        expect(() => preview(trustedEvent, input)).toThrow('untrusted frame')
+        expect(() => preview(viewerEvent, { ...input, path: '/private.jsonl' })).toThrow(
+            'Invalid IPC payload',
+        )
+        expect(() =>
+            preview(viewerEvent, { ...input, scope: { type: 'range', from: 100, until: 20 } }),
+        ).toThrow('Invalid IPC payload')
         const handler = handle.mock.calls.find(([name]) => name === viewerRequests.pin.channel)?.[1]
         if (!handler) throw new Error('Missing pin handler')
         expect(() => handler(trustedEvent, true)).toThrow('untrusted frame')

@@ -83,6 +83,7 @@
 </section>
 <div class="flex flex-wrap items-center gap-2">
     <button hlmBtn size="sm" variant="outline" (click)="logs.emit()">Related logs</button>
+    <button hlmBtn size="sm" variant="outline" (click)="report.emit()">Create report</button>
     @if (current()) {
         <button hlmBtn size="sm" variant="outline" (click)="requests.emit()">Search requests</button>
     }

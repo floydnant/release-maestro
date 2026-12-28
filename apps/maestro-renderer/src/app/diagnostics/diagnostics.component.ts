@@ -14,6 +14,8 @@ import {
     type ApplicationConfig,
 } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
+import { ReportsComponent } from './reports.component'
+import type { ImportSummary } from '@release-maestro/core'
 import { Subject } from 'rxjs'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { rendererErrors } from '../core/logging/logging-error-handler'
@@ -28,7 +30,7 @@ export const viewerConfig: ApplicationConfig = {
         { provide: ErrorHandler, useValue: rendererErrors },
     ],
 }
-const sections = ['Overview', 'Bandcamp', 'Logs'] as const
+const sections = ['Overview', 'Bandcamp', 'Logs', 'Reports'] as const
 type Section = (typeof sections)[number]
 function lastSection(): Section {
     try {
@@ -39,7 +41,7 @@ function lastSection(): Section {
 }
 @Component({
     selector: 'app-root',
-    imports: [HlmButton, OverviewComponent, DiagnosticTableComponent, BandcampComponent],
+    imports: [HlmButton, OverviewComponent, DiagnosticTableComponent, BandcampComponent, ReportsComponent],
     templateUrl: './diagnostics.component.html',
     changeDetection: ChangeDetectionStrategy.OnPush,
     host: { class: 'flex h-full flex-col', '(document:keydown)': 'shortcut($event)' },
@@ -65,6 +67,11 @@ export class DiagnosticsComponent {
                 this.navigation().nativeElement.querySelector<HTMLElement>('[aria-current]')?.focus()
         })
     }
+    readonly reportTarget = signal<ImportSummary | null>(null)
+    report(row: ImportSummary) {
+        this.reportTarget.set(row)
+        this.show('Reports')
+    }
     readonly sections = sections
     readonly section = signal(lastSection())
     readonly retry = new Subject<void>()
@@ -77,6 +84,7 @@ export class DiagnosticsComponent {
         session: '',
     })
     show(section: Section) {
+        if (section !== 'Reports') this.reportTarget.set(null)
         if (section !== 'Bandcamp') this.target.set(null)
         if (section !== 'Logs') this.scope.set({ operation: '', session: '' })
         this.section.set(section)

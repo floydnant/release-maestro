@@ -290,6 +290,43 @@ export class DiagnosticFiles {
         return { current, backup }
     }
 
+    /** Freeze byte bounds before parsing. A concurrent rotation invalidates the pair,
+     * but ordinary appends can continue while the viewer prepares a report. */
+    async snapshot() {
+        await this.flush()
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const before = await this.pair()
+            let gap = false
+            const read = async (path: string, file: FileStamp) => {
+                const start = Math.max(0, file.size - FILE_LIMIT - MAX_PENDING)
+                if (start || file.unavailable) gap = true
+                try {
+                    const bytes = await readBytes(path, start, file.size - start)
+                    if (!start) return bytes
+                    const delimiter = bytes.indexOf(10)
+                    return delimiter < 0 ? Buffer.alloc(0) : bytes.subarray(delimiter + 1)
+                } catch {
+                    gap = true
+                    return Buffer.alloc(0)
+                }
+            }
+            const buffers = await Promise.all([
+                read(this.backup, before.backup),
+                read(this.current, before.current),
+            ])
+            const after = await this.pair()
+            if (
+                sameHistory(before, after) &&
+                sameFile(before.current, after.current) &&
+                after.current.size >= before.current.size
+            ) {
+                const advanced = attempt > 0 || after.current.size > before.current.size
+                return { buffers, gap, advanced, dropped: this.lost }
+            }
+        }
+        throw new Error('Logs changed during snapshot')
+    }
+
     /** Tail first. The live cursor follows appends while a separate position
      * walks backwards through retained history. Writers never wait on readers. */
     async read(cursor: LogCursor | null): Promise<LogPage> {

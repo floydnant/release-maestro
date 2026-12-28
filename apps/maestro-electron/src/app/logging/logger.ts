@@ -24,6 +24,10 @@ let identify: ((url: string) => string | undefined) | undefined
 export const isDebugLoggingEnabled = () => debug
 export const releaseUrlId = (url: string) => identify?.(url)
 export const flushLogging = () => files?.flush()
+export function snapshotLogs() {
+    if (!files) throw new Error('Diagnostics unavailable')
+    return files.snapshot()
+}
 export function readLogPage(cursor: LogCursor | null) {
     if (!files) throw new Error('Diagnostics unavailable')
     return files.read(cursor)

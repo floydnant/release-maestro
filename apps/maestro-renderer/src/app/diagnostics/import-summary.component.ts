@@ -34,6 +34,7 @@ export class ImportSummaryComponent {
     readonly row = input.required<ImportSummary>()
     readonly decisions = input.required<ReleaseDecision[]>()
     readonly current = input.required<boolean>()
+    readonly report = output<void>()
     readonly logs = output<void>()
     readonly requests = output<void>()
 }

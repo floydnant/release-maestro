@@ -1,0 +1,302 @@
+import { randomUUID } from 'node:crypto'
+import { setImmediate as yieldTurn } from 'node:timers/promises'
+import { z } from 'zod'
+import {
+    bandcampRecordSchema,
+    requestPurposes,
+    reportSelectionSchema,
+    type BandcampRecord,
+    type BandcampView,
+    type DiagnosticRecord,
+    type ReportManifest,
+    type ReportSelection,
+    type ReportPreview,
+} from '@release-maestro/core'
+import { readRecord } from './records'
+import { exportableEvent } from './report-events'
+
+const n = z.int().nonnegative()
+const requestSchema = z.strictObject({
+    id: n,
+    chainId: n,
+    hop: n,
+    retry: n,
+    purpose: z.enum(requestPurposes),
+    importId: z.uuid().optional(),
+    lookup: n.optional(),
+    itemId: z.uuid().optional(),
+    host: z.enum(['custom', 'Bandcamp']),
+    url: z.string().optional(),
+    redirectTo: z.string().optional(),
+    startedAt: n,
+    headersAt: n.optional(),
+    queueWaitMs: n,
+    status: n.nullable(),
+    durationMs: n.nullable(),
+    retryAfterMs: n.nullable(),
+    epoch: n,
+    failed: z.boolean(),
+})
+const decisionSchema = z.strictObject({
+    importId: z.uuid(),
+    notification: n,
+    lookup: n,
+    result: z.enum([
+        'direct',
+        'shared',
+        'pending',
+        'cancelled',
+        'stopped',
+        'stored',
+        'parent',
+        'resolved',
+        'kept',
+        'failed',
+    ]),
+    itemId: z.uuid().optional(),
+    hydration: z.enum(['loaded', 'failed', 'rate limited']).optional(),
+})
+
+interface Sources {
+    logs: { buffers: Buffer[]; gap: boolean; dropped: number }
+    traffic: BandcampView
+    sessionId: string
+    version: string
+    platform: NodeJS.Platform
+    readme: string
+    identify: (url: string) => string | undefined
+}
+export interface FrozenReport {
+    preview: ReportPreview
+    pages: string[]
+}
+
+const margin = 5 * 60 * 1000
+const pageSize = 32768
+/** Preview and save share these exact UTF-8 lines. No path, unvalidated
+ * diagnostic text or renderer-provided content is copied to the report. */
+export async function buildReport(
+    input: ReportSelection,
+    source: Sources,
+    signal: AbortSignal,
+): Promise<FrozenReport> {
+    signal.throwIfAborted()
+    const selection = reportSelectionSchema.parse(input)
+    const { scope } = selection
+    const { sessionId, logs, traffic } = source
+    const exportedAt = Date.now()
+    const gaps = new Set<string>()
+    const manifest: ReportManifest = {
+        v: 1,
+        kind: 'report',
+        selection,
+        exportedAt,
+        version: source.version,
+        platform: source.platform,
+        from: null,
+        until: null,
+        events: 0,
+        imports: 0,
+        intervals: 0,
+        requests: 0,
+        decisions: 0,
+        gaps: [],
+    }
+    if (logs.gap) gaps.add('One or more log files could not be read.')
+    if (logs.dropped) gaps.add('The current writer reports dropped events.')
+    if (traffic.gap) gaps.add('Some history or release decisions are unavailable.')
+    if (selection.includeRequests && traffic.evicted) gaps.add('Older request details were evicted.')
+    const events: DiagnosticRecord[] = []
+    const history: BandcampRecord[] = []
+    const previous = new Map<string, number>()
+    const missingSequence = new Set<string>()
+    let nextYield = performance.now() + 5
+    const pause = async () => {
+        await yieldTurn()
+        signal.throwIfAborted()
+        nextYield = performance.now() + 5
+    }
+    const invalid = 'Skipped damaged, unsupported or unrecognized records.'
+    for (const bytes of logs.buffers) {
+        let start = 0
+        while (start < bytes.length) {
+            if (performance.now() >= nextYield) await pause()
+            const end = bytes.indexOf(10, start)
+            if (end < 0) {
+                gaps.add(invalid)
+                break
+            }
+            const row =
+                end > start && end - start <= 96 * 1024
+                    ? readRecord(bytes.toString('utf8', start, end))
+                    : undefined
+            const empty = end === start
+            start = end + 1
+            if (empty) continue
+            if (!row || !exportableEvent(row)) {
+                gaps.add(invalid)
+                continue
+            }
+            if (row.seq !== (previous.get(row.sessionId) ?? 0) + 1) missingSequence.add(row.sessionId)
+            previous.set(row.sessionId, row.seq)
+            events.push(row)
+        }
+    }
+    for (const raw of [...(traffic.data?.history ?? []), ...(traffic.active ? [traffic.active] : [])]) {
+        if (performance.now() >= nextYield) await pause()
+        const result = bandcampRecordSchema.safeParse(raw)
+        if (result.success && result.data.start <= result.data.end) history.push(result.data)
+        else gaps.add(invalid)
+    }
+    let from = Infinity,
+        until = -Infinity
+    let session: string | undefined
+    const cover = (start: number, end = start) => {
+        from = Math.min(from, start)
+        until = Math.max(until, end + 1)
+    }
+    if (scope.type === 'range') {
+        from = scope.from
+        until = scope.until
+    } else if (scope.type === 'import') {
+        const summary = history.find(r => r.kind === 'import' && r.importId === scope.importId)
+        if (summary) {
+            session = summary.sessionId
+            cover(summary.start, summary.end)
+        } else gaps.add('No retained summary for this import.')
+        for (const row of events) {
+            if (performance.now() >= nextYield) await pause()
+            if (row.fields['importId'] !== scope.importId) continue
+            session ??= row.sessionId
+            if (row.sessionId === session)
+                cover(Math.min(row.time, row.observed), Math.max(row.time, row.observed))
+        }
+        if (!session) throw new Error('Import unavailable')
+        from = Math.max(0, from - margin)
+        until = Math.min(until + margin, Math.max(exportedAt + 1, until))
+    } else {
+        if (scope.type === 'session') session = sessionId
+        for (const row of events) {
+            if (performance.now() >= nextYield) await pause()
+            if (!session || row.sessionId === session)
+                cover(Math.min(row.time, row.observed), Math.max(row.time, row.observed))
+        }
+        for (const row of history) if (!session || row.sessionId === session) cover(row.start, row.end)
+    }
+    const same = (id: string) => !session || session === id
+    const overlaps = (start: number, end = start) => start < until && end >= from
+    if (session) manifest.sessionId = session
+    const pages: string[] = []
+    let page = ''
+    const add = (row: unknown) => {
+        const line = JSON.stringify(row) + '\n'
+        if (page && page.length + line.length > pageSize) {
+            pages.push(page)
+            page = ''
+        }
+        page += line
+    }
+    const includedImports = new Set<string>()
+    const decisionImports = new Set<string>()
+    const sessions = new Set<string>()
+    const loggedSessions = new Set<string>()
+    const loggedImports = new Set<string>()
+    let older = false
+    for (const row of history) {
+        if (performance.now() >= nextYield) await pause()
+        if (!same(row.sessionId) || !overlaps(row.start, row.end)) continue
+        if (row.kind === 'import') {
+            if (scope.type === 'import' && row.importId !== scope.importId) continue
+            includedImports.add(row.sessionId + ':' + row.importId)
+            if (
+                row.sessionId === sessionId &&
+                (scope.type !== 'range' || (row.start >= from && row.end < until))
+            )
+                decisionImports.add(row.importId)
+            else if (row.sessionId === sessionId && selection.includeRequests)
+                gaps.add('Release decisions for imports crossing the selection boundary are omitted.')
+            manifest.imports++
+            if (row.outcome === 'interrupted' || row.outcome === 'running')
+                gaps.add('Some imports have no final outcome.')
+        } else manifest.intervals++
+        sessions.add(row.sessionId)
+        if (row.sessionId !== sessionId) older = true
+        add(row)
+    }
+    if (selection.includeRequests && same(sessionId)) {
+        for (const raw of traffic.data?.requests ?? []) {
+            if (performance.now() >= nextYield) await pause()
+            const parsed = requestSchema.safeParse(raw)
+            if (!parsed.success) {
+                gaps.add(invalid)
+                continue
+            }
+            const { url, redirectTo, ...row } = parsed.data
+            if ((scope.type === 'range' || scope.type === 'import') && !overlaps(row.startedAt)) continue
+            if (scope.type === 'import' && row.importId && row.importId !== scope.importId) continue
+            if (scope.type === 'all' || scope.type === 'session') cover(row.startedAt)
+            const id = (link: string | undefined) => {
+                if (!link) return undefined
+                const value = source.identify(link)
+                if (value && /^[0-9a-f]{32}$/.test(value)) return value
+                gaps.add('Some release identifiers were unavailable.')
+                return undefined
+            }
+            add({ v: 1, kind: 'request', sessionId, ...row, urlId: id(url), redirectId: id(redirectTo) })
+            manifest.requests++
+            if (row.durationMs === null) gaps.add('Some attempts were still in flight at preview time.')
+        }
+        for (const raw of traffic.data?.decisions ?? []) {
+            if (performance.now() >= nextYield) await pause()
+            const row = decisionSchema.safeParse(raw)
+            if (!row.success) {
+                gaps.add(invalid)
+                continue
+            }
+            if (!decisionImports.has(row.data.importId)) continue
+            add({ v: 1, kind: 'decision', sessionId, ...row.data })
+            manifest.decisions++
+        }
+    }
+    for (const row of events) {
+        if (performance.now() >= nextYield) await pause()
+        if (!same(row.sessionId) || (!overlaps(row.time) && !overlaps(row.observed))) continue
+        if (scope.type === 'import' && row.fields['importId'] && row.fields['importId'] !== scope.importId)
+            continue
+        if (row.sessionId !== sessionId) older = true
+        if (row.event === 'diagnostics.lost') gaps.add('The writer reported lost events in this selection.')
+        if (typeof row.fields['importId'] === 'string')
+            loggedImports.add(row.sessionId + ':' + row.fields['importId'])
+        loggedSessions.add(row.sessionId)
+        if (missingSequence.has(row.sessionId))
+            gaps.add('Log sequences have gaps or are out of order. Older events may have rotated away.')
+        add(row)
+        manifest.events++
+    }
+    if (page) pages.push(page)
+    if ([...sessions].some(id => !loggedSessions.has(id)))
+        gaps.add('Some sessions lack matching log events in this selection.')
+    if (scope.type === 'range' && scope.until > exportedAt + 1)
+        gaps.add('The range extends beyond this snapshot.')
+    if (!manifest.events) gaps.add('No retained events in this scope.')
+    if ([...includedImports].some(id => !loggedImports.has(id)))
+        gaps.add('Some imports have only a summary. Related logs have expired or are missing.')
+    if (older && selection.includeRequests) gaps.add('Request details do not survive restart.')
+    if (scope.type === 'range' && (!events.length || !events.some(row => row.observed <= from)))
+        gaps.add('The start of the range predates retained log coverage.')
+    manifest.from = Number.isFinite(from) ? from : null
+    manifest.until = Number.isFinite(until) ? until : null
+    manifest.gaps = [...gaps]
+    const first =
+        JSON.stringify(manifest) +
+        '\n' +
+        JSON.stringify({ v: 1, kind: 'readme', lines: source.readme.split('\n') }) +
+        '\n'
+    pages.unshift(first)
+    let bytes = 0
+    for (const part of pages) {
+        if (performance.now() >= nextYield) await pause()
+        bytes += Buffer.byteLength(part)
+    }
+    return { pages, preview: { id: randomUUID(), manifest, first, bytes, pages: pages.length } }
+}

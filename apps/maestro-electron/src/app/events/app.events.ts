@@ -24,6 +24,7 @@ import { WebScrapingService } from '../services/web-scraping/web-scraping.servic
 import type { InjectionToken } from '../utils/dependency-injection.util'
 import { createMainLogger, writeDiagnosticEntry } from '../logging/logger'
 
+import './report.events'
 import { handle, on } from './desktop-ipc'
 const log = createMainLogger('ipc')
 

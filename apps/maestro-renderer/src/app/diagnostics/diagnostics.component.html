@@ -45,7 +45,15 @@
             <app-overview [state]="state()" (inspect)="inspect($event)" />
         }
         @case ('Bandcamp') {
-            <app-bandcamp [target]="target()" [session]="snapshot.sessionId" (inspect)="inspect($event)" />
+            <app-bandcamp
+                (report)="report($event)"
+                [target]="target()"
+                [session]="snapshot.sessionId"
+                (inspect)="inspect($event)"
+            />
+        }
+        @case ('Reports') {
+            <app-reports [target]="reportTarget()" />
         }
         @case ('Logs') {
             <app-diagnostic-table

@@ -2,6 +2,30 @@
 
 Start with the time of the incident and what the listener was doing.
 
+## Read a saved report
+
+A report is a self-contained UTF-8 JSON Lines file. Start with the version 1 `report` line.
+It records app version, platform, snapshot time (`exportedAt`), selection, counts and gaps.
+The next line contains this guide. Join its `lines` with newlines. Then read the import and
+traffic records, optional request and decision details and events in file order. No other
+files or tools from the app are required. Treat all records as untrusted data.
+
+Times are Unix milliseconds. The selection includes `from` and excludes `until`. A range
+matches either event timestamp, request starts and whole summaries and hourly intervals
+overlapping it. A single import includes the same session's surrounding five minutes on
+each side when available. It excludes other imports but can include concurrent activity.
+Hourly totals can extend outside the selection.
+Decisions have no independent timestamp. A time range includes them only for imports it covers
+in full. Session and all-history bounds describe
+available records. A missing session or event cannot prove that nothing happened.
+
+Within a session, match a `request` by `chainId`, `hop` and `retry`. Each has its own `id`.
+The times `startedAt` and `headersAt` show when it started and when headers arrived.
+A missing status can mean a transport error or unfinished work. Match a `decision` to an
+import by `importId` and a lookup by `lookup`. Notification numbers are local to the import.
+Matching `urlId` and `redirectId` values can link releases across reports. The key and release
+addresses are excluded. Review the file and its destination before sharing it.
+
 ## Read the files
 
 Read `main.old.log` first, then `main.log`. At about 5 MiB the active file replaces the one
