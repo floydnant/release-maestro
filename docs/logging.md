@@ -24,3 +24,8 @@ ten-second deadline. If cleanup is still running with 250 ms left, the app recor
 step and requests an asynchronous flush. A stalled disk can prevent that record from reaching the file.
 Only the uncaught exception monitor attempts a synchronous append. If Electron continues running,
 subsequent events resume ordinary batching.
+
+The installation key stays in the configuration directory. First launch publishes a completed
+private file with a hard link so concurrent launches use the same key. If the filesystem cannot
+create that link or the existing key is unsafe, logging continues without release IDs and records
+`diagnostics.identity.unavailable`. Keep the configuration directory out of support reports.

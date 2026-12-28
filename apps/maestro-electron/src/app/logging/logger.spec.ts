@@ -50,6 +50,21 @@ describe('diagnostic files', () => {
         const rows = fs.readFileSync(current, 'utf8').trim().split('\n')
         expect(rows.map(line => readRecord(line)?.seq)).toEqual([1, undefined, 2, 3, 4])
     })
+    it('preserves the next batch if a peer rotates between inspection and checking the last byte', async () => {
+        files = start()
+        await files.flush()
+        fs.writeFileSync(current, JSON.stringify(event(1)) + '\n')
+        const open = fs.promises.open
+        jest.spyOn(fs.promises, 'open').mockImplementationOnce(async (path, flags) => {
+            fs.renameSync(current, backup)
+            return open(path, flags)
+        })
+        files.enqueue(event(2))
+        await files.flush()
+        expect(files.dropped).toBe(0)
+        expect(readRecord(fs.readFileSync(backup, 'utf8').trim())?.seq).toBe(1)
+        expect(readRecord(fs.readFileSync(current, 'utf8').trim())?.seq).toBe(2)
+    })
     it('rotates on a record boundary and bounds queued writes through a burst', async () => {
         fs.writeFileSync(current, ' '.repeat(5 * 1024 * 1024) + '\n')
         files = start()
@@ -116,6 +131,20 @@ describe('diagnostic files', () => {
                 .filter(Boolean)
                 .map(line => readRecord(line)?.seq),
         ).toEqual([1, 2, 3, 4])
+    })
+    it('shares one complete private key across simultaneous first launches', async () => {
+        const launches = await Promise.all(Array.from({ length: 16 }, () => releaseIdentity(directory)))
+        const url = 'https://artist.bandcamp.com/track/test'
+        const id = (await releaseIdentity(directory))(url)
+        expect(id).toBeDefined()
+        expect(launches.map(identify => identify(url))).toEqual(Array(launches.length).fill(id))
+        expect(fs.readdirSync(directory)).toEqual(['release-identity.key'])
+    })
+    it('never replaces an invalid existing installation key', async () => {
+        const path = join(directory, 'release-identity.key')
+        fs.writeFileSync(path, 'invalid', { mode: 0o600 })
+        await expect(releaseIdentity(directory)).rejects.toThrow('Invalid diagnostic key')
+        expect(fs.readFileSync(path, 'utf8')).toBe('invalid')
     })
     it('uses the same key on restart, scoped to this installation and normalized release address', async () => {
         const identify = await releaseIdentity(directory)

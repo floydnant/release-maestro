@@ -81,7 +81,12 @@ export class DiagnosticFiles {
     }
 
     private async needsDelimiter(size: number) {
-        const file = await open(this.current, 'r')
+        const file = await open(this.current, 'r').catch((error: NodeJS.ErrnoException) => {
+            // A peer can rotate after inspect. The append will create the new file.
+            if (error.code !== 'ENOENT') throw error
+            return undefined
+        })
+        if (!file) return false
         try {
             const last = Buffer.alloc(1)
             const { bytesRead } = await file.read(last, 0, 1, size - 1)
