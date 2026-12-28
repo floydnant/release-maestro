@@ -1,6 +1,6 @@
 ---
 name: second-opinion
-description: Consider another vendor's perspective when choosing an architecture, changing shared contracts or data formats, revisiting a failed fix, or checking your work for regressions. Use when asked for a second opinion.
+description: Use when choosing an architecture, changing shared contracts or data formats, revisiting a failed fix, or checking your own work for regressions. Decide whether to consult another vendor.
 ---
 
 # Second opinion
