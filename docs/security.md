@@ -52,6 +52,9 @@ and Syft's Sigstore bundle against its checksum file. The `update-dependencies` 
 advisory rescans and removal of resolved exceptions. Exception extensions
 remain explicit maintainer decisions, except the patch-bound renewals described below.
 
+OSV-Scanner can return results for readable lockfiles when another input fails extraction.
+The full scan still requires coverage of both npm and Cargo lockfiles.
+
 ## Vulnerability gate
 
 The required `Dependency vulnerabilities` PR check compares the base and proposed lockfiles with
