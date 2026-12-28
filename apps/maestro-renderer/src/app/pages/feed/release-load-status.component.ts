@@ -38,7 +38,8 @@ import { ReleaseRecovery } from './feed-state'
                     @case ('scheduled') {
                         <p>
                             Bandcamp asked us to slow down. This release loads again at
-                            {{ error().retryAt | date: 'shortTime' }}.
+                            {{ error().retryAt | date: 'shortTime' }} on
+                            {{ error().retryAt | date: 'mediumDate' }}.
                         </p>
                     }
                     @case ('when-in-view') {

@@ -67,8 +67,8 @@ limit and reason. A `rate-limit` is a new HTTP 429 streak or a subsequent reject
 Multiple responses to one burst can extend the deadline without another policy change.
 `success` means sustained successful background responses earned a recovery step.
 
-Quiet time alone does not reset pacing. Each group of 20 successful background
-responses restores one step of spacing, then concurrency. The reduced five-minute
+Quiet time alone does not reset pacing. Each group of 20 successfully loaded
+background pages restores one step of spacing, then concurrency. The reduced five-minute
 limit lasts for the session. A cache hit after admission still spends that slot.
 These are local choices. Bandcamp's actual limits are unknown.
 

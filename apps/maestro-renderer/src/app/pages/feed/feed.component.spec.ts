@@ -550,7 +550,8 @@ describe(FeedComponent.name, () => {
                     failedToLoad(release, { message: rateLimited.userFacingMessage, retryAt: now + delay }),
                 ])
                 feedService.reloadFeedItems.mockResolvedValueOnce([release])
-                await renderFeed()
+                const { entryFor } = await renderFeed()
+                expect(entryFor('cooling')?.querySelector('.rate-limit')?.textContent).toContain('2026')
                 await jest.advanceTimersByTimeAsync(delay - 1)
                 expect(feedService.reloadFeedItems).not.toHaveBeenCalled()
                 await jest.advanceTimersByTimeAsync(1)
