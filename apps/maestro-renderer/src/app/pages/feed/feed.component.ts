@@ -78,6 +78,14 @@ import {
 import { ReleaseLinksComponent } from './release-links.component'
 import { ReleaseLoadStatusComponent } from './release-load-status.component'
 
+// A long Retry-After can overflow the browser timer and spend the one automatic
+// reload immediately. Keep the deadline and allow switchMap to cancel each sleep.
+const waitForReload = (deadline: number): Observable<number> => {
+    const ms = Math.max(deadline - Date.now(), 0)
+    const maxDelay = 2_147_483_647
+    return ms > maxDelay ? timer(maxDelay).pipe(switchMap(() => waitForReload(deadline))) : timer(ms)
+}
+
 const SEEK_BY_SECONDS = 30
 const log = createRendererLogger('feed')
 
@@ -192,7 +200,7 @@ export class FeedComponent {
             toObservable(this.automaticReload).pipe(
                 switchMap(due =>
                     due
-                        ? timer(Math.max(due.deadline - Date.now(), 0)).pipe(
+                        ? waitForReload(due.deadline).pipe(
                               map((): FeedAction => ({
                                   kind: 'reload-items',
                                   items: due.items,

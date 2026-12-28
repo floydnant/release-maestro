@@ -89,6 +89,7 @@ export type ImportSummary = z.infer<typeof importSummarySchema>
 export const bandcampRecordSchema = z.discriminatedUnion('kind', [trafficIntervalSchema, importSummarySchema])
 export type BandcampRecord = z.infer<typeof bandcampRecordSchema>
 export interface GateView {
+    policyChange?: { reason: 'rate-limit' | 'success'; at: number }
     epoch: number
     cooldownUntil: number
     serverUntil: number

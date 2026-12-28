@@ -60,6 +60,18 @@ Production omits debug records by default. Local files are never uploaded automa
 | Did a library scan succeed?     | Match `library.scan.started` to `library.scan.finished` by session and `fields.scanId`. Check `outcome`, `failedFiles` and `unavailableFolders` together.                                           |
 | Did a worker receive a request? | When debug events are available, match `worker.request.started` to `protocol.request-received` by session and `fields.requestId` within the same worker run.                                        |
 
+## Interpret pacing changes
+
+`bandcamp.policy.changed` records the resulting background spacing, concurrency, five-minute
+limit and reason. A `rate-limit` is a new HTTP 429 streak or a subsequent rejected retry.
+Multiple responses to one burst can extend the deadline without another policy change.
+`success` means sustained successful background responses earned a recovery step.
+
+Quiet time alone does not reset pacing. Each group of 20 successful background
+responses restores one step of spacing, then concurrency. The reduced five-minute
+limit lasts for the session. A cache hit after admission still spends that slot.
+These are local choices. Bandcamp's actual limits are unknown.
+
 ## Read Bandcamp history
 
 `bandcamp.jsonl` is a separate version 1 snapshot of up to 30 days of activity. Each line is

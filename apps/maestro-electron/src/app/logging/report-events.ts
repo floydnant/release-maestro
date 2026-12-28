@@ -24,6 +24,7 @@ const mainEvents = [
     'apple-mail.running-check.failed',
     'apple-mail.script-output.unrecognized',
     'bandcamp.http.rate-limited',
+    'bandcamp.policy.changed',
     'database.initialize.started',
     'database.migrations.completed',
     'database.migrations.failed',

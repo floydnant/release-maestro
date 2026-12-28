@@ -118,6 +118,78 @@ describe('FeedBackendService email import', () => {
         return { updates, abortController, reported }
     }
 
+    it('keeps the automatic empty-feed load outside the preceding burst after two redirects converge', async () => {
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask'] })
+        const http = new BandcampHttpClient()
+        const api = new BandcampApiBackendService(http)
+        service = new FeedBackendService(
+            fromPartial<EmailBackendRepository>({ loadEmails, getMailboxName: () => mailboxName }),
+            api,
+            feedRepository,
+            fromPartial<SettingsBackendService>({ getSettings: () => ({}) }),
+        )
+        const artist = 'https://test.bandcamp.com'
+        const starts: number[] = []
+        const fetchMock = jest
+            .spyOn(undici, 'fetch')
+            .mockResolvedValueOnce(new Response(null, { status: 429 }))
+            .mockImplementation(async input => {
+                const url = new URL(String(input))
+                const start = Date.now()
+                // Synthetic sliding limit. A premature feed refresh would be the eleventh start.
+                const limited = starts.filter(at => start - at < 30000).length >= 10
+                starts.push(start)
+                await new Promise(resolve => setTimeout(resolve, 100))
+                if (limited) return new Response(null, { status: 429 })
+                if (url.origin !== artist)
+                    return new Response(null, {
+                        status: 302,
+                        headers: { Location: artist + '/track/shared' },
+                    })
+                const type = url.pathname.includes('/track/') ? 'track' : 'album'
+                return new Response(
+                    `<div data-tralbum='${JSON.stringify({
+                        current: { id: 1, title: 'Fixture', type },
+                        album_url: '/album/parent',
+                        trackinfo: [
+                            {
+                                id: 1,
+                                title: 'Track',
+                                duration: 90,
+                                title_link: '/track/shared',
+                                album_preorder: false,
+                                file: { 'mp3-128': 'https://audio.example/sample.mp3' },
+                            },
+                        ],
+                    })}'></div>`,
+                )
+            })
+        try {
+            await expect(api.scrapeTralbumInfo(artist + '/album/earlier')).rejects.toBeInstanceOf(
+                BandcampApiRateLimitedException,
+            )
+            await jest.advanceTimersByTimeAsync(7200000)
+            const { updates } = await runImport()
+            for (let i = 0; i < 9; i++) {
+                const url = i < 7 ? artist + '/track/' + i : 'https://alias' + i + '.example/track/shared'
+                emails$.next(releasePacket('2026-10-01T21:40:1' + i, url))
+            }
+            emails$.complete()
+            // An empty Feed loads the new album as soon as the import completes.
+            const page = updates.then(async progress => {
+                expect(progress.at(-1)).toMatchObject({ phase: 'completed', newlyImported: 1 })
+                return service.loadFeed(0, 5)
+            })
+            await jest.advanceTimersByTimeAsync(31000)
+            await expect(page).resolves.toMatchObject([{ error: null }])
+            expect(starts).toHaveLength(11)
+            expect((await http.diagnostics(null)).gate.epoch).toBe(1)
+        } finally {
+            fetchMock.mockRestore()
+            jest.useRealTimers()
+        }
+    })
+
     it.each(['announcement first', 'purchase first'])(
         'keeps custom-domain purchases with their announcement and track buyers: %s',
         async order => {

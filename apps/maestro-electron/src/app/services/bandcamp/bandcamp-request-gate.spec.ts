@@ -170,6 +170,34 @@ describe(BandcampRequestGate.name, () => {
         expect(gate.state).toMatchObject({ backgroundIntervalMs: 200, backgroundLimit: 4 })
     })
 
+    it('reports the burst once and each recovery step only when capacity changes', () => {
+        const report = jest.fn()
+        gate.observe(jest.fn(), report)
+        const epoch = gate.epoch
+        gate.rateLimited(null, epoch)
+        gate.rateLimited(90000, epoch)
+        gate.succeeded('import', epoch)
+        for (let i = 0; i < 160; i++) gate.succeeded('import', gate.epoch)
+        expect(
+            report.mock.calls.map(([{ reason }, policy]) => [
+                reason,
+                policy.backgroundIntervalMs,
+                policy.backgroundLimit,
+                policy.windowLimit,
+            ]),
+        ).toEqual([
+            ['rate-limit', 3000, 1, 112],
+            ['success', 1500, 1, 112],
+            ['success', 750, 1, 112],
+            ['success', 375, 1, 112],
+            ['success', 200, 1, 112],
+            ['success', 200, 2, 112],
+            ['success', 200, 3, 112],
+            ['success', 200, 4, 112],
+        ])
+        expect(gate.state.policyChange).toEqual({ reason: 'success', at: Date.now() })
+    })
+
     it('admits only one background retry after a full pool receives a rate-limit burst', async () => {
         const epoch = gate.state.epoch
         const first = Promise.all(Array.from({ length: 4 }, () => gate.acquire('import', signal())))

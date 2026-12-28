@@ -42,6 +42,81 @@ describe('BandcampHttpClient', () => {
         expect(fetchMock).toHaveBeenCalledTimes(3)
     })
 
+    it.each([true, false])('paces a routine post-idle import with diagnostics reads %s', async inspect => {
+        fetchMock.mockImplementation(async () => new Response(null, { status: 429 }))
+        const burst = await Promise.allSettled(Array.from({ length: 5 }, (_, i) => client.get(secondUrl + i)))
+        expect(burst.every(r => r.status === 'rejected')).toBe(true)
+        await jest.advanceTimersByTimeAsync(7200000)
+        expect(fetchMock).toHaveBeenCalledTimes(5)
+        const t = Date.now()
+        const starts: number[] = []
+        fetchMock.mockImplementation(async () => {
+            starts.push(Date.now() - t)
+            return new Response('OK')
+        })
+        const signal = new AbortController().signal
+        const pass = Promise.all(
+            Array.from({ length: 20 }, (_, i) => client.get(firstUrl + i, { purpose: 'import', signal })),
+        )
+        for (let i = 0; i < 57; i++) {
+            if (inspect) expect((await client.diagnostics(null)).gate.policyChange?.reason).toBe('rate-limit')
+            await jest.advanceTimersByTimeAsync(1000)
+        }
+        await pass
+        expect(starts).toEqual(Array.from({ length: 20 }, (_, i) => 3000 * i))
+        const view = await client.diagnostics(null)
+        expect(view.gate).toMatchObject({
+            epoch: 1,
+            windowLimit: 112,
+            backgroundLimit: 1,
+            policyChange: { reason: 'success' },
+            backgroundIntervalMs: 1500,
+        })
+        expect(view.data?.history).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({ purpose: 'feed', rateLimited: 5, cooldowns: 1 }),
+                expect.objectContaining({ purpose: 'import', starts: 20, retries: 0, rateLimited: 0 }),
+            ]),
+        )
+    })
+
+    it('retains the backoff on a slow repeat rejection without admitting a second lookup', async () => {
+        fetchMock.mockResolvedValueOnce(new Response(null, { status: 429 }))
+        await expect(client.get(firstUrl)).rejects.toBeInstanceOf(BandcampApiRateLimitedException)
+        await jest.advanceTimersByTimeAsync(7200000)
+        fetchMock.mockImplementationOnce(
+            () =>
+                new Promise(resolve =>
+                    setTimeout(
+                        () => resolve(new Response(null, { status: 429, headers: { 'Retry-After': '90' } })),
+                        1000,
+                    ),
+                ),
+        )
+        const controller = new AbortController()
+        const pending = Promise.allSettled(
+            [firstUrl, secondUrl].map(url =>
+                client.get(url, { signal: controller.signal, purpose: 'import' }),
+            ),
+        )
+        await jest.advanceTimersByTimeAsync(1000)
+        const view = await client.diagnostics(null)
+        expect(view.gate).toMatchObject({
+            epoch: 2,
+            backgroundLimit: 1,
+            backgroundIntervalMs: 6000,
+            backoffMs: 60000,
+            cooldownUntil: Date.now() + 90000,
+            windowLimit: 112,
+            policyChange: { reason: 'rate-limit' },
+        })
+        await jest.advanceTimersByTimeAsync(89999)
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        controller.abort()
+        expect((await pending).every(row => row.status === 'rejected')).toBe(true)
+        expect((await client.diagnostics(null)).gate.queued).toBe(0)
+    })
+
     it('keeps real feed fetches immediate when a long import fills the five-minute window', async () => {
         const imports = Array.from({ length: 150 }, (_, index) =>
             client.get(`${firstUrl}-${index}`, { purpose: 'import' }),
@@ -101,6 +176,7 @@ describe('BandcampHttpClient', () => {
         ['seconds', '4', 32_000],
         ['HTTP date', 'Thu, 22 Oct 2026 10:00:04 GMT', 32_000],
         ['longer server pause', '90', 92_000],
+        ['30 days, beyond a single timer', '2592000', 2_592_002_000],
         ['absent header', null, 32_000],
         ['malformed header', 'later', 32_000],
         ['negative seconds', '-1', 32_000],

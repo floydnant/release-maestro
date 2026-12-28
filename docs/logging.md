@@ -56,6 +56,18 @@ A revision avoids retransmitting unchanged history. The observer never loads a r
 The main process batches changes to `bandcamp.jsonl` for ten seconds and flushes on shutdown.
 The [local reader guide](./diagnostics/README.md) defines counts, intervals and retention.
 
+A full export and the next small import share one request gate. The gate restores
+capacity after successful background responses. It keeps the reduced rolling allowance
+and respects the entire server cooldown, even when it exceeds a single timer.
+
+In fake-clock replays, shortening spacing after idle time or skipping admissions for
+cached pages could trigger extra rejections. An empty feed automatically loads new
+releases when the import completes. Even finishing only the cached lookups early can
+move that load inside a previous burst. The gate therefore preserves the pacing of
+queued lookups. The replay limits are synthetic. Neither the observer nor stored history
+participates in admission.
+See [pacing changes](./diagnostics/README.md#interpret-pacing-changes) for the recorded reasons.
+
 ## Prepare a support report
 
 Select Reports in Diagnostics, or Create report on an import. Main reads the two bounded files,

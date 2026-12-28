@@ -89,7 +89,10 @@ export class BandcampHttpClient {
         private readonly gate = new BandcampRequestGate(),
         readonly journal = new BandcampRequestJournal(),
     ) {
-        this.gate.observe(() => this.journal.policy(this.gate))
+        this.gate.observe(
+            () => this.journal.policy(this.gate),
+            ({ reason }, policy) => log.info('bandcamp.policy.changed', { reason, ...policy }),
+        )
     }
 
     diagnostics(previous: number | null) {

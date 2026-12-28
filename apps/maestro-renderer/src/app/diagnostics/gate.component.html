@@ -113,6 +113,22 @@
     </section>
 </div>
 <footer class="grid gap-2 border-t border-border-subtle pt-4 type-body-sm text-content-secondary">
+    @if (gate.policyChange; as change) {
+        <p class="flex flex-wrap items-center gap-x-3">
+            <span
+                class="type-label-md"
+                [class.text-content-warning]="change.reason === 'rate-limit'"
+                [class.text-content-success]="change.reason === 'success'"
+            >
+                {{
+                    change.reason === 'success'
+                        ? 'Recovery after successful requests'
+                        : 'Slowed after HTTP 429'
+                }}
+            </span>
+            <time>{{ change.at | date: 'MMM d, HH:mm:ss' }}</time>
+        </p>
+    }
     <p>
         The app reserves capacity for the feed. Several limits can apply at once. Bandcamp’s quota is unknown.
     </p>

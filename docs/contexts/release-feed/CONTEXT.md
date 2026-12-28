@@ -152,7 +152,8 @@ A time without Bandcamp requests after Bandcamp rejects excessive requests. Impo
 and link previews share one app-wide cooldown, so none can bypass it. An import waits it out and
 continues; cancellation remains available. The feed reports unavailable data while retaining the
 release link and purchase attribution, and visible releases retry after the cooldown in their place.
-After a rate limit, background work slows down for the rest of the app session. A longer cooldown
+Successful background responses restore spacing and then concurrency. The reduced five-minute
+allowance lasts for the session. Quiet time alone does not reset pacing. A longer cooldown
 requested by the server always takes precedence.
 
 **Link preview**:

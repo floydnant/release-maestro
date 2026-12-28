@@ -340,6 +340,7 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
                         serverUntil: now + 10000,
                         backoffMs: 30000,
                         foregroundLeases: 0,
+                        policyChange: { reason: 'rate-limit', at: now },
                         backgroundIntervalMs: 3000,
                         backgroundLimit: 1,
                         activeForeground: 0,
@@ -494,6 +495,7 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await page.getByRole('button', { name: 'Retry' }).press('Enter')
     await expect(page.getByRole('button', { name: 'Gate' })).toBeFocused()
     await expect(page.getByText('2 local admissions')).toBeVisible()
+    await expect(page.getByText(/Slowed after HTTP 429/)).toBeVisible()
     await page.getByRole('button', { name: 'Traffic' }).click()
     const latest = page.getByRole('button', { name: /2 starts · 1 HTTP 429 response/ })
     await page.getByRole('button', { name: '24 hours' }).press('Tab')

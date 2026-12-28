@@ -1,5 +1,7 @@
 import type { GateView, TrafficPurpose } from '@release-maestro/core'
 export type BandcampRequestPurpose = TrafficPurpose
+type Change = NonNullable<GateView['policyChange']>
+type Policy = Pick<GateView, 'backgroundIntervalMs' | 'backgroundLimit' | 'windowLimit'>
 
 // bandcamp-fetch 3.2.1 uses 200ms between operation starts and five concurrent operations.
 // Keep one fewer background slot; feed requests retain separate capacity instead of waiting on bodies.
@@ -65,7 +67,19 @@ export class BandcampRequestGate {
     private serverUntil = 0
     private backoffMs = 0
     private observer?: () => void
-    observe(listener: () => void) {
+    private policyChange?: Change
+    private report?: (change: Change, policy: Policy) => void
+
+    private changed(reason: Change['reason']) {
+        this.policyChange = { reason, at: Date.now() }
+        this.report?.(this.policyChange, {
+            backgroundIntervalMs: this.backgroundInterval,
+            backgroundLimit: this.backgroundLimit,
+            windowLimit: this.windowLimit,
+        })
+    }
+    observe(listener: () => void, report?: (change: Change, policy: Policy) => void) {
+        this.report = report
         this.observer = listener
     }
     get epoch() {
@@ -87,6 +101,7 @@ export class BandcampRequestGate {
             quietUntil: this.quietUntil,
             cooldownUntil: this.cooldown,
             epoch: this.rateLimitEpoch,
+            policyChange: this.policyChange,
             backgroundIntervalMs: this.backgroundInterval,
             backgroundLimit: this.backgroundLimit,
             foregroundLeases: this.foregroundLeases,
@@ -153,6 +168,7 @@ export class BandcampRequestGate {
             this.backoffMs = backoff
             // Retry-After is a minimum wait, not a guarantee that the next attempt will succeed.
             this.cooldown = Math.max(this.cooldown, now + Math.max(retryAfterMs ?? 0, backoff))
+            this.changed('rate-limit')
         } else if (retryAfterMs !== null) {
             // One rejected burst has one recovery deadline; only a longer server wait extends it.
             this.cooldown = Math.max(this.cooldown, now + retryAfterMs)
@@ -165,12 +181,14 @@ export class BandcampRequestGate {
     succeeded(purpose: BandcampRequestPurpose, requestEpoch: number): void {
         if (this.rateLimitEpoch !== requestEpoch) return
         this.consecutiveRateLimits = 0
-        if (purpose !== 'feed' && ++this.cleanBackgroundResponses >= 20) {
-            if (this.backgroundInterval > MIN_BACKGROUND_INTERVAL_MS)
-                this.backgroundInterval = Math.max(MIN_BACKGROUND_INTERVAL_MS, this.backgroundInterval / 2)
-            else this.backgroundLimit = Math.min(MAX_BACKGROUND_REQUESTS, this.backgroundLimit + 1)
-            this.cleanBackgroundResponses = 0
-        }
+        if (purpose === 'feed') return
+        if (++this.cleanBackgroundResponses < 20) return
+        this.cleanBackgroundResponses = 0
+        if (this.backgroundInterval > MIN_BACKGROUND_INTERVAL_MS)
+            this.backgroundInterval = Math.max(MIN_BACKGROUND_INTERVAL_MS, this.backgroundInterval / 2)
+        else if (this.backgroundLimit < MAX_BACKGROUND_REQUESTS) this.backgroundLimit++
+        else return
+        this.changed('success')
     }
 
     private once(action: () => void): () => void {
@@ -248,7 +266,9 @@ export class BandcampRequestGate {
             if (!next) return
             const readyAt = this.backgroundReadyAt()
             if (readyAt > now) {
-                this.wakeup = setTimeout(() => this.pump(), readyAt - now)
+                // Node turns an overflowing timer into a 1 ms wait. Keep the actual deadline
+                // and recheck it after each bounded sleep, including late Retry-After extensions.
+                this.wakeup = setTimeout(() => this.pump(), Math.min(2_147_483_647, readyAt - now))
                 return
             }
             this.activeBackground++

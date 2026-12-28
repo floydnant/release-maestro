@@ -543,6 +543,20 @@ describe(FeedComponent.name, () => {
                 jest.useRealTimers()
             })
 
+            it('keeps the automatic retry for a deadline more than one timer away', async () => {
+                const delay = 30 * 24 * 60 * 60 * 1000
+                const release = createRelease('cooling', [])
+                feedService.loadFeed.mockResolvedValueOnce([
+                    failedToLoad(release, { message: rateLimited.userFacingMessage, retryAt: now + delay }),
+                ])
+                feedService.reloadFeedItems.mockResolvedValueOnce([release])
+                await renderFeed()
+                await jest.advanceTimersByTimeAsync(delay - 1)
+                expect(feedService.reloadFeedItems).not.toHaveBeenCalled()
+                await jest.advanceTimersByTimeAsync(1)
+                expect(feedService.reloadFeedItems.mock.calls).toEqual([[['cooling']]])
+            })
+
             it('reloads the current release and the next five once, when the rate limit lifts', async () => {
                 const coolingDown = (id: string) =>
                     failedToLoad(createRelease(id, []), { message: rateLimited.userFacingMessage, retryAt })
