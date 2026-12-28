@@ -1,13 +1,14 @@
 @let snapshot = state().snapshot;
 <main class="diagnostics-overview | mx-auto grid max-w-6xl gap-6 p-6">
     <section>
-        <h2 class="mb-3 type-section-title">Active now</h2>
+        <h2 tabindex="-1" class="mb-3 type-section-title">Active now</h2>
         @for (work of snapshot?.active; track work.operation) {
             <button
                 hlmBtn
                 variant="navigation"
                 size="none"
                 class="flex w-full flex-wrap gap-3 rounded-lg bg-background-surface p-4"
+                [attr.data-active-operation]="work.operation"
                 (click)="inspect.emit({ operation: work.operation, session: snapshot?.sessionId ?? '' })"
             >
                 <strong>{{ work.label }}</strong>{{ work.phase }}
@@ -45,13 +46,14 @@
         }
     </section>
     <section>
-        <h2 class="mb-2 type-section-title">Recent outcomes</h2>
+        <h2 tabindex="-1" class="mb-2 type-section-title">Recent outcomes</h2>
         @for (row of outcomes(); track row) {
             <button
                 hlmBtn
                 variant="navigation"
                 size="none"
                 class="flex w-full flex-wrap gap-3 border-b border-border-subtle py-3 text-left"
+                [attr.data-completed-operation]="key(row)"
                 (click)="select(row)"
             >
                 {{ outcome(row) }}

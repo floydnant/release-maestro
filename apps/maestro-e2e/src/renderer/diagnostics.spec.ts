@@ -96,6 +96,10 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
     page,
 }) => {
     await page.addInitScript(() => {
+        let active = true
+        Reflect.set(window, 'stopScan', () => {
+            active = false
+        })
         let finished = false
         Reflect.set(window, 'finish', () => {
             finished = true
@@ -110,7 +114,9 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
                 return {
                     sessionId: 'session',
                     pinned: false,
-                    active: [],
+                    active: active
+                        ? [{ operation: 'scan 1', phase: 'Scanning', label: 'Library scan', startedAt: 1 }]
+                        : [],
                     more: false,
                     gap: false,
                     dropped: 0,
@@ -139,8 +145,12 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
         Reflect.set(window, 'diagnostics', diagnostics)
     })
     await page.goto('/')
+    await page.getByRole('button', { name: /Library scan/ }).focus()
+    await page.evaluate(() => Reflect.get(window, 'stopScan')())
+    await expect(page.getByRole('heading', { name: 'Active now' })).toBeFocused()
     const warning = page.getByRole('button', { name: /renderer.console/ })
     await warning.focus()
+    await warning.dispatchEvent('focusout', { bubbles: true, relatedTarget: null })
     await page.evaluate(() => Reflect.get(window, 'finish')())
     await expect(page.getByText(/Library scan · completed/)).toBeVisible()
     await warning.press('Tab')

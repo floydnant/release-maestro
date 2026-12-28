@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, input, output, signal, effect } from '@angular/core'
 import { DatePipe } from '@angular/common'
 import { HlmButton } from '@spartan-ng/helm/button'
 import type { DiagnosticRecord } from '@release-maestro/core'
@@ -49,13 +49,14 @@ export class OverviewComponent {
     private readonly held = signal<ReturnType<typeof groupProblems> | null>(null)
     readonly rows = computed(() => this.state().rows)
     holdProblems() {
-        if (!this.held()) this.held.set(this.problems())
+        this.held.set(this.problems())
     }
     leaveProblems(event: FocusEvent) {
         if (
             event.currentTarget instanceof HTMLElement &&
-            event.relatedTarget instanceof Node &&
-            event.currentTarget.contains(event.relatedTarget)
+            (event.relatedTarget instanceof Node
+                ? event.currentTarget.contains(event.relatedTarget)
+                : event.currentTarget.contains(document.activeElement))
         )
             return
         this.held.set(null)
@@ -78,6 +79,23 @@ export class OverviewComponent {
         const stable = held.map(g => byKey.get(g.key) ?? g)
         return [...stable, ...latest.filter(g => !held.some(h => h.key === g.key))].slice(0, 10)
     })
+    constructor() {
+        effect(() => {
+            const active = this.state().snapshot?.active
+            const outcomes = this.outcomes()
+            const focused = document.activeElement
+            if (!(focused instanceof HTMLElement)) return
+            const { activeOperation, completedOperation } = focused.dataset
+            if (
+                (activeOperation && !active?.some(item => item.operation === activeOperation)) ||
+                (completedOperation && !outcomes.some(item => this.key(item) === completedOperation))
+            )
+                focused.closest('section')?.querySelector('h2')?.focus()
+        })
+    }
+    key(row: DiagnosticRecord) {
+        return row.sessionId + ':' + row.seq
+    }
     readonly outcome = outcome
     select(row: DiagnosticRecord) {
         const id = operation(row)
