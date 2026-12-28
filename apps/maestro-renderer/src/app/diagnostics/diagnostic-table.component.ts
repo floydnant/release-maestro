@@ -77,8 +77,27 @@ export class DiagnosticTableComponent {
         operation: this.scope().operation,
         Session: this.scope().session,
     }))
-    readonly choices = computed(() => {
+    readonly arrivals = input.required<number>()
+    readonly paused = signal<{ rows: DiagnosticRecord[]; arrivals: number } | null>(null)
+    // Freeze only the live edge. Late backfill stays searchable beneath it.
+    // Once that edge expires, keep the inspected rows until Resume.
+    readonly boundary = computed(() => {
+        const paused = this.paused()
+        if (!paused) return 0
+        const first = paused.rows[0]
+        if (!first) return Math.min(this.entries().length, this.arrivals() - paused.arrivals)
+        const at = this.entries().indexOf(first)
+        return at < 0 ? this.entries().length : at
+    })
+    readonly searchable = computed(() => {
+        const paused = this.paused()
         const entries = this.entries()
+        if (!paused) return entries
+        const after = entries.slice(this.boundary())
+        return after.length < paused.rows.length ? paused.rows : after
+    })
+    readonly choices = computed(() => {
+        const entries = this.searchable()
         return {
             Level: ['error', 'warn', 'info', 'debug'],
             Process: ['main', 'renderer', 'worker'],
@@ -88,22 +107,22 @@ export class DiagnosticTableComponent {
     })
     readonly search = viewChild.required<ElementRef<HTMLInputElement>>('search')
     readonly viewport = viewChild.required<ElementRef<HTMLElement>>('viewport')
-    readonly paused = signal<DiagnosticRecord[] | null>(null)
     readonly selected = signal<DiagnosticRecord | null>(null)
     readonly offset = signal(0)
     readonly visible = computed(() => {
         const filter = this.filter()
-        return (this.paused() ?? this.entries()).filter(row => matches(row, filter))
+        return this.searchable().filter(row => matches(row, filter))
     })
     readonly incoming = computed(() => {
         const paused = this.paused()
         if (!paused) return 0
-        const first = paused[0]
         const filter = this.filter()
         let count = 0
-        for (const row of this.entries()) {
-            if (row === first) break
-            if (matches(row, filter)) count++
+        const entries = this.entries()
+        const boundary = this.boundary()
+        for (let i = 0; i < boundary; i++) {
+            const row = entries[i]
+            if (row && matches(row, filter)) count++
         }
         return count
     })
@@ -127,7 +146,7 @@ export class DiagnosticTableComponent {
         this.selected.set(null)
     }
     pause() {
-        if (!this.paused()) this.paused.set(this.entries())
+        if (!this.paused()) this.paused.set({ rows: this.entries(), arrivals: this.arrivals() })
     }
     resume() {
         this.paused.set(null)

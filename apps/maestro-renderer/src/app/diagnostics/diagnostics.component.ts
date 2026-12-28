@@ -5,6 +5,8 @@ import {
     computed,
     signal,
     viewChild,
+    ElementRef,
+    effect,
     afterNextRender,
     inject,
     Injector,
@@ -43,6 +45,15 @@ function lastSection(): Section {
 })
 export class DiagnosticsComponent {
     private readonly injector = inject(Injector)
+    private readonly navigation = viewChild.required<ElementRef<HTMLElement>>('navigation')
+    private readonly retryButton = viewChild<ElementRef<HTMLButtonElement>>('retryButton')
+    constructor() {
+        effect(() => {
+            const retry = this.retryButton()?.nativeElement
+            if (!this.state().unavailable && retry && retry === document.activeElement)
+                this.navigation().nativeElement.querySelector<HTMLElement>('[aria-current]')?.focus()
+        })
+    }
     readonly sections = sections
     readonly section = signal(lastSection())
     readonly retry = new Subject<void>()

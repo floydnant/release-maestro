@@ -277,7 +277,9 @@ export class DiagnosticFiles {
         const last = bytes.lastIndexOf(10) + 1
         const partial = last < bytes.length && !cursor && (this.active || revision !== this.revision)
         const { records, gap } = parsePage(bytes.subarray(first, last))
-        const olderEnd = start + first
+        // Even if the oldest delimiter is the only byte ending a damaged
+        // overlong line, continue walking backwards to its valid neighbours.
+        const olderEnd = start + (first === bytes.length ? 0 : first)
         const before =
             olderEnd && olderEnd < end
                 ? { generation, end: olderEnd }
@@ -306,7 +308,7 @@ export class DiagnosticFiles {
     private async newer(cursor: LogCursor, current: number, revision: number): Promise<LogPage> {
         let { generation, offset } = cursor
         if (generation < current - 1 || generation > current)
-            return { ...(await this.older(null, current, revision)), gap: true }
+            return { ...(await this.older(null, current, revision)), reset: true, gap: true }
         const path = generation === current ? this.current : this.backup
         const size = await inspect(path)
         const truncated = offset > size

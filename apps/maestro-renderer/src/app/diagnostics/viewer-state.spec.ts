@@ -46,6 +46,18 @@ describe('Diagnostics viewer', () => {
         expect(live?.rows.map(r => r.sessionId)).toEqual(['b', 'a'])
         expect(live?.gap).toBe(true)
     })
+    it('replaces expired generations before appending older pages', async () => {
+        const read = jest
+            .fn()
+            .mockResolvedValueOnce(page)
+            .mockResolvedValueOnce({ ...page, reset: true, gap: true, records: [{ ...entry, seq: 100 }] })
+            .mockResolvedValueOnce({ ...page, older: true, records: [{ ...entry, seq: 99 }] })
+        const states = await firstValueFrom(
+            followViewer(fromPartial<ViewerApi>({ read })).pipe(take(3), toArray()),
+        )
+        expect(states[2]?.rows.map(row => row.seq)).toEqual([100, 99])
+        expect(states[2]?.gap).toBe(true)
+    })
     it('can retry from the beginning after a read failure and distinguishes an empty log', async () => {
         const read = jest
             .fn()

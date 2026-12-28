@@ -16,7 +16,7 @@ for (const [width, height] of [
                 const diagnostics: ViewerApi = {
                     read: async (cursor): Promise<ViewerSnapshot> => {
                         if (mode === 'error') throw new Error('Unavailable')
-                        const n = mode === 'empty' ? 0 : mode === 'burst' ? 202 : 201
+                        const n = mode === 'empty' ? 0 : mode === 'older' ? 203 : mode === 'burst' ? 202 : 201
                         const start = cursor?.offset ?? 0
                         return {
                             sessionId: 'session',
@@ -24,6 +24,7 @@ for (const [width, height] of [
                             active: [],
                             more: false,
                             gap: mode === 'burst',
+                            older: mode === 'older',
                             dropped: 0,
                             cursor: { generation: 0, offset: n, revision: n },
                             records: Array.from({ length: Math.max(0, n - start) }, (_, i) => ({
@@ -70,12 +71,17 @@ for (const [width, height] of [
             await expect(retry).toBeVisible()
             await expect(details).toContainText('app.event.201')
             await mode('burst')
-            await retry.click()
+            await retry.focus()
+            await page.keyboard.press('Enter')
+            await expect(page.getByRole('button', { name: 'Logs' })).toBeFocused()
             await expect(page.getByRole('button', { name: 'Resume · 1 new' })).toBeVisible()
             await expect(page.getByText(/Some events expired/)).toBeVisible()
             await expect(details).toContainText('app.event.201')
             await expect(details).toBeInViewport()
-            await page.getByRole('button', { name: /Resume/ }).click()
+            await mode('older')
+            await page.getByRole('searchbox').fill('app.event.203')
+            await expect(page.getByRole('button', { name: 'app.event.203', exact: true })).toBeVisible()
+            await page.getByRole('button', { name: 'Resume · 0 new' }).click()
             await page.getByRole('searchbox').fill('app.event.100')
             await expect(page.getByRole('button', { name: 'app.event.100', exact: true })).toBeInViewport()
         },

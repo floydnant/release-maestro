@@ -12,6 +12,7 @@ export type LogCursor = z.infer<typeof cursor>
 export interface LogPage {
     cursor: LogCursor
     records: DiagnosticRecord[]
+    reset?: boolean
     older?: boolean
     more: boolean
     gap: boolean

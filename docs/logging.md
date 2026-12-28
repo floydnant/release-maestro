@@ -38,6 +38,6 @@ newest row, inspecting an event or choosing Pause holds the current view. Resume
 
 Diagnostics has a separate preload and root component. Only the main window receives mail progress
 and artwork. macOS keeps Diagnostics open when the main window closes. Other platforms close both.
-The viewer pulls one page at a time, following the same file position across rotation. It checks
+The viewer reads the newest page first. It tracks live appends and older history separately across rotation, prioritizing live delivery. It checks
 for changes every 250 ms when caught up. Closing the window stops delivery. No reader timer runs
 in main. A gap means some events could not be retained, saved or read.

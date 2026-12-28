@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core'
 import { DatePipe } from '@angular/common'
 import { HlmButton } from '@spartan-ng/helm/button'
 import type { DiagnosticRecord } from '@release-maestro/core'
@@ -46,7 +46,8 @@ export function groupProblems(rows: DiagnosticRecord[]) {
 export class OverviewComponent {
     readonly state = input.required<ViewerState>()
     readonly inspect = output<{ operation: string; session: string; query?: string }>()
-    readonly rows = computed(() => this.state().rows)
+    readonly held = signal<DiagnosticRecord[] | null>(null)
+    readonly rows = computed(() => this.held() ?? this.state().rows)
     readonly outcomes = computed(() =>
         this.rows()
             .filter(

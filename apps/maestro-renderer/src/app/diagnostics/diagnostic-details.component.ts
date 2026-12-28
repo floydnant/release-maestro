@@ -14,13 +14,14 @@ export class DiagnosticDetailsComponent {
     readonly copyStatus = linkedSignal({ source: this.entry, computation: () => '' as string })
 
     async copy(): Promise<void> {
+        const entry = this.entry()
         this.copyStatus.set('')
         try {
             if (!window.diagnostics) throw new Error('Diagnostics unavailable')
-            await window.diagnostics.copyEvent(this.entry())
-            this.copyStatus.set('Copied')
+            await window.diagnostics.copyEvent(entry)
+            if (entry === this.entry()) this.copyStatus.set('Copied')
         } catch {
-            this.copyStatus.set('Could not copy. Select the text instead.')
+            if (entry === this.entry()) this.copyStatus.set('Could not copy. Select the text instead.')
         }
     }
 }

@@ -170,7 +170,7 @@ describe('diagnostic files', () => {
         }
         expect(records.map(r => r.seq)).toEqual([2])
         await rotate(3)
-        expect(await files.read(first.cursor)).toMatchObject({ gap: true })
+        expect(await files.read(first.cursor)).toMatchObject({ gap: true, reset: true })
     })
     it('serves a current tail before backfill and interleaves live appends without gaps', async () => {
         const history = Array.from({ length: 1800 }, (_, i) => JSON.stringify(event(i + 1)) + '\n')
@@ -191,6 +191,44 @@ describe('diagnostic files', () => {
             ids.unshift(...page.records.map(row => row.seq))
         }
         expect(ids).toEqual(history.map((_, i) => i + 1))
+    })
+    it('recovers valid history before a damaged oversized line', async () => {
+        fs.writeFileSync(
+            current,
+            [JSON.stringify(event(1)), 'x'.repeat(100 * 1024), JSON.stringify(event(2)), ''].join('\n'),
+        )
+        files = start()
+        let page = await files.read(null)
+        const rows = [...page.records]
+        let gap = page.gap
+        while (page.more) {
+            page = await files.read(page.cursor)
+            rows.unshift(...page.records)
+            gap ||= page.gap
+        }
+        expect(rows.map(r => r.seq)).toEqual([1, 2])
+        expect(gap).toBe(true)
+    })
+    it('keeps the active log readable after a concurrent rename fails', async () => {
+        fs.writeFileSync(current, ' '.repeat(5 * 1024 * 1024) + '\n' + JSON.stringify(event(1)) + '\n')
+        files = start()
+        await files.read(null)
+        const { deferred } = await import('../../test/fixtures/deferred.fixture')
+        const started = deferred()
+        const finish = deferred()
+        jest.spyOn(fs.promises, 'rename').mockImplementationOnce(async () => {
+            started.resolve()
+            await finish.promise
+            throw new Error('Locked')
+        })
+        files.enqueue(event(2))
+        const flush = files.flush()
+        await started.promise
+        const page = files.read(null)
+        await Promise.resolve()
+        finish.resolve()
+        await flush
+        expect((await page).records.map(row => row.seq)).toEqual([1])
     })
     it('recovers after a locked destination without overwriting the old backup', async () => {
         fs.mkdirSync(backup)

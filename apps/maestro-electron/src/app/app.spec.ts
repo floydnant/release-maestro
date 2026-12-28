@@ -1,3 +1,6 @@
+const mockGet = jest.fn()
+jest.mock('./di', () => ({ diContainer: { get: mockGet } }))
+jest.mock('./services/feed/email-import.service', () => ({ EmailImportService: class EmailImportService {} }))
 const openExternal = jest.fn().mockResolvedValue(undefined)
 const setWindowOpenHandler = jest.fn()
 const onWebContents = jest.fn()
@@ -96,9 +99,8 @@ it('only checks for a due import on external activation with the main window foc
     const { EventEmitter } = await import('node:events')
     const { fromPartial } = await import('@total-typescript/shoehorn')
     const events = new EventEmitter()
-    const original = App['resumeImports']
-    const resume = jest.fn(async () => undefined)
-    App['resumeImports'] = resume
+    const resume = jest.fn()
+    mockGet.mockResolvedValue({ start: resume })
     const isFocused = jest.fn(() => false)
     try {
         App.main(fromPartial(events), fromPartial({}))
@@ -113,8 +115,14 @@ it('only checks for a due import on external activation with the main window foc
         events.emit('did-become-active')
         await new Promise(resolve => setImmediate(resolve))
         expect(resume).toHaveBeenCalledTimes(1)
+        expect(resume).toHaveBeenCalledWith('auto')
+        expect(mockGet).toHaveBeenCalledTimes(1)
+        isFocused.mockReturnValueOnce(true).mockReturnValue(false)
+        events.emit('did-become-active')
+        await new Promise(resolve => setImmediate(resolve))
+        expect(mockGet).toHaveBeenCalledTimes(2)
+        expect(resume).toHaveBeenCalledTimes(1)
     } finally {
         App.mainWindow = null
-        App['resumeImports'] = original
     }
 })

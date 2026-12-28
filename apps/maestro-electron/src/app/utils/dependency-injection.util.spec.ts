@@ -26,10 +26,12 @@ describe('DiContainer', () => {
         await jest.advanceTimersByTimeAsync(0)
         expect(init).toHaveBeenCalledTimes(1)
         expect(received).not.toHaveBeenCalled()
+        expect(container.getReady(Resource)).toBeUndefined()
 
         ready.resolve()
         const instance = await first
         expect(await second).toBe(instance)
+        expect(await container.getReady(Resource)).toBe(instance)
         expect(await container.get(Resource)).toBe(instance)
         expect(useFactory).toHaveBeenCalledTimes(1)
     })

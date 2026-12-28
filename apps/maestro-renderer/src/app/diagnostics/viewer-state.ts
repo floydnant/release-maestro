@@ -29,11 +29,12 @@ export function operation(record: DiagnosticRecord) {
 export interface ViewerState {
     snapshot?: ViewerSnapshot
     rows: DiagnosticRecord[]
+    arrivals: number
     gap: boolean
     unavailable: boolean
 }
 
-export const empty: ViewerState = { rows: [], gap: false, unavailable: false }
+export const empty: ViewerState = { rows: [], arrivals: 0, gap: false, unavailable: false }
 const maxRecords = 65536
 function stream(api: ViewerApi, retry: Observable<void>) {
     const seen = new Set<string>()
@@ -51,6 +52,8 @@ function stream(api: ViewerApi, retry: Observable<void>) {
         }, 1),
         scan((state: ViewerState, snapshot): ViewerState => {
             if (!snapshot) return { ...state, unavailable: true }
+            if (snapshot.reset) seen.clear()
+            const previous = snapshot.reset ? [] : state.rows
             const next = snapshot.records.filter(record => {
                 const id = key(record)
                 if (seen.has(id)) return false
@@ -59,9 +62,9 @@ function stream(api: ViewerApi, retry: Observable<void>) {
             })
             const rows = next.length
                 ? snapshot.older
-                    ? [...state.rows, ...next.reverse()]
-                    : [...next.reverse(), ...state.rows]
-                : state.rows
+                    ? [...previous, ...next.reverse()]
+                    : [...next.reverse(), ...previous]
+                : previous
             let gap =
                 state.gap ||
                 snapshot.gap ||
@@ -71,7 +74,8 @@ function stream(api: ViewerApi, retry: Observable<void>) {
                 gap = true
                 for (const expired of rows.splice(maxRecords)) seen.delete(key(expired))
             }
-            return { snapshot, rows, gap, unavailable: !!snapshot.logsUnavailable }
+            const arrivals = state.arrivals + (snapshot.older ? 0 : next.length)
+            return { snapshot, rows, gap, arrivals, unavailable: !!snapshot.logsUnavailable }
         }, empty),
     )
 }
