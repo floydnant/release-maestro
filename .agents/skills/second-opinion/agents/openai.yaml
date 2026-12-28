@@ -1,5 +1,5 @@
 interface:
     display_name: 'Second Opinion'
-    short_description: "Ask another vendor's agent for a blind-spot check"
+    short_description: 'Challenge a design, diagnosis, or fix with another vendor'
 policy:
     allow_implicit_invocation: true
