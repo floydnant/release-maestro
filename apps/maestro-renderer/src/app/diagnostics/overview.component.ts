@@ -95,6 +95,7 @@ export class OverviewComponent {
             if (!(focused instanceof HTMLElement)) return
             const { activeOperation, completedOperation } = focused.dataset
             if (
+                (focused.hasAttribute('data-latest-problems') && !this.waiting().length) ||
                 (activeOperation && !active?.some(item => item.operation === activeOperation)) ||
                 (completedOperation && !outcomes.some(item => this.key(item) === completedOperation))
             )

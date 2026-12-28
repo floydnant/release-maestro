@@ -50,6 +50,7 @@
                 size="sm"
                 variant="secondary"
                 class="mt-2"
+                data-latest-problems
                 (click)="problemsTitle.focus(); refreshProblems()"
             >
                 Show latest problems · {{ waiting()[0]?.row?.event }}

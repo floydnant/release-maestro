@@ -114,7 +114,7 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
                     'feed.retry',
                     'renderer.console',
                     ...(finished ? ['feed.retry', 'library.scan.finished'] : []),
-                    ...Array.from({ length: burst }, (_, i) => 'problem.' + i),
+                    ...Array.from({ length: burst }, (_, i) => 'problem.' + (i < 11 ? i : i - 11)),
                 ]
                 return {
                     sessionId: 'session',
@@ -178,6 +178,11 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
     const latest = page.getByRole('button', { name: /Show latest problems · problem[.]10/ })
     await expect(latest).toBeVisible()
     await expect(last).toBeFocused()
+    await latest.focus()
+    // All ten held groups recur. The new group drops out again before the reader clicks.
+    await page.evaluate(() => Reflect.get(window, 'burst')(21))
+    await expect(page.getByRole('heading', { name: 'Recent problems' })).toBeFocused()
+    await page.evaluate(() => Reflect.get(window, 'burst')(22))
     await latest.click()
     await expect(page.getByRole('button', { name: /warn.*problem[.]10/ })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Recent problems' })).toBeFocused()
