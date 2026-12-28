@@ -26,7 +26,7 @@ import {
 import { HlmButton } from '@spartan-ng/helm/button'
 import { HlmInput } from '@spartan-ng/helm/input'
 import {
-    catchError,
+    NEVER,
     expand,
     filter,
     map,
@@ -66,7 +66,7 @@ export function mergeTraffic(last: BandcampView, current: BandcampView): Bandcam
 type Target = { id: string } | null
 function observe(api: ViewerApi, targets: Observable<Target>) {
     const read = async (requested: Target, revision: number | null) => ({
-        page: await api.traffic(revision),
+        page: await api.traffic(revision).catch(() => null),
         requested,
     })
     // Start after Angular binds the initial target. A new navigation wakes the
@@ -78,15 +78,16 @@ function observe(api: ViewerApi, targets: Observable<Target>) {
             ({ page, requested }) =>
                 race(
                     targets.pipe(filter(target => target !== requested)),
-                    timer(1000).pipe(map(() => requested)),
+                    page ? timer(1000).pipe(map(() => requested)) : NEVER,
                 ).pipe(
                     take(1),
-                    switchMap(next => read(next, page.revision)),
+                    switchMap(next => read(next, page?.revision ?? null)),
                 ),
             1,
         ),
-        scan((last, current) => ({ ...current, page: mergeTraffic(last.page, current.page) })),
-        catchError(() => of(null)),
+        scan((last, current) =>
+            last.page && current.page ? { ...current, page: mergeTraffic(last.page, current.page) } : current,
+        ),
     )
 }
 @Component({
@@ -119,7 +120,9 @@ export class BandcampComponent {
     readonly state = computed(() => {
         const response = this.response()
         if (!response) return response
-        return this.target() && response.requested !== this.target() ? undefined : response.page
+        return response.page && this.target() && response.requested !== this.target()
+            ? undefined
+            : response.page
     })
     more() {
         const first = this.limit()

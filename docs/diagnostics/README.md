@@ -41,7 +41,9 @@ Production omits debug records by default. Local files are never uploaded automa
 one record. Read it once per investigation, as updated snapshots replace earlier ones.
 The app prunes on load, read and write and keeps at most 6,000 records. Leave the empty
 `.bandcamp-owner.sqlite` lock file in place. If two launches share one profile, the second keeps
-its history in memory and shows a gap. Both can still log events. A crash can lose
+its history in memory and shows a gap. Both can still log events.
+After exit, a leftover `.bandcamp-pending-v1` means a save did not finish. The snapshot may be
+stale. Leave that file for the next launch to remove and flag the gap. A crash can lose
 recent changes. A running import may have only its start recorded. An interrupted import
 has no recorded outcome. The last 1,000 individual attempts and recent release decisions are
 available only in the running session. Older events may have rotated away.

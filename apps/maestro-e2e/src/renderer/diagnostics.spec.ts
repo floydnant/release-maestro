@@ -238,6 +238,11 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
         const now = Date.now()
         let first = true
         let single = false
+        Reflect.set(window, 'resumeTraffic', () => {
+            single = false
+            first = false
+            target = importId
+        })
         let target: string | undefined
         Reflect.set(window, 'inspectOnce', () => {
             single = true
@@ -465,5 +470,8 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await expect(page.getByRole('textbox', { name: 'Operation' })).toHaveValue('chain 1')
     await expect(page.getByRole('button', { name: 'bandcamp.http.rate-limited', exact: true })).toHaveCount(1)
     await page.evaluate(() => Reflect.get(window, 'inspectOnce')())
+    await expect(disclosure).toBeFocused()
+    await expect(page.getByText('Bandcamp history unavailable.', { exact: false })).toBeVisible()
+    await page.evaluate(() => Reflect.get(window, 'resumeTraffic')())
     await expect(disclosure).toBeFocused()
 })
