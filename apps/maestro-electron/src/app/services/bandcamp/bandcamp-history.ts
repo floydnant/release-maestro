@@ -5,8 +5,8 @@ import {
     type TrafficPurpose,
     type ImportSummary,
 } from '@release-maestro/core'
-import { readdir, mkdir, lstat, readFile, rename, writeFile, rm } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { mkdir, lstat, readFile, rename, writeFile, rm } from 'node:fs/promises'
+import Database from 'better-sqlite3'
 import { join } from 'node:path'
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { sessionId } from '../../logging/logger'
@@ -25,11 +25,11 @@ export class BandcampHistory {
     private records: BandcampRecord[] = []
     private readonly buckets = new Map<TrafficPurpose, TrafficInterval>()
     private timer?: ReturnType<typeof setTimeout>
-    private writing?: Promise<void>
+    private writing?: Promise<boolean>
     private dirty = false
     private readonly ready: Promise<void>
     private writable = true
-    private claim?: string
+    private lock?: Database.Database
     gap = false
     revision = 0
     // Between structural changes only the latest interval for a purpose can mutate.
@@ -39,49 +39,48 @@ export class BandcampHistory {
     }
     constructor(private readonly directory?: string) {
         this.ready = directory
-            ? this.restore(directory).catch(async () => {
+            ? this.restore(directory).catch(() => {
                   this.gap = true
                   this.writable = false
-                  await this.release()
+                  this.release()
               })
             : Promise.resolve()
     }
-    private async release() {
-        if (this.claim) await rm(this.claim, { force: true }).catch(() => undefined)
-        this.claim = undefined
+    private release() {
+        this.lock?.close()
+        this.lock = undefined
     }
     async close() {
-        await this.flush()
+        // Responses arriving during the final replacement can make it stale.
+        // Drain until clean, stopping on failure rather than retrying forever.
+        do {
+            if (!(await this.flush())) break
+        } while (this.writable && (this.dirty || this.writing))
         this.writable = false
         clearTimeout(this.timer)
         await this.writing
-        await this.release()
+        this.release()
     }
     private async restore(directory: string) {
-        // Publish a unique claim before looking for concurrent local launches.
-        // On contention prefer a visible gap to overwriting another session.
         await mkdir(directory, { recursive: true, mode: 0o700 })
-        const own = '.bandcamp-owner-' + process.pid + '-' + randomUUID()
-        const claim = join(directory, own)
-        await writeFile(claim, '', { flag: 'wx', mode: 0o600 })
-        this.claim = claim
-        for (const name of await readdir(directory)) {
-            if (name === own) continue
-            const match = /^\.bandcamp-owner-([1-9]\d*)-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.exec(
-                name,
-            )
-            if (!match) continue
-            try {
-                process.kill(Number(match[1]), 0)
-            } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
-                await rm(join(directory, name), { force: true })
-                continue
-            }
-            throw new Error('Another process owns Bandcamp history')
+        // Use SQLite only for its OS lock on a dedicated empty file. Never unlink
+        // it, commit or wait for a competing launch. A crash releases ownership.
+        const owner = join(directory, '.bandcamp-owner.sqlite')
+        const info = await lstat(owner).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error
+            return undefined
+        })
+        if (info && (!info.isFile() || info.nlink !== 1 || info.size !== 0))
+            throw new Error('Invalid owner file')
+        this.lock = new Database(owner, { timeout: 0 })
+        this.lock.pragma('journal_mode = MEMORY')
+        this.lock.exec('BEGIN IMMEDIATE')
+        try {
+            await rm(join(directory, pending))
+            this.gap = true
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
         }
-        // Only the owner can discard a partial replacement left after a crash.
-        await rm(join(directory, pending), { force: true })
         const path = join(directory, fileName)
         const stat = await lstat(path).catch((err: NodeJS.ErrnoException) => {
             if (err.code !== 'ENOENT') throw err
@@ -190,18 +189,20 @@ export class BandcampHistory {
         // Several callers can resume together after a slow write. Recheck
         // ownership after every await so quit also waits for a queued replacement.
         while (this.writing) await this.writing
-        if (!this.directory || !this.dirty || !this.writable) return
+        if (!this.directory || !this.dirty || !this.writable) return true
         this.dirty = false
         this.prune()
         this.writing = this.replace(this.directory)
+            .then(() => true)
             .catch(() => {
                 this.gap = true
                 this.dirty = true
+                return false
             })
             .finally(() => {
                 this.writing = undefined
             })
-        await this.writing
+        return this.writing
     }
     private async replace(directory: string) {
         const lines: string[] = []

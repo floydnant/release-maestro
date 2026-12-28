@@ -8,7 +8,7 @@ Read `main.old.log` first, then `main.log`. At about 5 MiB the active file repla
 backup. Events from simultaneous launches can interleave. Leave the empty
 `.main-log-rotation.sqlite` file in place. It coordinates rotation and repair of interrupted lines between launches.
 Read one JSON object per line. Ignore empty lines left by a fatal write. Skip damaged or unknown records and report gaps.
-A partial tail may still be in flight. If two launches share one profile, a competing launch keeps its own history in memory and shows a gap. A crash can lose buffered events. A missing completion
+A partial tail may still be in flight. A crash can lose buffered events. A missing completion
 alone cannot establish a crash. A `diagnostics.lost` event reports losses detected by the writer.
 
 Version 1 uses `v: 1`. The pair `sessionId` and `seq` identifies an event in receipt order.
@@ -39,7 +39,9 @@ Production omits debug records by default. Local files are never uploaded automa
 
 `bandcamp.jsonl` is a separate version 1 snapshot of up to 30 days of activity. Each line is
 one record. Read it once per investigation, as updated snapshots replace earlier ones.
-The app prunes on load, read and write and keeps at most 6,000 records. If two launches share one profile, a competing launch keeps its own history in memory and shows a gap. A crash can lose
+The app prunes on load, read and write and keeps at most 6,000 records. Leave the empty
+`.bandcamp-owner.sqlite` lock file in place. If two launches share one profile, the second keeps
+its history in memory and shows a gap. Both can still log events. A crash can lose
 recent changes. A running import may have only its start recorded. An interrupted import
 has no recorded outcome. The last 1,000 individual attempts and recent release decisions are
 available only in the running session. Older events may have rotated away.

@@ -185,7 +185,7 @@
                     }
                 </section>
                 @if (imports().length > limit()) {
-                    <button hlmBtn variant="outline" (click)="limit.set(limit() + 30)">More imports</button>
+                    <button hlmBtn variant="outline" (click)="more()">More imports</button>
                 }
             }
             @case ('Requests') {
@@ -209,6 +209,7 @@
                     @for (r of requests().slice(0, limit()); track r.id) {
                         <article
                             [attr.data-attempt]="r.id"
+                            tabindex="-1"
                             class="grid gap-2 border-b border-border-subtle py-3"
                         >
                             <div class="flex flex-wrap items-center gap-3 type-body-sm">
@@ -250,9 +251,13 @@
                                         Import {{ r.importId.slice(0, 8) }}
                                     </button>
                                 }
-                                <button hlmBtn variant="ghost" size="sm" (click)="related(r)">
-                                    Related logs
-                                </button>
+                                @if (r.status === 429 || r.itemId || r.importId) {
+                                    <button hlmBtn variant="ghost" size="sm" (click)="related(r)">
+                                        Related logs
+                                    </button>
+                                } @else {
+                                    <span>No linked event for this attempt.</span>
+                                }
                             </div>
                         </article>
                     } @empty {
@@ -260,7 +265,7 @@
                     }
                 </section>
                 @if (requests().length > limit()) {
-                    <button hlmBtn variant="outline" (click)="limit.set(limit() + 30)">More requests</button>
+                    <button hlmBtn variant="outline" (click)="more()">More requests</button>
                 }
             }
         }

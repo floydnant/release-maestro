@@ -50,8 +50,10 @@ export class DiagnosticsComponent {
     private readonly retryButton = viewChild<ElementRef<HTMLButtonElement>>('retryButton')
     readonly target = signal<{ id: string } | null>(null)
     constructor() {
+        // Unavailable reads retain the previous snapshot, including its command.
+        const snapshot = computed(() => this.state().snapshot)
         effect(() => {
-            const id = this.state().snapshot?.focusImport
+            const id = snapshot()?.focusImport
             if (id) {
                 this.target.set({ id })
                 this.show('Bandcamp')

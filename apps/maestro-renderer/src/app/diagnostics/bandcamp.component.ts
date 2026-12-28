@@ -49,10 +49,15 @@ export function mergeTraffic(last: BandcampView, current: BandcampView): Bandcam
     })
     return { ...current, data: { ...data, history } }
 }
-function observe(api: ViewerApi) {
-    return defer(() => api.traffic(null)).pipe(
-        expand(page => timer(1000).pipe(switchMap(() => api.traffic(page.revision))), 1),
-        scan(mergeTraffic),
+type Target = { id: string } | null
+function observe(api: ViewerApi, target: () => Target) {
+    const read = async (revision: number | null) => {
+        const requested = target()
+        return { page: await api.traffic(revision), requested }
+    }
+    return defer(() => read(null)).pipe(
+        expand(({ page }) => timer(1000).pipe(switchMap(() => read(page.revision))), 1),
+        scan((last, current) => ({ ...current, page: mergeTraffic(last.page, current.page) })),
         catchError(() => of(null)),
     )
 }
@@ -64,7 +69,7 @@ function observe(api: ViewerApi) {
     host: { class: 'min-h-0 flex-1 overflow-y-auto' },
 })
 export class BandcampComponent {
-    readonly target = input.required<{ id: string } | null>()
+    readonly target = input<Target>(null)
     readonly session = input.required<string>()
     readonly inspect = output<{ session: string; operation: string; query?: string }>()
     readonly tabs = tabs
@@ -74,12 +79,38 @@ export class BandcampComponent {
     readonly query = signal('')
     readonly limit = signal(30)
     readonly retry = new Subject<void>()
-    readonly state = toSignal(
+    // A delay can be inspected before the regular traffic poll has seen the import.
+    // Wait for the response to this navigation before deciding it is unavailable.
+    private readonly response = toSignal(
         this.retry.pipe(
             startWith(undefined),
-            switchMap(() => (window.diagnostics ? observe(window.diagnostics) : of(null))),
+            switchMap(() => (window.diagnostics ? observe(window.diagnostics, this.target) : of(null))),
         ),
     )
+    readonly state = computed(() => {
+        const response = this.response()
+        if (!response) return response
+        return this.target() && response.requested !== this.target() ? undefined : response.page
+    })
+    more() {
+        const first = this.limit()
+        this.limit.set(first + 30)
+        const tab = this.tab()
+        afterNextRender(
+            () => {
+                if (this.tab() !== tab) return
+                const row = this.host.nativeElement.querySelectorAll<HTMLElement>(
+                    '[data-attempt], [data-import]',
+                )[first]
+                const destination =
+                    row?.querySelector<HTMLElement>('button') ??
+                    row ??
+                    this.navigation().nativeElement.querySelector<HTMLElement>('[aria-current]')
+                destination?.focus()
+            },
+            { injector: this.injector },
+        )
+    }
     private readonly retryButton = viewChild<ElementRef<HTMLButtonElement>>('retryButton')
     private readonly navigation = viewChild.required<ElementRef<HTMLElement>>('tabsNav')
     private readonly host = inject<ElementRef<HTMLElement>>(ElementRef)

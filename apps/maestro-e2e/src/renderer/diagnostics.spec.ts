@@ -238,39 +238,56 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
         const now = Date.now()
         let first = true
         let target: string | undefined
+        let fail = false
+        let resume = () => undefined as void
+        const failure = new Promise<void>(resolve => {
+            resume = resolve
+        })
+        Reflect.set(window, 'releaseFailure', () => resume())
+        Reflect.set(window, 'failAfterTarget', () => {
+            target = importId
+            fail = true
+        })
         Reflect.set(window, 'inspectCurrent', () => {
             target = importId
         })
         const diagnostics: ViewerApi = {
-            read: async cursor => ({
-                sessionId,
-                pinned: false,
-                active: [],
-                more: false,
-                gap: false,
-                dropped: 0,
-                focusImport: (() => {
-                    const current = target
-                    target = undefined
-                    return current
-                })(),
-                cursor: { generation: 0, offset: 2, revision: 1 },
-                records: [1, 10]
-                    .map(chainId => ({
-                        v: 1 as const,
-                        seq: chainId,
-                        sessionId,
-                        time: now,
-                        observed: now,
-                        version: '1.0.0',
-                        source: 'main' as const,
-                        scope: 'bandcamp',
-                        event: 'bandcamp.http.rate-limited',
-                        level: 'warn' as const,
-                        fields: { chainId, importId },
-                    }))
-                    .slice(cursor?.offset ?? 0),
-            }),
+            read: async cursor => {
+                if (fail && !target) {
+                    fail = false
+                    await failure
+                    throw new Error('Try again')
+                }
+                return {
+                    sessionId,
+                    pinned: false,
+                    active: [],
+                    more: false,
+                    gap: false,
+                    dropped: 0,
+                    focusImport: (() => {
+                        const current = target
+                        target = undefined
+                        return current
+                    })(),
+                    cursor: { generation: 0, offset: 2, revision: 1 },
+                    records: [1, 10]
+                        .map(chainId => ({
+                            v: 1 as const,
+                            seq: chainId,
+                            sessionId,
+                            time: now,
+                            observed: now,
+                            version: '1.0.0',
+                            source: 'main' as const,
+                            scope: 'bandcamp',
+                            event: 'bandcamp.http.rate-limited',
+                            level: 'warn' as const,
+                            fields: { chainId, importId },
+                        }))
+                        .slice(cursor?.offset ?? 0),
+                }
+            },
             traffic: async () => {
                 if (first) {
                     first = false
@@ -372,23 +389,23 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
                             },
                         ],
                         decisions: [{ importId, notification: 1, lookup: 1, result: 'pending' }],
-                        requests: [302, 429].map((status, hop) => ({
+                        requests: [...Array<number>(29).fill(503), 302, 429].map((status, hop) => ({
                             status,
-                            importId,
+                            importId: status === 503 ? undefined : importId,
                             startedAt: now,
                             id: hop + 1,
                             chainId: 1,
                             hop,
                             retry: 0,
-                            purpose: 'import' as const,
+                            purpose: status === 503 ? ('preview' as const) : ('import' as const),
                             lookup: 1,
                             host: 'custom' as const,
                             queueWaitMs: 100,
                             epoch: 0,
                             durationMs: 500,
-                            failed: hop === 1,
+                            failed: status >= 400,
                             retryAfterMs: hop ? 10000 : null,
-                            redirectTo: hop ? undefined : 'https://demo.invalid/album/demo',
+                            redirectTo: status === 302 ? 'https://demo.invalid/album/demo' : undefined,
                         })),
                     },
                 }
@@ -411,8 +428,17 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     const disclosure = page.getByRole('button', { name: /incremental · manual/ })
     await expect(disclosure).toBeFocused()
     await disclosure.press('Enter')
-    await page.evaluate(() => Reflect.get(window, 'inspectCurrent')())
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+    await page.evaluate(() => Reflect.get(window, 'failAfterTarget')())
     await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+    await disclosure.press('Enter')
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+    await page.evaluate(() => Reflect.get(window, 'releaseFailure')())
+    await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible()
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+    await page.evaluate(() => Reflect.get(window, 'inspectCurrent')())
+    await page.getByRole('button', { name: 'Retry' }).click()
+    await expect(disclosure).toBeFocused()
     await expect(page.getByText('Up to 19 later emails held')).toBeVisible()
     await page.getByRole('button', { name: 'Search requests' }).focus()
     await expect(disclosure).not.toBeInViewport()
@@ -422,6 +448,10 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await page.getByRole('button', { name: 'Search requests' }).click()
     await expect(page.getByRole('searchbox')).toBeFocused()
     await expect(page.getByText(/demo.invalid/)).toBeVisible()
+    await page.getByRole('button', { name: 'Clear', exact: true }).click()
+    await page.getByRole('button', { name: 'More requests' }).press('Enter')
+    await expect(page.locator('[data-attempt]').last()).toBeFocused()
+    await expect(page.getByText('No linked event for this attempt.')).toHaveCount(29)
     await page.getByRole('searchbox').fill('429')
     await expect(page.getByText('Retry-After 10000 ms')).toBeVisible()
     await page.getByRole('button', { name: 'Related logs' }).click()

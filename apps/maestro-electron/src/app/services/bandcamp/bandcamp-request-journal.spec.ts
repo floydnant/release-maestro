@@ -213,17 +213,76 @@ it('drains queued writes before yielding ownership and keeps a second launch in 
         await final.promise
         await new Promise<void>(resolve => setImmediate(resolve))
         expect(closed).toBe(false)
+        primary.increment('feed', 'finished')
         commit.signal()
         await Promise.all([first, scheduled, quit])
-        expect(await fs.promises.readdir(directory)).toEqual(['bandcamp.jsonl'])
+        expect(await fs.promises.readdir(directory)).not.toContain('.bandcamp-pending-v1')
         expect(JSON.parse(await readFile(join(directory, 'bandcamp.jsonl'), 'utf8'))).toMatchObject({
             starts: 2,
+            finished: 1,
         })
     } finally {
         resume.signal()
         commit.signal()
         move.mockRestore()
         await primary.close()
+        await rm(directory, { force: true, recursive: true })
+    }
+})
+
+it('elects a single writer on simultaneous launch and flags an abandoned replacement on restart', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'bandcamp-owner-'))
+    const writers = Array.from({ length: 3 }, () => new BandcampHistory(directory))
+    try {
+        await Promise.all(writers.map(w => w.read()))
+        expect(writers.filter(w => !w.gap)).toHaveLength(1)
+        writers.forEach(w => w.increment('feed', 'starts'))
+        await Promise.all(writers.map(w => w.close()))
+        await appendFile(join(directory, '.bandcamp-pending-v1'), 'unfinished')
+        const restarted = new BandcampHistory(directory)
+        try {
+            expect(await restarted.read()).toMatchObject([{ starts: 1 }])
+            expect(restarted.gap).toBe(true)
+        } finally {
+            await restarted.close()
+        }
+    } finally {
+        await Promise.all(writers.map(w => w.close()))
+        await rm(directory, { force: true, recursive: true })
+    }
+})
+it('stops draining after a failed final replacement', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'bandcamp-failure-'))
+    const history = new BandcampHistory(directory)
+    const rename = jest.spyOn(fs.promises, 'rename').mockRejectedValueOnce(new Error('disk full'))
+    try {
+        history.increment('import', 'admissions')
+        await history.close()
+        expect(history.gap).toBe(true)
+        expect(rename).toHaveBeenCalledTimes(1)
+    } finally {
+        rename.mockRestore()
+        await rm(directory, { force: true, recursive: true })
+    }
+})
+
+it('drains responses that arrive during the last write initiated by quit', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'bandcamp-quit-'))
+    const history = new BandcampHistory(directory)
+    const rename = fs.promises.rename
+    const move = jest.spyOn(fs.promises, 'rename').mockImplementationOnce(async (a, b) => {
+        history.increment('import', 'responses')
+        await rename(a, b)
+    })
+    try {
+        history.increment('import', 'starts')
+        await history.close()
+        expect(JSON.parse(await readFile(join(directory, 'bandcamp.jsonl'), 'utf8'))).toMatchObject({
+            starts: 1,
+            responses: 1,
+        })
+    } finally {
+        move.mockRestore()
         await rm(directory, { force: true, recursive: true })
     }
 })
