@@ -109,12 +109,18 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
         Reflect.set(window, 'burst', (count: number) => {
             burst = count
         })
+        let reseed = false
+        Reflect.set(window, 'rotate', () => {
+            reseed = true
+        })
         let finished = false
         Reflect.set(window, 'finish', () => {
             finished = true
         })
         const diagnostics: ViewerApi = {
             read: async (cursor): Promise<ViewerSnapshot> => {
+                const reset = reseed
+                reseed = false
                 const events = [
                     'feed.retry',
                     'renderer.console',
@@ -128,7 +134,8 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
                         ? [{ operation: 'scan 1', phase: 'Scanning', label: 'Library scan', startedAt: 1 }]
                         : [],
                     more: false,
-                    gap: false,
+                    gap: reset,
+                    reset,
                     dropped: 0,
                     cursor: { generation: 0, offset: events.length, revision: events.length },
                     records: events
@@ -145,7 +152,7 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
                             level: 'warn' as const,
                             sessionId: 'session',
                         }))
-                        .slice(cursor?.offset ?? 0),
+                        .slice(reset ? 0 : (cursor?.offset ?? 0)),
                 }
             },
             pin: async () => undefined,
@@ -176,6 +183,11 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
     await expect(operation).toHaveValue('')
 
     await page.getByRole('button', { name: 'Overview' }).click()
+    const outcome = page.getByRole('button', { name: /Library scan · completed/ })
+    await outcome.focus()
+    await page.evaluate(() => Reflect.get(window, 'rotate')())
+    await expect(page.getByText(/Some events expired/)).toBeVisible()
+    await expect(outcome).toBeFocused()
     await page.evaluate(() => Reflect.get(window, 'burst')(10))
     const last = page.getByRole('button', { name: /problem[.]0/ })
     await last.focus()

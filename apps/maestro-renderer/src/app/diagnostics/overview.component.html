@@ -62,7 +62,7 @@
     </section>
     <section>
         <h2 tabindex="-1" class="mb-2 type-section-title">Recent outcomes</h2>
-        @for (row of outcomes(); track row) {
+        @for (row of outcomes(); track key(row)) {
             <button
                 hlmBtn
                 variant="navigation"
