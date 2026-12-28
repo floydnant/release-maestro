@@ -77,9 +77,23 @@ If the final diff changes source code, configuration, tooling, or tests, run
 and before publishing. Manifest-only and lockfile-only updates do not need this review.
 
 Unless the user limits the task to local work, commit, push, and open one PR following
-`.github/pull_request_template.md`, with the `deps:` title prefix. Include direct dependency and
-pinned-tool version changes, migration fixes, relevant official migration links, and deferred
-updates with reasons. Report local verification in the final response; the template leaves routine check lists to CI.
+`.github/pull_request_template.md`, with the `deps:` title prefix. Under **What changed**, always
+include a Markdown table covering updated direct dependencies, runtimes, GitHub Actions, pinned
+tools, and deliberately updated transitive dependencies. For updates recorded only in a lockfile,
+compare what each dependent resolves to and list one row per distinct dependency and version
+transition.
+List major upgrades before other rows. When the major version number increases, bold both
+versions and write **Major** in the Upgrade column. Use Minor or Patch for other releases.
+
+| Dependency      | From      | To        | Upgrade   |
+| --------------- | --------- | --------- | --------- |
+| example-runtime | **2.8.0** | **3.0.0** | **Major** |
+| example-tool    | 1.4.0     | 1.4.1     | Patch     |
+
+Check the table against the PR diff before publishing or marking a draft ready. Refresh it
+whenever a follow-up push changes the dependency updates in the diff. Describe migration fixes,
+link official migration guidance, and explain deferred updates in nearby prose.
+Report local verification in the final response because the template leaves routine checks to CI.
 
 Open ready for review once scoped updates, regression checks, and the PR comparison pass.
 Disclose existing full-scan findings; they do not automatically require a draft. Watch CI on the
