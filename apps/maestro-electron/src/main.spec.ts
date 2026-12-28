@@ -127,6 +127,7 @@ describe('main-process shutdown', () => {
             '[main:app-shutdown] app.cleanup.timed-out',
             expect.objectContaining({ timeoutMs: 10_000, step: "destroying 'EmailImportService'" }),
         )
+        expect(flush).toHaveBeenCalledTimes(2)
         expect(close).not.toHaveBeenCalled()
 
         drained.resolve()

@@ -7,6 +7,8 @@ class FakeAudio extends EventTarget {
     duration = 180
     src = ''
     volume = 1
+    seeking = false
+    paused = false
     error: MediaError | null = null
 
     pause = jest.fn()
@@ -51,6 +53,14 @@ describe(WebAudioPlayer.name, () => {
         audio.dispatchEvent(new Event('stalled'))
         expect(player.isLoading()).toBe(false)
 
+        audio.seeking = true
+        audio.dispatchEvent(new Event('waiting'))
+        audio.seeking = false
+        audio.dispatchEvent(new Event('playing'))
+        audio.paused = true
+        audio.dispatchEvent(new Event('waiting'))
+        audio.paused = false
+        audio.dispatchEvent(new Event('playing'))
         expect(warn).not.toHaveBeenCalled()
         audio.dispatchEvent(new Event('waiting'))
         audio.dispatchEvent(new Event('waiting'))
