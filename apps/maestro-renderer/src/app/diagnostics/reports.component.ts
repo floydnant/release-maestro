@@ -23,6 +23,8 @@ import type {
 } from '@release-maestro/core'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { HlmInput } from '@spartan-ng/helm/input'
+import { HlmSwitch } from '@spartan-ng/helm/switch'
+import { IconComponent } from '../shared/components/icon/icon.component'
 import { HlmTextarea } from '@spartan-ng/helm/textarea'
 
 const choices = {
@@ -62,13 +64,20 @@ export class ReportSave {
 @Component({
     selector: 'app-reports',
     templateUrl: './reports.component.html',
-    imports: [HlmButton, HlmInput, HlmTextarea, DatePipe, DecimalPipe],
+    imports: [HlmSwitch, IconComponent, HlmButton, HlmInput, HlmTextarea, DatePipe, DecimalPipe],
     changeDetection: ChangeDetectionStrategy.OnPush,
     host: { class: 'min-h-0 flex-1 overflow-y-auto' },
 })
 export class ReportsComponent {
     readonly target = input.required<ImportSummary | null>()
     readonly choices = choices
+    readonly descriptions: Record<Choice, string> = {
+        session: 'Events, imports and traffic since this launch.',
+        import: 'One import and nearby activity in its session.',
+        range: 'Events and overlapping imports and traffic.',
+        all: 'All retained logs, imports and traffic across launches.',
+    }
+    readonly wrap = signal(false)
     readonly types: Choice[] = ['session', 'import', 'range', 'all']
     readonly type = linkedSignal<Choice>(() => (this.target() ? 'import' : 'session'))
     readonly selected = linkedSignal<ReportImport | null>(() => this.target())
@@ -190,6 +199,7 @@ export class ReportsComponent {
                         box.focus()
                         box.setSelectionRange(0, 0)
                         box.scrollTop = 0
+                        box.scrollLeft = 0
                     }
                 },
                 { injector: this.injector },

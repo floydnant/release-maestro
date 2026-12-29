@@ -1,57 +1,99 @@
-<main class="reports | mx-auto grid max-w-5xl gap-4 p-6">
-    <h2 #title tabindex="-1" class="type-section-title">
-        {{ preview() ? 'Report preview' : 'Create a support report' }}
-    </h2>
-    <p class="text-content-secondary">
-        Save a local JSON Lines file with the reader guide. Nothing is sent automatically. Matching release
-        IDs can link reports from this installation.
-    </p>
+<main class="reports | mx-auto grid max-w-5xl grid-cols-1 gap-5 p-6">
+    <header class="grid gap-1">
+        <h2 #title tabindex="-1" class="type-section-title">
+            {{ preview() ? 'Report preview' : 'Create a support report' }}
+        </h2>
+        <p class="type-body-sm text-content-secondary">
+            The JSON Lines file includes a reader guide. Nothing is sent automatically.
+        </p>
+    </header>
     @if (preview(); as report) {
         @let summary = report.manifest;
-        <section class="grid gap-2 rounded-lg bg-background-surface p-4 type-body-sm">
-            <strong
-                >{{ choices[summary.selection.scope.type] }}
+        <section class="grid gap-4 rounded-xl bg-background-surface p-4 type-body-sm">
+            <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <h3 class="type-label-md">{{ choices[summary.selection.scope.type] }}</h3>
                 @if (summary.selection.scope.type === 'import') {
-                    · {{ summary.selection.scope.importId }}
+                    <code class="type-code-sm text-content-secondary select-text">{{
+                        summary.selection.scope.importId
+                    }}</code>
                 }
-            </strong>
-            @if (summary.from !== null && summary.until !== null) {
-                <p>
-                    {{ summary.from | date: 'MMM d, y, HH:mm:ss.SSS' }} to
-                    {{ summary.until | date: 'MMM d, y, HH:mm:ss.SSS' }} (local time, end exclusive)
-                </p>
-            } @else {
-                <p>No time coverage available.</p>
-            }
-            <p>
-                Events {{ summary.events | number }} · Imports {{ summary.imports | number }} · Traffic
-                intervals {{ summary.intervals | number }} · Requests {{ summary.requests | number }} ·
-                Decisions {{ summary.decisions | number }}
-            </p>
-            <p>
-                Snapshot at {{ summary.exportedAt | date: 'medium' }} · {{ report.bytes | number }} bytes.
-                Later events stay out of this file.
-            </p>
-            @if (summary.selection.includeRequests) {
-                <p>Request detail was requested. Successful releases also receive linkable IDs.</p>
-            }
+                <span class="ml-auto tabular-nums">{{ report.bytes | number }} bytes</span>
+            </div>
+            <dl
+                class="report-counts | grid grid-cols-5 gap-2 border-y border-border-subtle py-3 tabular-nums [&_dd]:type-section-title [&_dt]:text-content-secondary"
+            >
+                <div>
+                    <dt>Events</dt>
+                    <dd>{{ summary.events | number }}</dd>
+                </div>
+                <div>
+                    <dt>Imports</dt>
+                    <dd>{{ summary.imports | number }}</dd>
+                </div>
+                <div>
+                    <dt>Traffic intervals</dt>
+                    <dd>{{ summary.intervals | number }}</dd>
+                </div>
+                <div>
+                    <dt>Requests</dt>
+                    <dd>{{ summary.requests | number }}</dd>
+                </div>
+                <div>
+                    <dt>Decisions</dt>
+                    <dd>{{ summary.decisions | number }}</dd>
+                </div>
+            </dl>
+            <dl class="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 tabular-nums [&>dt]:text-content-secondary">
+                <dt>Coverage</dt>
+                <dd>
+                    @if (summary.from !== null && summary.until !== null) {
+                        {{ summary.from | date: 'MMM d, y, HH:mm:ss.SSS' }} to
+                        {{ summary.until | date: 'MMM d, y, HH:mm:ss.SSS' }}
+                        <span class="text-content-secondary">(local time, end exclusive)</span>
+                    } @else {
+                        No time coverage available.
+                    }
+                </dd>
+                <dt>Snapshot</dt>
+                <dd>
+                    {{ summary.exportedAt | date: 'MMM d, y, HH:mm:ss' }}
+                    <span class="ml-2 text-content-secondary">Later events are excluded.</span>
+                </dd>
+            </dl>
             @if (summary.decisions && summary.selection.scope.type === 'range') {
                 <p>
-                    Release decisions show the latest known item and load result at preview time. These can
+                    Release decisions reflect the latest known item and load result at preview time. These can
                     change after the selected range.
                 </p>
             }
-            @for (gap of summary.gaps; track gap) {
-                <p class="text-content-warning">{{ gap }}</p>
+            @if (summary.gaps.length) {
+                <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-border-subtle pt-3">
+                    <h3 class="type-label-md text-content-warning">Gaps in this report</h3>
+                    <ul class="text-content-secondary">
+                        @for (gap of summary.gaps; track gap) {
+                            <li>{{ gap }}</li>
+                        }
+                    </ul>
+                </div>
             }
         </section>
+        <p class="type-body-sm text-content-secondary">
+            Release IDs can link reports from this installation.
+            @if (summary.selection.includeRequests) {
+                Request details also identify successful releases by ID.
+            }
+        </p>
         <div class="flex flex-wrap items-center gap-3">
             <button hlmBtn #saveButton (click)="save()" [attr.aria-disabled]="!!busy()">Save report…</button>
             <button hlmBtn variant="outline" (click)="edit()" [disabled]="!!busy()">Change selection</button>
+            <p role="status" class="flex-1 type-body-sm">{{ writer.busy() ? '' : busy() || message() }}</p>
         </div>
-        <p role="status" class="type-body-sm">{{ writer.busy() ? '' : busy() || message() }}</p>
         <div class="flex flex-wrap items-center gap-3 type-body-sm">
-            <strong>File contents</strong>
+            <h3 class="type-label-md">File contents</h3>
+            <div class="flex items-center gap-2">
+                <hlm-switch size="sm" inputId="wrap-preview" [(checked)]="wrap" />
+                <label for="wrap-preview">Wrap lines</label>
+            </div>
             <span class="ml-auto">Page {{ index() + 1 }} of {{ report.pages }}</span>
             <button
                 hlmBtn
@@ -78,37 +120,42 @@
             readonly
             aria-label="File contents"
             spellcheck="false"
-            class="h-64 resize-y type-code-sm"
+            [attr.wrap]="wrap() ? 'soft' : 'off'"
+            class="h-64 resize-y type-code-sm text-content-secondary"
             [value]="page()"
         ></textarea>
     } @else {
         <section class="grid gap-3">
-            <h3 class="type-label-md">Choose what to include</h3>
-            <div role="group" aria-label="Report scope" class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 class="type-label-md">Choose what to include</h3>
+                <p class="type-body-sm text-content-secondary">
+                    Log searches and filters do not affect the report.
+                </p>
+            </div>
+            <div role="group" aria-label="Report scope" class="grid grid-cols-2 gap-3">
                 @for (key of types; track key) {
                     <button
                         hlmBtn
-                        [variant]="type() === key ? 'secondary' : 'outline'"
+                        variant="navigation"
+                        size="none"
+                        class="scope-choice | flex items-start justify-between gap-2 rounded-lg border border-border-subtle px-4 py-3 text-left aria-pressed:border-border-focus aria-pressed:bg-background-surface"
                         [attr.aria-pressed]="type() === key"
                         [attr.aria-disabled]="!!busy()"
                         (click)="choose(key)"
                     >
-                        {{ choices[key] }}
+                        <span class="grid gap-1">
+                            <strong class="type-label-md text-content-primary">{{ choices[key] }}</strong>
+                            <span class="type-body-sm text-content-secondary">{{ descriptions[key] }}</span>
+                        </span>
+                        @if (type() === key) {
+                            <app-icon name="check" size="18" color="content.action" aria-hidden="true" />
+                        }
                     </button>
                 }
             </div>
-            <p class="type-body-sm text-content-muted">
-                Log searches and viewer filters do not affect the report.
-            </p>
             @switch (type()) {
-                @case ('session') {
-                    <p>Available events, import summaries and traffic since this launch.</p>
-                }
-                @case ('all') {
-                    <p>All retained log files, import summaries and traffic across launches.</p>
-                }
                 @case ('range') {
-                    <div class="flex flex-wrap gap-4">
+                    <div class="flex flex-wrap gap-4 type-label-md [&>label]:grid [&>label]:gap-1">
                         <label
                             >From (local)<input
                                 hlmInput
@@ -128,21 +175,24 @@
                                 (input)="until.set(end.value)"
                         /></label>
                     </div>
-                    <p>
-                        Include events in the range and whole summaries and hourly intervals that overlap it.
+                    <p class="type-body-sm text-content-secondary">
+                        Includes whole import summaries and hourly traffic intervals that overlap the range.
                     </p>
                     @if (from() && until() && !scope()) {
                         <p role="alert" class="text-content-danger">Choose an end after the start.</p>
                     }
                 }
                 @case ('import') {
-                    <p>
-                        Include this import, nearby activity from the same session (up to five minutes on
-                        either side) and overlapping hourly traffic.
+                    <p class="type-body-sm text-content-secondary">
+                        Includes up to five minutes on either side of the import and overlapping hourly
+                        traffic.
                     </p>
                     @if (selected(); as chosen) {
                         <p class="type-body-sm select-text">
-                            Selected · {{ chosen.start | date: 'medium' }} · {{ chosen.importId }}
+                            Selected · {{ chosen.start | date: 'MMM d, y, HH:mm:ss' }}
+                            <code class="ml-2 type-code-sm text-content-secondary">{{
+                                chosen.importId
+                            }}</code>
                         </p>
                     }
                     @if (imports(); as history) {
@@ -158,19 +208,33 @@
                                     hlmBtn
                                     variant="navigation"
                                     [attr.aria-pressed]="job.importId === selected()?.importId"
-                                    class="flex flex-wrap justify-start gap-3 p-3"
+                                    class="grid grid-cols-[1rem_12rem_1.5fr_1fr_1fr_auto] items-center gap-3 rounded-lg p-3 text-left type-body-sm tabular-nums aria-pressed:bg-background-elevated"
                                     size="none"
                                     [disabled]="!!busy()"
                                     (click)="selected.set(job)"
                                 >
-                                    <strong>{{ job.start | date: 'medium' }}</strong>
-                                    @if (job.summary; as summary) {
-                                        {{ summary.mode }} · {{ summary.trigger }} · {{ summary.outcome }} ·
-                                        {{ summary.exported }} emails ·
-                                    } @else {
-                                        Log only · earliest retained event ·
+                                    @if (job.importId === selected()?.importId) {
+                                        <app-icon
+                                            name="check"
+                                            size="16"
+                                            color="content.action"
+                                            aria-hidden="true"
+                                        />
                                     }
-                                    {{ job.importId.slice(0, 8) }}
+                                    <strong class="col-start-2">{{
+                                        job.start | date: 'MMM d, y, HH:mm:ss'
+                                    }}</strong>
+                                    @if (job.summary; as summary) {
+                                        <span>{{ summary.mode }} · {{ summary.trigger }}</span>
+                                        <span class="capitalize">{{ summary.outcome }}</span>
+                                        <span class="text-right"
+                                            >{{ summary.exported | number }}
+                                            {{ summary.exported === 1 ? 'email' : 'emails' }}</span
+                                        >
+                                    } @else {
+                                        <span class="col-span-3">Log only · earliest retained event</span>
+                                    }
+                                    <code class="type-code-sm">{{ job.importId.slice(0, 8) }}</code>
                                 </button>
                             } @empty {
                                 <p>No retained imports. Choose another scope.</p>
@@ -215,20 +279,22 @@
                 }
             }
         </section>
-        <section class="flex flex-wrap items-center gap-3 rounded-lg bg-background-surface p-4">
-            <button
-                hlmBtn
-                variant="outline"
+        <section class="request-detail | flex items-start gap-3 border-t border-border-subtle pt-5">
+            <hlm-switch
+                inputId="request-detail"
+                aria-describedby="detail-description"
+                [(checked)]="detail"
                 [disabled]="!!busy()"
-                [attr.aria-pressed]="detail()"
-                (click)="detail.set(!detail())"
-            >
-                Request details · {{ detail() ? 'On' : 'Off' }}
-            </button>
-            <p class="min-w-64 flex-1 type-body-sm text-content-secondary">
-                Include recent attempts and release decisions from memory. Release IDs replace URLs. Details
-                expire on restart.
-            </p>
+            />
+            <div class="grid gap-1">
+                <label for="request-detail" class="type-label-md">Request details</label>
+                <p id="detail-description" class="type-body-sm text-content-secondary">
+                    Include recent attempts and release decisions from memory. These expire on restart.
+                </p>
+                <p class="type-body-sm text-content-secondary">
+                    Release IDs replace URLs and can link reports from this installation.
+                </p>
+            </div>
         </section>
         <button
             hlmBtn
