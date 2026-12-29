@@ -16,12 +16,10 @@ import {
 } from '@angular/core'
 import { toObservable, toSignal } from '@angular/core/rxjs-interop'
 import {
-    delayLabels,
     type BandcampView,
     type ImportSummary,
     type TrafficInterval,
     type ViewerApi,
-    type RecentRequest,
 } from '@release-maestro/core'
 import { HlmButton } from '@spartan-ng/helm/button'
 import { HlmInput } from '@spartan-ng/helm/input'
@@ -40,6 +38,10 @@ import {
     timer,
     type Observable,
 } from 'rxjs'
+import { IconComponent } from '../shared/components/icon/icon.component'
+import { GateComponent } from './gate.component'
+import { MetricGroupComponent } from './metric-group.component'
+import { RequestRowComponent } from './request-row.component'
 import { ImportSummaryComponent } from './import-summary.component'
 import { TrafficChartComponent } from './traffic-chart.component'
 
@@ -92,7 +94,18 @@ function observe(api: ViewerApi, targets: Observable<Target>) {
 }
 @Component({
     selector: 'app-bandcamp',
-    imports: [HlmButton, HlmInput, DatePipe, DecimalPipe, ImportSummaryComponent, TrafficChartComponent],
+    imports: [
+        IconComponent,
+        GateComponent,
+        MetricGroupComponent,
+        RequestRowComponent,
+        HlmButton,
+        HlmInput,
+        DatePipe,
+        DecimalPipe,
+        ImportSummaryComponent,
+        TrafficChartComponent,
+    ],
     templateUrl: './bandcamp.component.html',
     changeDetection: ChangeDetectionStrategy.OnPush,
     host: { class: 'min-h-0 flex-1 overflow-y-auto' },
@@ -135,7 +148,7 @@ export class BandcampComponent {
                     '[data-attempt], [data-import]',
                 )[first]
                 const destination =
-                    row?.querySelector<HTMLElement>('button, [data-status]') ??
+                    row?.querySelector<HTMLElement>('button') ??
                     this.navigation().nativeElement.querySelector<HTMLElement>('[aria-current]')
                 destination?.focus()
             },
@@ -193,7 +206,6 @@ export class BandcampComponent {
                 this.navigation().nativeElement.querySelector<HTMLElement>('[aria-current]')?.focus()
         })
     }
-    readonly delayLabels = delayLabels
     readonly history = computed(() => this.state()?.data?.history ?? [])
     readonly intervals = computed(() =>
         this.history().filter((r): r is TrafficInterval => r.kind === 'traffic'),
@@ -263,16 +275,5 @@ export class BandcampComponent {
         this.query.set(id)
         this.show('Requests')
         this.focusAfterRender('Requests')
-    }
-    related(row: RecentRequest) {
-        this.inspect.emit({
-            session: this.session(),
-            // 429 warnings identify the exact chain. Other failures belong to
-            // the enclosing import or to the feed card that failed to hydrate.
-            operation:
-                row.status === 429
-                    ? 'chain ' + row.chainId
-                    : (row.importId ?? row.itemId ?? 'chain ' + row.chainId),
-        })
     }
 }

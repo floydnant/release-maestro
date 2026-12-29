@@ -1,71 +1,175 @@
 @let job = row();
 @let ms = job.end - job.start;
-<p class="text-content-muted select-text">{{ job.importId }} · Started by {{ job.initialTrigger }} import</p>
-<p>
-    {{ job.exported }} / {{ job.total }} exported · {{ job.saved }} saved ·
-    {{ ms ? ((1000 * job.saved) / ms | number: '1.0-1') : '—' }} emails/s · {{ job.skipped }} skipped ·
-    {{ job.unrecognized }} unrecognized
-</p>
-<p>
-    {{ job.items }} release results · {{ job.newlyImported ?? '—' }} new or resurfaced · Checkpoint
-    {{ job.checkpoint }}
-</p>
-@if (job.checkpoint === 'failed' || job.checkpoint === 'withheld') {
-    <p class="text-content-warning">
-        The next pass may repeat this {{ job.mode }} export. Previously saved releases are kept.
+<dl
+    class="import-totals | grid grid-cols-4 gap-3 border-t border-border-subtle pt-4 tabular-nums [&_dd]:type-section-title [&_dt]:text-content-secondary"
+>
+    <div>
+        <dt>Emails processed</dt>
+        <dd>
+            {{ job.saved | number }}
+            <span class="type-body-sm text-content-secondary">of {{ job.total | number }}</span>
+        </dd>
+    </div>
+    <div>
+        <dt>Release results</dt>
+        <dd>{{ job.items | number }}</dd>
+    </div>
+    <div>
+        <dt>New or resurfaced</dt>
+        <dd>{{ (job.newlyImported | number) ?? '—' }}</dd>
+    </div>
+    <div>
+        <dt>HTTP 429</dt>
+        <dd [class.text-content-warning]="job.rateLimited">{{ job.rateLimited | number }}</dd>
+    </div>
+</dl>
+@if (job.skipped || job.unrecognized) {
+    <p class="type-body-sm text-content-warning">
+        @if (job.skipped) {
+            {{ job.skipped | number }} skipped
+        }
+        @if (job.skipped && job.unrecognized) {
+            ·
+        }
+        @if (job.unrecognized) {
+            {{ job.unrecognized | number }} unrecognized
+        }
     </p>
 }
-<p>
-    {{ job.announcements }} announcements · {{ job.purchases }} purchase notifications ·
-    {{ job.lookups }} lookups · {{ job.shared }} reused · {{ job.stored }} stored · {{ job.parents }} parent
-    albums · {{ job.keptLinks }} original links kept
-</p>
-<p>
-    {{ job.starts }} HTTP starts · {{ job.cacheHits }} cache hits · {{ job.rateLimited }} HTTP 429s ·
-    {{ job.retries }} transient retries
-</p>
-<h3 class="type-label-md">Elapsed time by primary activity</h3>
-<dl class="grid grid-cols-4 gap-3 tabular-nums">
-    @for (pair of job.elapsed | keyvalue; track pair.key) {
-        <div>
-            <dt class="text-content-muted capitalize">{{ pair.key }}</dt>
-            <dd>{{ pair.value | number }} ms</dd>
-        </div>
+@if (job.checkpoint === 'failed' || job.checkpoint === 'withheld') {
+    <p class="text-content-warning">
+        Checkpoint {{ job.checkpoint }}. The next pass may repeat this {{ job.mode }} export. Previously saved
+        releases are kept.
+    </p>
+}
+<section class="import-timing | rounded-lg bg-background-canvas p-4">
+    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h3 class="type-label-md">Elapsed time by activity</h3>
+        <span class="text-content-secondary tabular-nums"
+            >{{ ms ? ((1000 * job.saved) / ms | number: '1.0-1') : '—' }} emails/s</span
+        >
+    </div>
+    <dl class="grid grid-flow-col grid-rows-4 gap-x-8 gap-y-2 tabular-nums">
+        @for (phase of phases; track phase) {
+            @let value = job.elapsed[phase];
+            <div class="grid grid-cols-[5.5rem_minmax(0,1fr)_7rem] items-center gap-2">
+                <dt class="text-content-secondary capitalize">{{ phase }}</dt>
+                <dd
+                    class="col-span-2 grid grid-cols-subgrid items-center text-right"
+                    [class.text-content-secondary]="!value"
+                >
+                    <span
+                        aria-hidden="true"
+                        class="h-1.5 overflow-hidden rounded-full bg-background-elevated"
+                    >
+                        <span
+                            class="block h-full rounded-full"
+                            [class]="phase === 'cooldown' ? 'bg-content-warning' : 'bg-content-info'"
+                            [style.width.%]="ms > 0 ? (100 * value) / ms : 0"
+                        ></span>
+                    </span>
+                    {{ value | number }} ms
+                </dd>
+            </div>
+        }
+    </dl>
+    @if (job.maxHeld || job.orderedWaitMs) {
+        <p class="mt-4 border-t border-border-subtle pt-3 text-content-secondary">
+            Ordered saves waited
+            <strong class="text-content-primary tabular-nums">{{ job.orderedWaitMs | number }} ms</strong>
+            behind a lookup. Up to {{ job.maxHeld }} later {{ job.maxHeld === 1 ? 'email' : 'emails' }} held.
+        </p>
     }
-</dl>
-<p>
-    Ordered saves waited {{ job.orderedWaitMs | number }} ms behind a lookup · Up to {{ job.maxHeld }} later
-    emails held.
-</p>
-<p class="text-content-muted">
-    Across attempts, {{ job.queueMs | number }} ms queued and {{ job.networkMs | number }} ms in flight. These
-    sums and ordered waits can overlap the activities above.
-</p>
-<div class="flex flex-wrap gap-2">
+</section>
+<div class="flex flex-wrap items-center gap-2">
     <button hlmBtn size="sm" variant="outline" (click)="logs.emit()">Related logs</button>
     @if (current()) {
         <button hlmBtn size="sm" variant="outline" (click)="requests.emit()">Search requests</button>
     }
 </div>
+<section hlmCollapsible class="import-breakdown | border-t border-border-subtle pt-2">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <button hlmBtn hlmCollapsibleTrigger variant="ghost" size="sm" class="group">
+            <app-icon
+                name="navigationForward"
+                size="16"
+                class="transition-transform duration-fast ease-standard group-aria-expanded:rotate-90"
+                aria-hidden="true"
+            />Import details
+        </button>
+        <p class="text-content-secondary">
+            Checkpoint <span class="text-content-primary">{{ job.checkpoint }}</span>
+        </p>
+    </div>
+    <div hlmCollapsibleContent>
+        <div class="grid gap-4 pt-3">
+            <div class="grid grid-cols-3 gap-6">
+                <app-metric-group
+                    title="Emails"
+                    [metrics]="[
+                        ['Exported', job.exported],
+                        ['Skipped', job.skipped],
+                        ['Unrecognized', job.unrecognized],
+                        ['Announcements', job.announcements],
+                        ['Purchases', job.purchases],
+                    ]"
+                />
+                <app-metric-group
+                    title="Releases"
+                    [metrics]="[
+                        ['Lookups', job.lookups],
+                        ['Reused', job.shared],
+                        ['Stored', job.stored],
+                        ['Parent albums', job.parents],
+                        ['Original links kept', job.keptLinks],
+                    ]"
+                />
+                <app-metric-group
+                    title="Requests"
+                    [metrics]="[
+                        ['HTTP starts', job.starts],
+                        ['Cache hits', job.cacheHits],
+                        ['Transient retries', job.retries],
+                        ['Queued (ms)', job.queueMs],
+                        ['In flight (ms)', job.networkMs],
+                    ]"
+                />
+            </div>
+            <p class="text-content-secondary">
+                Queued and in-flight times add up across attempts. These totals and the wait for ordered saves
+                can overlap the activities above.
+            </p>
+            <p class="flex flex-wrap justify-between gap-2 text-content-secondary">
+                Started by {{ job.initialTrigger }} import
+                <code class="type-code-sm select-text">{{ job.importId }}</code>
+            </p>
+        </div>
+    </div>
+</section>
 @if (!current()) {
-    <p class="text-content-muted">Only the summary and any retained logs survive a restart.</p>
+    <p class="text-content-secondary">Only the summary and any retained logs survive a restart.</p>
 } @else if (decisions().length) {
     <h3 class="type-label-md">Recent release decisions</h3>
     <div tabindex="0" role="region" aria-label="Recent release decisions" class="max-h-52 overflow-auto">
-        @for (d of decisions(); track $index) {
-            <p class="border-b border-border-subtle py-1 select-text">
-                Email {{ d.notification }}
-                @if (d.lookup) {
-                    · Lookup {{ d.lookup }}
+        <table hlmTable class="tabular-nums select-text">
+            <thead hlmTHead class="sticky top-0 bg-background-surface">
+                <tr>
+                    @for (label of columns; track label) {
+                        <th hlmTh scope="col">{{ label }}</th>
+                    }
+                </tr>
+            </thead>
+            <tbody hlmTBody>
+                @for (d of decisions(); track $index) {
+                    <tr hlmTr>
+                        <td hlmTd>{{ d.notification }}</td>
+                        <td hlmTd>{{ d.lookup || '—' }}</td>
+                        <td hlmTd>{{ d.result }}</td>
+                        <td hlmTd class="type-code-sm wrap-anywhere">{{ d.itemId ?? '—' }}</td>
+                        <td hlmTd>{{ d.hydration ?? '—' }}</td>
+                    </tr>
                 }
-                · {{ d.result }}
-                @if (d.itemId) {
-                    · Item {{ d.itemId }}
-                }
-                @if (d.hydration) {
-                    · {{ d.hydration }}
-                }
-            </p>
-        }
+            </tbody>
+        </table>
     </div>
 }

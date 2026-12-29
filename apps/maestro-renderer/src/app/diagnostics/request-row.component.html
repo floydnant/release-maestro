@@ -1,0 +1,122 @@
+@let r = request();
+<article hlmCollapsible class="request | border-b border-border-subtle">
+    <button
+        hlmBtn
+        hlmCollapsibleTrigger
+        variant="navigation"
+        size="none"
+        class="request-summary | group grid w-full grid-cols-(--request-columns) items-center gap-3 rounded-md p-3 text-left type-body-sm tabular-nums aria-expanded:bg-background-surface"
+    >
+        <time>{{ r.startedAt | date: 'HH:mm:ss.SSS' }}</time>
+        <span>
+            <strong [class.text-content-warning]="r.failed" [class.text-content-primary]="!r.failed">{{
+                r.status ?? (r.failed ? 'Failed' : 'In flight')
+            }}</strong>
+            · {{ r.purpose }}
+        </span>
+        <span class="grid min-w-0">
+            @for (link of links(); track $index) {
+                <span
+                    class="release-url | flex min-w-0 flex-wrap items-baseline gap-x-2"
+                    [class.type-body-xs]="!$first"
+                >
+                    @if (link.url; as url) {
+                        <span
+                            class="truncate"
+                            [class.text-content-primary]="$first"
+                            [hlmOverflowTooltip]="url.href"
+                        >
+                            @if (!$first) {
+                                <span aria-hidden="true">→ </span><span class="sr-only">Redirect to </span>
+                            }
+                            {{ url.pathname.slice(1) }}
+                        </span>
+                        <span class="truncate type-body-xs" [hlmOverflowTooltip]="url.host">{{
+                            url.host
+                        }}</span>
+                    } @else {
+                        <span class="wrap-anywhere">{{ link.raw ?? 'No public release link' }}</span>
+                    }
+                </span>
+            }
+            @if (r.retryAfterMs !== null) {
+                <span class="type-body-xs text-content-warning"
+                    >Retry-After {{ r.retryAfterMs / 1000 | number: '1.0-3' }} s</span
+                >
+            }
+        </span>
+        <span class="text-right wrap-anywhere"
+            ><span class="sr-only">Queued </span>{{ r.queueWaitMs | number }} ms</span
+        >
+        <span class="text-right wrap-anywhere"
+            ><span class="sr-only">Elapsed </span
+            >{{ r.durationMs === null ? '—' : (r.durationMs | number) + ' ms' }}</span
+        >
+        <app-icon
+            name="chevronDown"
+            size="16"
+            aria-hidden="true"
+            class="transition-transform duration-fast ease-standard group-aria-expanded:rotate-180"
+        />
+    </button>
+    <div hlmCollapsibleContent>
+        <div class="grid gap-3 p-4 type-body-sm">
+            <code class="type-code-sm wrap-anywhere select-text"
+                >{{ r.url ?? 'No public release link' }}
+                @if (r.redirectTo) {
+                    → {{ r.redirectTo }}
+                }
+            </code>
+            <dl class="flex flex-wrap gap-x-8 gap-y-2 tabular-nums [&_dt]:text-content-secondary">
+                <div>
+                    <dt>Host</dt>
+                    <dd>{{ r.host }}</dd>
+                </div>
+                <div>
+                    <dt>Chain</dt>
+                    <dd>{{ r.chainId }}</dd>
+                </div>
+                <div>
+                    <dt>Hop</dt>
+                    <dd>{{ r.hop }}</dd>
+                </div>
+                <div>
+                    <dt>Retry</dt>
+                    <dd>{{ r.retry }}</dd>
+                </div>
+                @if (r.headersAt) {
+                    <div>
+                        <dt>Response</dt>
+                        <dd>{{ r.headersAt - r.startedAt | number }} ms</dd>
+                    </div>
+                }
+                @if (r.lookup) {
+                    <div>
+                        <dt>Lookup</dt>
+                        <dd>{{ r.lookup }}</dd>
+                    </div>
+                }
+                @if (r.itemId) {
+                    <div>
+                        <dt>Item</dt>
+                        <dd class="type-code-sm select-text">{{ r.itemId }}</dd>
+                    </div>
+                }
+            </dl>
+            <div class="flex flex-wrap items-center gap-2">
+                @if (r.importId) {
+                    <button hlmBtn variant="outline" size="sm" (click)="openImport.emit(r.importId)">
+                        Import {{ r.importId.slice(0, 8) }}
+                    </button>
+                }
+                @if (operation(); as target) {
+                    <button hlmBtn variant="outline" size="sm" (click)="logs.emit(target)">
+                        Related logs
+                    </button>
+                } @else {
+                    <span class="text-content-secondary">No linked event for this attempt.</span>
+                }
+            </div>
+        </div>
+    </div>
+</article>

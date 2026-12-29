@@ -86,16 +86,15 @@
                     Cancel import
                 </button>
             </div>
-            <app-import-delay [fallback]="importStatus" />
+            <app-import-delay class="ml-5" [fallback]="importStatus" />
             @if (activity.phase === 'finishing') {
                 <!-- No estimate: Bandcamp can hold lookups back for a long time -->
                 <p
                     id="email-import-finishing"
-                    class="email-import-finishing | mt-1 type-body-sm text-content-muted"
+                    class="email-import-finishing | mt-1 ml-8 type-body-sm text-content-secondary"
                 >
-                    Apple Mail has finished exporting. Bandcamp sometimes asks the app to slow down, so
-                    processing can pause for a while. If you cancel, releases already added are kept and the
-                    next import checks the mailbox again.
+                    Apple Mail has finished exporting. Processing may pause if Bandcamp limits requests. If
+                    you cancel, saved releases stay in the feed and the next import checks the mailbox again.
                 </p>
             }
         }

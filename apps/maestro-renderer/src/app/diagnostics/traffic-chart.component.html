@@ -1,69 +1,107 @@
 <div class="flex flex-wrap items-center justify-between gap-2">
     <h2 class="type-section-title">HTTP starts and rate limits</h2>
-    <div class="flex gap-2">
-        <button
-            hlmBtn
-            variant="outline"
-            size="sm"
-            [attr.aria-pressed]="!daily()"
-            (click)="daily.set(false); time.set(null)"
-        >
-            24 hours
-        </button>
-        <button
-            hlmBtn
-            variant="outline"
-            size="sm"
-            [attr.aria-pressed]="daily()"
-            (click)="daily.set(true); time.set(null)"
-        >
-            30 days
-        </button>
-    </div>
-</div>
-<div class="grid gap-2 rounded-lg bg-background-surface p-4">
-    <p class="type-body-sm text-content-muted">
-        Starts per {{ daily() ? 'day' : 'hour' }} · UTC ·
-        <span class="text-content-warning">● HTTP 429 received</span>
-    </p>
-    <div class="traffic-chart | flex h-32 items-stretch gap-1 border-b border-border-subtle">
-        @for (row of rows(); track row.start) {
+    <div role="group" aria-label="Chart range" class="flex gap-1 rounded-xl bg-background-surface p-1">
+        @for (period of periods; track period.daily) {
             <button
                 hlmBtn
-                variant="plain"
-                size="none"
-                class="flex min-w-0 flex-1 flex-col items-center justify-end gap-0 rounded-none hover:bg-background-elevated"
-                [attr.aria-label]="
-                    (row.start | date: 'MMM d HH:mm' : 'UTC') +
-                    ' UTC · ' +
-                    row.starts +
-                    ' starts · ' +
-                    row.limited +
-                    ' HTTP 429s'
-                "
-                [attr.aria-pressed]="selected()?.start === row.start"
-                (focus)="time.set(row.start)"
-                (click)="time.set(row.start)"
+                [variant]="daily() === period.daily ? 'secondary' : 'ghost'"
+                size="sm"
+                [attr.aria-pressed]="daily() === period.daily"
+                (click)="daily.set(period.daily); selection.set(null)"
             >
-                @if (row.limited) {
-                    <span class="text-content-warning">●</span>
-                }
-                <span
-                    class="w-full rounded-t-sm bg-content-secondary"
-                    [class.bg-content-success]="selected()?.start === row.start"
-                    [style.height.%]="row.starts ? row.percent * 0.8 : 1"
-                ></span>
+                {{ period.label }}
             </button>
         }
     </div>
-    <div class="flex justify-between type-body-sm text-content-secondary">
-        <span>{{ rows()[0]?.start | date: 'MMM d HH:mm' : 'UTC' }}</span>
-        <span>{{ now() | date: 'MMM d HH:mm' : 'UTC' }}</span>
+</div>
+<section class="traffic-chart | grid gap-2 rounded-xl bg-background-surface p-4 type-body-sm tabular-nums">
+    <div class="flex items-center justify-between text-content-secondary">
+        <p>Starts per {{ daily() ? 'day' : 'hour' }} · UTC</p>
+        <span class="flex items-center gap-2"
+            ><span class="size-2 rounded-full bg-content-warning"></span> HTTP 429 received</span
+        >
+    </div>
+    <div class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2">
+        <div aria-hidden="true" class="flex flex-col justify-between pt-4 text-right text-content-secondary">
+            <span>{{ peak() ? (peak() | number) : '' }}</span><span>0</span>
+        </div>
+        <div
+            role="group"
+            aria-label="HTTP starts by interval"
+            aria-describedby="interval-help"
+            class="flex h-32 flex-1 items-stretch gap-1 border-b border-border-default"
+        >
+            @for (row of rows(); track row.key; let i = $index) {
+                @let active = selected()?.key === row.key;
+                <button
+                    #bar
+                    hlmBtn
+                    variant="plain"
+                    size="none"
+                    class="group flex min-w-0 flex-1 flex-col items-center justify-end gap-1 rounded-none hover:bg-background-elevated"
+                    [attr.aria-label]="
+                        (row.start | date: 'MMM d HH:mm' : 'UTC') +
+                        ' UTC · ' +
+                        (row.starts | number) +
+                        (row.starts === 1 ? ' start' : ' starts') +
+                        ' · ' +
+                        (row.limited | number) +
+                        ' HTTP 429 ' +
+                        (row.limited === 1 ? 'response' : 'responses')
+                    "
+                    [attr.aria-pressed]="active"
+                    [class.bg-background-elevated]="active && !row.starts"
+                    [tabindex]="active ? 0 : -1"
+                    (keydown)="navigate($event, i)"
+                    (focus)="selection.set(row.key)"
+                    (click)="selection.set(row.key)"
+                >
+                    @if (row.limited) {
+                        <span class="size-2 rounded-full bg-content-warning"></span>
+                    }
+                    <span
+                        class="w-full rounded-t-sm transition-colors duration-fast ease-standard group-hover:bg-content-action"
+                        [class]="active ? 'bg-content-action' : 'bg-border-strong'"
+                        [style.height.%]="row.starts ? row.percent * 0.85 : 1"
+                    ></span>
+                </button>
+            }
+        </div>
+        <div class="col-start-2 mb-1 flex justify-between type-body-xs text-content-secondary">
+            <span>{{ rows()[0]?.start | date: 'MMM d HH:mm' : 'UTC' }}</span>
+            <span id="interval-help">Use ← and → to explore</span>
+            <span>{{ now() | date: 'MMM d HH:mm' : 'UTC' }}</span>
+        </div>
     </div>
     @if (selected(); as row) {
-        <p class="type-body-sm tabular-nums">
-            {{ row.start | date: 'MMM d HH:mm' : 'UTC' }} UTC · {{ row.starts }} starts · {{ row.feed }} feed
-            · {{ row.import }} import · {{ row.preview }} preview · {{ row.limited }} HTTP 429s
-        </p>
+        <div class="flex items-center gap-4 border-t border-border-subtle pt-3">
+            <time class="type-label-md text-content-action"
+                >{{ row.start | date: (daily() ? 'MMM d' : 'MMM d, HH:mm') : 'UTC' }} UTC</time
+            >
+            <dl
+                class="flex flex-1 flex-wrap justify-around gap-2 [&_dd]:type-label-md [&_dt]:text-content-secondary [&>div]:flex [&>div]:gap-2"
+            >
+                <div>
+                    <dt>Starts</dt>
+                    <dd>{{ row.starts | number }}</dd>
+                </div>
+                <div>
+                    <dt>Feed</dt>
+                    <dd>{{ row.feed | number }}</dd>
+                </div>
+                <div>
+                    <dt>Import</dt>
+                    <dd>{{ row.import | number }}</dd>
+                </div>
+                <div>
+                    <dt>Preview</dt>
+                    <dd>{{ row.preview | number }}</dd>
+                </div>
+                <div>
+                    <dt>HTTP 429</dt>
+                    <dd [class.text-content-warning]="row.limited">{{ row.limited | number }}</dd>
+                </div>
+            </dl>
+        </div>
     }
-</div>
+</section>

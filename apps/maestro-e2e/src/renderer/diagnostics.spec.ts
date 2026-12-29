@@ -235,7 +235,7 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await page.addInitScript(() => {
         const importId = '40687d20-ae63-4d23-8146-08fb1ca5924b'
         const sessionId = 'cd08a93f-c86b-4d4a-9b1d-3d33237d2954'
-        const now = Date.now()
+        const now = Date.parse('2026-10-12T15:26:34Z')
         let first = true
         let single = false
         Reflect.set(window, 'resumeTraffic', () => {
@@ -400,7 +400,10 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
                                 affected: 0,
                             },
                         ],
-                        decisions: [{ importId, notification: 1, lookup: 1, result: 'pending' }],
+                        decisions: [
+                            { importId, notification: 1, lookup: 1, result: 'pending' },
+                            { importId, notification: 2, lookup: 0, result: 'direct' },
+                        ],
                         requests: [...Array<number>(29).fill(503), 302, 429].map((status, hop) => ({
                             status,
                             importId: status === 503 ? undefined : importId,
@@ -417,6 +420,7 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
                             durationMs: 500,
                             failed: status >= 400,
                             retryAfterMs: hop ? 10000 : null,
+                            url: status === 429 ? 'https://demo.invalid/album/northern-lights' : undefined,
                             redirectTo: status === 302 ? 'https://demo.invalid/album/demo' : undefined,
                         })),
                     },
@@ -432,12 +436,44 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await page.getByRole('button', { name: 'Bandcamp', exact: true }).click()
     await page.getByRole('button', { name: 'Retry' }).press('Enter')
     await expect(page.getByRole('button', { name: 'Gate' })).toBeFocused()
-    await expect(page.getByText('2 admissions · 112 local limit')).toBeVisible()
+    await expect(page.getByText('2 local admissions')).toBeVisible()
     await page.getByRole('button', { name: 'Traffic' }).click()
-    await expect(page.getByRole('button', { name: /2 starts · 1 HTTP 429s/ })).toBeVisible()
+    const latest = page.getByRole('button', { name: /2 starts · 1 HTTP 429 response/ })
+    await page.getByRole('button', { name: '24 hours' }).press('Tab')
+    await expect(page.getByRole('button', { name: '30 days' })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(latest).toBeFocused()
+    await latest.press('ArrowLeft')
+    await expect(latest).toHaveAttribute('aria-pressed', 'false')
+    await page.keyboard.press('End')
+    await expect(latest).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('group', { name: 'HTTP starts by interval' }).locator(':focus')).toHaveCount(
+        0,
+    )
+    const bars = page.getByRole('group', { name: 'HTTP starts by interval' }).getByRole('button')
+    // Tab can reach the old interval before the range change renders. The last day
+    // and the midnight hour share a start time but represent different intervals.
+    for (const [range, count] of [
+        ['30 days', 30],
+        ['24 hours', 24],
+    ] as const) {
+        const control = page.getByRole('button', { name: range })
+        await control.focus()
+        await control.evaluate(button => {
+            button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+            document
+                .querySelector<HTMLElement>('[aria-label="HTTP starts by interval"] [tabindex="0"]')
+                ?.focus()
+        })
+        await expect(bars).toHaveCount(count)
+        await expect(bars.last()).toBeFocused()
+    }
+    await page.keyboard.press('Home')
+    await expect(bars.first()).toBeFocused()
     await page.getByRole('button', { name: 'Gate' }).click()
     await page.getByRole('button', { name: /Rate limited/ }).click()
-    const disclosure = page.getByRole('button', { name: /incremental · manual/ })
+    const disclosure = page.getByRole('button', { name: /incremental · manual/i })
     await expect(disclosure).toBeFocused()
     await disclosure.press('Enter')
     await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
@@ -452,6 +488,7 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await page.getByRole('button', { name: 'Retry' }).click()
     await expect(disclosure).toBeFocused()
     await expect(page.getByText('Up to 19 later emails held')).toBeVisible()
+    await expect(page.getByRole('row', { name: /2 — direct/ })).toBeVisible()
     await page.getByRole('button', { name: 'Search requests' }).focus()
     await expect(disclosure).not.toBeInViewport()
     await page.evaluate(() => Reflect.get(window, 'inspectCurrent')())
@@ -459,13 +496,25 @@ test('Bandcamp follows a stalled import through a 429, a redirect and its exact 
     await expect(disclosure).toBeInViewport()
     await page.getByRole('button', { name: 'Search requests' }).click()
     await expect(page.getByRole('searchbox')).toBeFocused()
-    await expect(page.getByText(/demo.invalid/)).toBeVisible()
+    await expect(
+        page.getByRole('button', { name: /302 · import.*Redirect to.*album\/demo.*demo.invalid/ }),
+    ).toBeVisible()
     await page.getByRole('button', { name: 'Clear', exact: true }).click()
     await page.getByRole('button', { name: 'More requests' }).press('Enter')
-    await expect(page.locator('[data-attempt]').last().getByText('503 · preview')).toBeFocused()
-    await expect(page.getByText('No linked event for this attempt.')).toHaveCount(29)
+    const lastRequest = page
+        .locator('[data-attempt]')
+        .last()
+        .getByRole('button', { name: /503 · preview/ })
+    await expect(lastRequest).toBeFocused()
+    await lastRequest.press('Enter')
+    await expect(page.getByText('No linked event for this attempt.').last()).toBeVisible()
     await page.getByRole('searchbox').fill('429')
-    await expect(page.getByText('Retry-After 10000 ms')).toBeVisible()
+    const limited = page.getByRole('button', { name: /429 · import/ })
+    await expect(limited).toContainText('album/northern-lights')
+    await expect(limited).toContainText('Retry-After 10 s')
+    await limited.press('Enter')
+    await expect(limited).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByText('https://demo.invalid/album/northern-lights', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Related logs' }).click()
     await expect(page.getByRole('textbox', { name: 'Operation' })).toHaveValue('chain 1')
     await expect(page.getByRole('button', { name: 'bandcamp.http.rate-limited', exact: true })).toHaveCount(1)

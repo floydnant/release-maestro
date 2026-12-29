@@ -1,5 +1,5 @@
-<main class="bandcamp | mx-auto grid max-w-6xl gap-5 p-6">
-    <nav #tabsNav aria-label="Bandcamp" class="flex flex-wrap gap-1">
+<main class="bandcamp | mx-auto grid max-w-6xl grid-cols-1 gap-5 p-5 lg:p-6">
+    <nav #tabsNav aria-label="Bandcamp" class="flex w-fit gap-1 rounded-xl bg-background-surface p-1">
         @for (name of tabs; track name) {
             <button
                 hlmBtn
@@ -13,140 +13,60 @@
         }
     </nav>
     @if (state(); as view) {
-        @let gate = view.gate;
-        @let total = totals();
         @switch (tab()) {
             @case ('Gate') {
-                <section class="grid gap-3">
-                    <div class="flex items-center justify-between gap-3">
-                        <h2 class="type-section-title">App request policy</h2>
-                        <time class="type-body-sm text-content-muted"
-                            >Updated {{ view.now | date: 'HH:mm:ss' }}</time
-                        >
-                    </div>
-                    @if (view.delay; as reason) {
-                        <button
-                            hlmBtn
-                            variant="navigation"
-                            size="none"
-                            class="justify-start rounded-lg bg-background-surface p-3"
-                            data-open-import
-                            (click)="openImport(reason.importId)"
-                        >
-                            Email import · {{ delayLabels[reason.phase] }} · View import
-                        </button>
-                    }
-                    <div class="grid grid-cols-3 gap-3">
-                        <div class="grid gap-2 rounded-lg bg-background-surface p-4">
-                            <span class="type-label-sm text-content-muted">Active</span>
-                            <strong class="type-hero-title">{{
-                                gate.activeForeground + gate.activeBackground
-                            }}</strong>
-                            <span class="type-body-sm"
-                                >{{ gate.activeForeground }} feed ·
-                                {{ gate.activeBackground }} background</span
-                            >
-                        </div>
-                        <div class="grid gap-2 rounded-lg bg-background-surface p-4">
-                            <span class="type-label-sm text-content-muted">Queued</span>
-                            <strong class="type-hero-title">{{ gate.queued }}</strong>
-                            <span class="type-body-sm"
-                                >{{ gate.queuedByPurpose.feed }} feed ·
-                                {{ gate.queuedByPurpose.import }} import ·
-                                {{ gate.queuedByPurpose.preview }} preview</span
-                            >
-                        </div>
-                        <div class="grid gap-2 rounded-lg bg-background-surface p-4">
-                            <span class="type-label-sm text-content-muted">Remaining in 5 minutes</span>
-                            <strong class="type-hero-title">{{
-                                gate.windowStarts >= gate.windowLimit
-                                    ? 0
-                                    : gate.windowLimit - gate.windowStarts
-                            }}</strong>
-                            <span class="type-body-sm"
-                                >{{ gate.windowStarts }} admissions · {{ gate.windowLimit }} local limit</span
-                            >
-                        </div>
-                    </div>
-                    <p class="type-body-sm text-content-muted">
-                        The app reserves capacity for the feed. Bandcamp’s quota is unknown. Several limits
-                        can apply at once.
-                    </p>
-                    <dl
-                        class="grid grid-cols-[12rem_1fr] gap-y-3 border-t border-border-subtle pt-4 type-body-md"
-                    >
-                        <dt>Background spacing</dt>
-                        <dd>
-                            {{ gate.backgroundIntervalMs }} ms · {{ gate.backgroundLimit }} concurrent slots
-                        </dd>
-                        <dt>Feed priority</dt>
-                        <dd>
-                            {{
-                                gate.foregroundLeases || gate.activeForeground
-                                    ? 'Active'
-                                    : gate.quietUntil > view.now
-                                      ? 'Finishing'
-                                      : 'Idle'
-                            }}
-                        </dd>
-                        <dt>Local pacing</dt>
-                        <dd>
-                            {{
-                                gate.readyAt > view.now
-                                    ? 'Earliest start at ' + (gate.readyAt | date: 'MMM d, HH:mm:ss.SSS')
-                                    : 'No timed wait'
-                            }}
-                        </dd>
-                        <dt>Shared cooldown</dt>
-                        <dd [class.text-content-warning]="gate.cooldownUntil > view.now">
-                            {{
-                                gate.cooldownUntil > view.now
-                                    ? 'Until ' + (gate.cooldownUntil | date: 'MMM d, HH:mm:ss')
-                                    : 'Inactive'
-                            }}
-                            · {{ gate.epoch }} this session
-                        </dd>
-                        <dt>Latest app backoff</dt>
-                        <dd>{{ gate.backoffMs / 1000 }} s</dd>
-                        <dt>Server Retry-After</dt>
-                        <dd>
-                            {{
-                                gate.serverUntil
-                                    ? (gate.serverUntil | date: 'MMM d, HH:mm:ss')
-                                    : 'No deadline received'
-                            }}
-                        </dd>
-                    </dl>
-                </section>
+                <app-gate [view]="view" (inspect)="openImport($event)" />
             }
             @case ('Traffic') {
+                @let total = totals();
                 <app-traffic-chart [points]="intervals()" [now]="view.now" />
-                <section class="grid gap-3">
-                    <h2 class="type-section-title">Available history · up to 30 days</h2>
-                    <p>
-                        {{ total.starts }} HTTP starts · {{ total.feed }} feed · {{ total.import }} import ·
-                        {{ total.preview }} preview
-                    </p>
-                    <p>
-                        {{ total.rateLimited }} HTTP 429s · {{ total.cooldowns }} cooldowns ·
-                        {{ total.affected }} affected releases across cooldowns · {{ total.refused }} local
-                        refusals
-                    </p>
-                    <p>
-                        {{ total.admissions }} admissions · {{ total.cacheHits }} cache hits ({{
-                            total.afterAdmission
-                        }}
-                        after admission) · {{ total.retries }} retries · {{ total.redirects }} redirects
-                    </p>
-                    <p>
-                        {{ total.failed }} unsuccessful attempts ·
-                        {{ total.finished ? (total.durationMs / total.finished | number: '1.0-1') : '—' }} ms
-                        mean time per finished attempt
-                    </p>
+                <section class="grid gap-4">
+                    <div class="flex items-baseline justify-between gap-2">
+                        <h2 class="type-section-title">Available history</h2>
+                        <span class="type-body-sm text-content-secondary">Up to 30 days</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-6 border-t border-border-subtle pt-4">
+                        <app-metric-group
+                            title="HTTP starts"
+                            [metrics]="[
+                                ['Total', total.starts],
+                                ['Feed', total.feed],
+                                ['Import', total.import],
+                                ['Preview', total.preview],
+                                ['Redirects', total.redirects],
+                                ['Retries', total.retries],
+                            ]"
+                        />
+                        <app-metric-group
+                            title="Limits"
+                            [metrics]="[
+                                ['HTTP 429', total.rateLimited],
+                                ['Cooldowns', total.cooldowns],
+                                ['Affected releases across cooldowns', total.affected],
+                                ['Local refusals', total.refused],
+                                ['Admissions', total.admissions],
+                            ]"
+                        />
+                        <app-metric-group
+                            title="Outcomes"
+                            [metrics]="[
+                                ['Cache hits', total.cacheHits],
+                                ['Hits after admission', total.afterAdmission],
+                                ['Unsuccessful attempts', total.failed],
+                                [
+                                    'Mean per finished attempt (ms)',
+                                    total.finished ? total.durationMs / total.finished : null,
+                                ],
+                            ]"
+                        />
+                    </div>
                 </section>
             }
             @case ('Imports') {
-                <h2 tabindex="-1" class="type-section-title">Email imports · up to 30 days</h2>
+                <div class="flex items-baseline justify-between">
+                    <h2 tabindex="-1" class="type-section-title">Email imports</h2>
+                    <span class="type-body-sm text-content-secondary">Up to 30 days</span>
+                </div>
                 @if (missing()) {
                     <p role="status">That import is no longer available.</p>
                 }
@@ -157,16 +77,27 @@
                                 hlmBtn
                                 size="none"
                                 variant="navigation"
-                                class="flex w-full flex-wrap gap-3 p-4"
+                                class="import-header | group grid w-full grid-cols-[1rem_minmax(0,1.5fr)_1fr_1fr_0.8fr_0.8fr] gap-3 rounded-lg px-4 py-3 text-left type-body-sm tabular-nums"
                                 [attr.aria-expanded]="row.importId === selected()"
                                 (click)="selected.set(row.importId === selected() ? '' : row.importId)"
                             >
-                                <strong>{{ row.mode }} · {{ row.trigger }}</strong>
+                                <app-icon
+                                    name="navigationForward"
+                                    size="16"
+                                    class="transition-transform duration-fast ease-standard group-aria-expanded:rotate-90"
+                                    aria-hidden="true"
+                                />
+                                <strong class="type-label-md text-content-primary first-letter:uppercase"
+                                    >{{ row.mode }} · {{ row.trigger }}</strong
+                                >
                                 <time>{{ row.start | date: 'MMM d, HH:mm:ss' }}</time>
-                                <span>{{ row.saved }} saved · {{ row.end - row.start | number }} ms</span>
+                                <span class="text-right">{{ row.saved | number }} processed</span>
+                                <span class="text-right">{{ row.end - row.start | number }} ms</span>
                                 <span
-                                    class="ml-auto"
+                                    class="text-right type-label-sm capitalize"
                                     [class.text-content-warning]="row.outcome === 'failed' || row.skipped > 0"
+                                    [class.text-content-success]="row.outcome === 'completed' && !row.skipped"
+                                    [class.text-content-action]="row.outcome === 'running' && !row.skipped"
                                     >{{ row.outcome }}</span
                                 >
                             </button>
@@ -189,11 +120,13 @@
                 }
             }
             @case ('Requests') {
-                <div class="flex items-center gap-3">
+                <div class="flex flex-wrap items-center gap-3">
+                    <h2 class="mr-auto type-section-title">Recent requests</h2>
                     <input
                         hlmInput
                         type="search"
                         #search
+                        class="max-w-sm"
                         aria-label="Search recent requests"
                         placeholder="Search URL, status, purpose or ID"
                         [value]="query()"
@@ -201,66 +134,33 @@
                     />
                     <button hlmBtn variant="ghost" (click)="query.set('')">Clear</button>
                 </div>
-                <p class="type-body-sm text-content-muted">
-                    {{ requests().length }} matches · Latest 1,000 HTTP attempts in this session. Request
-                    details are lost on restart. {{ view.evicted }} evicted.
+                <p class="flex flex-wrap gap-2 type-body-sm text-content-secondary">
+                    <span class="mr-auto tabular-nums"
+                        >{{ requests().length | number }}
+                        {{ requests().length === 1 ? 'match' : 'matches' }}</span
+                    >
+                    Latest 1,000 attempts, kept in memory until restart.
+                    @if (view.evicted) {
+                        <span class="text-content-warning">{{ view.evicted | number }} evicted.</span>
+                    }
                 </p>
-                <section>
+                <section class="requests | [--request-columns:6.5rem_7.5rem_minmax(0,1fr)_5rem_5rem_1rem]">
+                    <div
+                        aria-hidden="true"
+                        class="request-columns | grid grid-cols-(--request-columns) gap-3 border-b border-border-subtle px-3 pb-2 type-label-sm text-content-secondary"
+                    >
+                        <span>Time</span><span>Status · Purpose</span><span>Release</span
+                        ><span class="text-right">Queued</span><span class="text-right">Elapsed</span>
+                    </div>
                     @for (r of requests().slice(0, limit()); track r.id) {
-                        <article
+                        <app-request-row
                             [attr.data-attempt]="r.id"
-                            class="grid gap-2 border-b border-border-subtle py-3"
-                        >
-                            <div class="flex flex-wrap items-center gap-3 type-body-sm">
-                                <time>{{ r.startedAt | date: 'HH:mm:ss.SSS' }}</time>
-                                <strong data-status tabindex="-1" [class.text-content-warning]="r.failed"
-                                    >{{ r.status ?? (r.failed ? 'Failed' : 'In flight') }} ·
-                                    {{ r.purpose }}</strong
-                                >
-                                <span
-                                    >{{ r.host }} · Chain {{ r.chainId }} · Hop {{ r.hop }} · Retry
-                                    {{ r.retry }}</span
-                                >
-                                <span class="ml-auto"
-                                    >{{ r.queueWaitMs }} ms queued · {{ r.durationMs ?? '—' }} ms
-                                    elapsed</span
-                                >
-                            </div>
-                            <code class="type-code-sm wrap-anywhere select-text"
-                                >{{ r.url ?? 'No public release link' }}
-                                @if (r.redirectTo) {
-                                    → {{ r.redirectTo }}
-                                }
-                            </code>
-                            <div class="flex flex-wrap items-center gap-2 type-body-sm text-content-muted">
-                                @if (r.headersAt) {
-                                    Response in {{ r.headersAt - r.startedAt }} ms
-                                }
-                                @if (r.retryAfterMs !== null) {
-                                    · Retry-After {{ r.retryAfterMs }} ms
-                                }
-                                @if (r.lookup) {
-                                    · Lookup {{ r.lookup }}
-                                }
-                                @if (r.itemId) {
-                                    · Item {{ r.itemId }}
-                                }
-                                @if (r.importId) {
-                                    <button hlmBtn variant="ghost" size="sm" (click)="openImport(r.importId)">
-                                        Import {{ r.importId.slice(0, 8) }}
-                                    </button>
-                                }
-                                @if (r.status === 429 || r.itemId || r.importId) {
-                                    <button hlmBtn variant="ghost" size="sm" (click)="related(r)">
-                                        Related logs
-                                    </button>
-                                } @else {
-                                    <span>No linked event for this attempt.</span>
-                                }
-                            </div>
-                        </article>
+                            [request]="r"
+                            (openImport)="openImport($event)"
+                            (logs)="inspect.emit({ session: session(), operation: $event })"
+                        />
                     } @empty {
-                        <p>No matching requests in memory.</p>
+                        <p class="py-8 text-center text-content-secondary">No matching requests in memory.</p>
                     }
                 </section>
                 @if (requests().length > limit()) {

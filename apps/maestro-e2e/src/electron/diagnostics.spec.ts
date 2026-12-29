@@ -89,9 +89,13 @@ test('Diagnostics is a single isolated observer across focus, pause and reload',
         await main.evaluate(id => window.maestro.inspectImport(id), importId)
         await expect(viewer.getByText('That import is no longer available.')).toBeVisible()
         await viewer.getByRole('button', { name: 'Traffic', exact: true }).click()
-        await expect(viewer.getByRole('button', { name: /UTC · 0 starts · 0 HTTP 429s/ })).toHaveCount(24)
+        await expect(
+            viewer.getByRole('button', { name: /UTC · 0 starts · 0 HTTP 429 responses/ }),
+        ).toHaveCount(24)
         await viewer.getByRole('button', { name: '30 days', exact: true }).click()
-        await expect(viewer.getByRole('button', { name: /UTC · 0 starts · 0 HTTP 429s/ })).toHaveCount(30)
+        await expect(
+            viewer.getByRole('button', { name: /UTC · 0 starts · 0 HTTP 429 responses/ }),
+        ).toHaveCount(30)
         await viewer.keyboard.press('ControlOrMeta+f')
         const search = viewer.getByRole('searchbox', { name: 'Search logs' })
         await expect(search).toBeFocused()

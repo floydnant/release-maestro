@@ -1,0 +1,119 @@
+@let gate = view().gate;
+@let now = view().now;
+@let cooling = gate.cooldownUntil > now;
+@let waiting = gate.queuedByPurpose.import || gate.queuedByPurpose.preview;
+@let remaining = gate.windowStarts < gate.windowLimit ? gate.windowLimit - gate.windowStarts : 0;
+<div class="flex items-center justify-between gap-3">
+    <h2 class="type-section-title">Request activity</h2>
+    <time class="type-body-sm text-content-secondary">Updated {{ now | date: 'HH:mm:ss' }}</time>
+</div>
+@if (view().delay; as reason) {
+    <button
+        hlmBtn
+        variant="navigation"
+        size="none"
+        data-open-import
+        class="import-delay | flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border-subtle bg-background-surface px-4 py-3 text-left"
+        (click)="inspect.emit(reason.importId)"
+    >
+        <app-icon name="email" size="18" aria-hidden="true" />
+        <span class="type-label-md text-content-primary">Email import</span>
+        <span class="type-body-sm" [class.text-content-warning]="reason.phase === 'cooldown'">{{
+            delayLabels[reason.phase]
+        }}</span>
+        @if (reason.until && reason.until > now) {
+            <time class="type-body-sm text-content-secondary"
+                >Until {{ reason.until | date: 'MMM d, HH:mm:ss' }}</time
+            >
+        }
+        <span class="ml-auto flex items-center gap-1 type-label-sm text-content-action"
+            >View import <app-icon name="navigationForward" size="16" aria-hidden="true"
+        /></span>
+    </button>
+}
+<div
+    class="gate-counts | grid grid-cols-3 divide-x divide-border-subtle rounded-xl bg-background-surface py-4"
+>
+    <div class="grid content-start gap-1 px-4">
+        <h3 class="type-label-md text-content-secondary">Active</h3>
+        <strong class="type-hero-title">{{ gate.activeForeground + gate.activeBackground }}</strong>
+        <p class="type-body-sm text-content-secondary">
+            {{ gate.activeForeground }} feed · {{ gate.activeBackground }} background
+        </p>
+    </div>
+    <div class="grid content-start gap-1 px-4">
+        <h3 class="type-label-md text-content-secondary">Queued</h3>
+        <strong class="type-hero-title">{{ gate.queued }}</strong>
+        <p class="type-body-sm text-content-secondary">
+            {{ gate.queuedByPurpose.feed }} feed · {{ gate.queuedByPurpose.import }} import ·
+            {{ gate.queuedByPurpose.preview }} preview
+        </p>
+    </div>
+    <div class="grid content-start gap-1 px-4">
+        <h3 class="type-label-md text-content-secondary">5-minute capacity left</h3>
+        <strong class="type-hero-title"
+            >{{ remaining }}
+            <span class="type-section-title text-content-secondary">/ {{ gate.windowLimit }}</span></strong
+        >
+        <p class="type-body-sm text-content-secondary">
+            {{ gate.windowStarts }} local {{ gate.windowStarts === 1 ? 'admission' : 'admissions' }}
+        </p>
+    </div>
+</div>
+<div class="gate-policy | grid grid-cols-2 gap-6 lg:gap-10">
+    <section>
+        <h3 class="mb-3 border-b border-border-subtle pb-2 type-label-md">Local pacing</h3>
+        <dl
+            class="grid grid-cols-[minmax(0,auto)_1fr] gap-3 type-body-sm [&>dd]:text-right [&>dt]:text-content-secondary"
+        >
+            <dt>Background spacing</dt>
+            <dd>{{ gate.backgroundIntervalMs / 1000 | number: '1.0-3' }} s</dd>
+            <dt>Concurrent slots</dt>
+            <dd>{{ gate.backgroundLimit }}</dd>
+            <dt>Feed priority</dt>
+            <dd>
+                {{
+                    gate.foregroundLeases || gate.activeForeground
+                        ? 'Active'
+                        : gate.quietUntil > now
+                          ? 'Finishing'
+                          : 'Idle'
+                }}
+            </dd>
+            <dt>Earliest background start</dt>
+            <dd>
+                {{
+                    !waiting
+                        ? 'No queued work'
+                        : gate.readyAt > now
+                          ? (gate.readyAt | date: 'MMM d, HH:mm:ss.SSS')
+                          : 'No timed wait'
+                }}
+            </dd>
+        </dl>
+    </section>
+    <section>
+        <h3 class="mb-3 border-b border-border-subtle pb-2 type-label-md">Rate limits</h3>
+        <dl
+            class="grid grid-cols-[minmax(0,auto)_1fr] gap-3 type-body-sm [&>dd]:text-right [&>dt]:text-content-secondary"
+        >
+            <dt>Shared cooldown</dt>
+            <dd [class.text-content-warning]="cooling">
+                {{ cooling ? 'Until ' + (gate.cooldownUntil | date: 'MMM d, HH:mm:ss') : 'Inactive' }}
+            </dd>
+            <dt>Cooldowns this session</dt>
+            <dd>{{ gate.epoch }}</dd>
+            <dt>Latest app backoff</dt>
+            <dd>{{ gate.backoffMs / 1000 }} s</dd>
+            <dt>Server Retry-After</dt>
+            <dd>
+                {{ gate.serverUntil ? (gate.serverUntil | date: 'MMM d, HH:mm:ss') : 'No deadline received' }}
+            </dd>
+        </dl>
+    </section>
+</div>
+<footer class="grid gap-2 border-t border-border-subtle pt-4 type-body-sm text-content-secondary">
+    <p>
+        The app reserves capacity for the feed. Several limits can apply at once. Bandcamp’s quota is unknown.
+    </p>
+</footer>

@@ -265,7 +265,7 @@ test.describe('manual import', () => {
         await expect(importNow).toBeDisabled()
         const cancel = settingsPage.getByRole('button', { name: 'Cancel import' })
         await expect(cancel).toHaveAccessibleDescription(
-            'Apple Mail has finished exporting. Bandcamp sometimes asks the app to slow down, so processing can pause for a while. If you cancel, releases already added are kept and the next import checks the mailbox again.',
+            'Apple Mail has finished exporting. Processing may pause if Bandcamp limits requests. If you cancel, saved releases stay in the feed and the next import checks the mailbox again.',
         )
 
         await controller.emit('email-import-progress', {
@@ -288,7 +288,7 @@ test.describe('manual import', () => {
         await expect(result).toHaveText('Last import was cancelled.')
         await expect(result).toBeFocused()
         await expect(settingsPage.getByText(/Processing emails/)).toBeHidden()
-        await expect(settingsPage.getByText(/can pause for a while/)).toBeHidden()
+        await expect(settingsPage.getByText(/Processing may pause/)).toBeHidden()
         await expect(importNow).toBeEnabled()
     })
 
