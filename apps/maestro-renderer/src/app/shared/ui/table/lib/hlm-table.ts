@@ -96,7 +96,7 @@ export class HlmTr {
 })
 export class HlmTh {
     constructor() {
-        classes(() => hlm('h-10 px-3 text-left align-middle type-label-sm text-content-muted'))
+        classes(() => hlm('h-10 px-3 text-left align-middle type-label-sm text-content-secondary'))
     }
 }
 

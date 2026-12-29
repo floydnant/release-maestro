@@ -69,7 +69,10 @@ describe('Diagnostics viewer', () => {
         expect(read.mock.calls).toEqual([[null], [null]])
     })
     it('groups within an operation and keeps partial problems visible alongside completion', () => {
-        expect(outcome(entry)).toBe('Library scan · completed · 53 ms · 4 cover errors')
+        expect(outcome({ ...entry, fields: { ...entry.fields, durationMs: 125340 } })).toEqual({
+            title: 'Library scan · completed',
+            details: '125,340 ms · 4 cover errors',
+        })
         expect(
             groupProblems([entry, { ...entry, seq: 6 }, { ...entry, sessionId: 'b' }]).map(g => g.count),
         ).toEqual([2, 1])

@@ -47,7 +47,9 @@ for (const [width, height] of [
                     },
                     pin: async () => undefined,
                     logDiagnostic: async () => undefined,
-                    copyEvent: async () => undefined,
+                    copyEvent: async () => {
+                        throw new Error('Clipboard unavailable')
+                    },
                 }
                 Reflect.set(window, 'diagnostics', diagnostics)
             })
@@ -68,6 +70,20 @@ for (const [width, height] of [
             expect(await page.getByRole('row').count()).toBeLessThan(90)
             await item.click()
             const details = page.getByRole('complementary', { name: 'Event details' })
+            await expect(details).toBeInViewport()
+            await page.keyboard.press('Escape')
+            await expect(details).toHaveCount(0)
+            await expect(item).toBeFocused()
+            await item.press('Enter')
+            await expect(details.getByRole('button', { name: 'Copy event' })).toBeFocused()
+            await page.keyboard.press('Enter')
+            const status = details.getByRole('status')
+            await expect(status).toHaveText('Could not copy. Select the text instead.')
+            // A screen-reader-only live region still has a one-pixel box.
+            await expect.poll(async () => (await status.boundingBox())?.height ?? 0).toBeGreaterThan(1)
+            await page.keyboard.press('Escape')
+            await expect(item).toBeFocused()
+            await item.press('Enter')
             await expect(details).toBeInViewport()
             const region = page.getByRole('region', { name: 'Events' })
             await item.focus()
@@ -195,7 +211,8 @@ test('Overview updates outcomes during keyboard navigation and clears a previous
     const latest = page.getByRole('button', { name: /Show latest problems · problem[.]10/ })
     await expect(latest).toBeVisible()
     await expect(last).toBeFocused()
-    await latest.focus()
+    await last.press('Tab')
+    await expect(latest).toBeFocused()
     // All ten held groups recur. The new group drops out again before the reader clicks.
     await page.evaluate(() => Reflect.get(window, 'burst')(21))
     await expect(page.getByRole('heading', { name: 'Recent problems' })).toBeFocused()

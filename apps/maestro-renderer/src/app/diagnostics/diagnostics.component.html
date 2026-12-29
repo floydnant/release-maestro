@@ -1,13 +1,13 @@
 <header
     class="diagnostics-header | flex flex-wrap items-center gap-4 border-b border-border-subtle bg-background-surface px-6 py-3"
 >
-    <h1 class="type-section-title">Diagnostics</h1>
+    <h1 class="border-r border-border-default pr-5 type-section-title">Diagnostics</h1>
     <nav #navigation aria-label="Diagnostics" class="flex flex-wrap gap-1">
         @for (item of sections; track item) {
             <button
                 hlmBtn
-                size="sm"
-                [variant]="section() === item ? 'secondary' : 'ghost'"
+                size="default"
+                variant="navigation"
                 [attr.aria-current]="section() === item ? 'page' : null"
                 (click)="show(item)"
             >
@@ -18,7 +18,7 @@
     <button
         hlmBtn
         size="sm"
-        [variant]="pinned() ? 'default' : 'outline'"
+        [variant]="pinned() ? 'secondary' : 'outline'"
         class="ml-auto"
         [attr.aria-pressed]="pinned()"
         (click)="pin()"

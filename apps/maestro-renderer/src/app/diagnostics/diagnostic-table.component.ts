@@ -1,5 +1,8 @@
-import { DatePipe } from '@angular/common'
+import { DatePipe, DecimalPipe } from '@angular/common'
 import {
+    afterNextRender,
+    inject,
+    Injector,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -15,6 +18,8 @@ import { HlmInput } from '@spartan-ng/helm/input'
 import { HlmSelectImports } from '@spartan-ng/helm/select'
 import { HlmTableImports } from '@spartan-ng/helm/table'
 import { HlmOverflowTooltip } from '@spartan-ng/helm/tooltip'
+import { HlmCollapsibleImports } from '@spartan-ng/helm/collapsible'
+import { IconComponent } from '../shared/components/icon/icon.component'
 import { DiagnosticDetailsComponent } from './diagnostic-details.component'
 import { eventKey, operation } from './viewer-state'
 
@@ -55,16 +60,19 @@ export function matches(row: DiagnosticRecord, f: Filter) {
     selector: 'app-diagnostic-table',
     imports: [
         DatePipe,
+        DecimalPipe,
         HlmButton,
         HlmInput,
         HlmTableImports,
         HlmSelectImports,
+        HlmCollapsibleImports,
+        IconComponent,
         HlmOverflowTooltip,
         DiagnosticDetailsComponent,
     ],
     templateUrl: './diagnostic-table.component.html',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    host: { class: 'flex min-h-0 flex-1 flex-col' },
+    host: { class: 'flex min-h-0 flex-1 flex-col', '(keydown.escape)': 'escape($event)' },
 })
 export class DiagnosticTableComponent {
     readonly entries = input.required<DiagnosticRecord[]>()
@@ -78,6 +86,10 @@ export class DiagnosticTableComponent {
         operation: this.scope().operation,
         Session: this.scope().session,
     }))
+    readonly filterCount = computed(() => {
+        const f = this.filter()
+        return [...filters.map(key => f[key]), f.after, f.before].filter(Boolean).length
+    })
     readonly arrivals = input.required<number>()
     readonly paused = signal<{ rows: DiagnosticRecord[]; arrivals: number } | null>(null)
     // Freeze only the live edge. Late backfill stays searchable beneath it.
@@ -172,8 +184,42 @@ export class DiagnosticTableComponent {
         }
         this.offset.set(offset)
     }
-    toggle(row: DiagnosticRecord) {
+    private readonly injector = inject(Injector)
+    private readonly panel = viewChild<ElementRef<HTMLElement>>('panel')
+    private expandedButton() {
+        return this.viewport().nativeElement.querySelector<HTMLButtonElement>('button[aria-expanded=true]')
+    }
+    escape(event: Event) {
+        const target = event.target
+        if (
+            this.selected() &&
+            target instanceof Node &&
+            (this.viewport().nativeElement.contains(target) || this.panel()?.nativeElement.contains(target))
+        ) {
+            event.preventDefault()
+            this.close()
+        }
+    }
+    close() {
+        const button = this.expandedButton()
+        this.selected.set(null)
+        const destination = button ?? this.viewport().nativeElement
+        destination.focus({ preventScroll: true })
+        button?.scrollIntoView({ block: 'nearest' })
+    }
+    toggle(row: DiagnosticRecord, activation: MouseEvent) {
         this.pause()
         this.selected.set(this.selectedKey() === eventKey(row) ? null : row)
+        if (this.selected())
+            afterNextRender(
+                () => {
+                    const panel = this.panel()?.nativeElement
+                    this.expandedButton()?.scrollIntoView({ block: 'nearest' })
+                    panel?.scrollTo(0, 0)
+                    if (activation.detail === 0 && this.selected() === row)
+                        panel?.querySelector('button')?.focus({ preventScroll: true })
+                },
+                { injector: this.injector },
+            )
     }
 }

@@ -1,24 +1,67 @@
 @let event = entry();
-<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-    <code class="min-w-0 flex-1 type-code-sm wrap-anywhere select-text">{{ event.event }}</code>
-    <span role="status" class="type-body-sm text-content-secondary">{{ copyStatus() }}</span>
-    <button hlmBtn type="button" size="sm" variant="secondary" (click)="copy()">Copy event</button>
-</div>
-<dl
-    class="diagnostic-fields | grid grid-cols-[minmax(6rem,1fr)_4fr] gap-x-4 gap-y-1.5 type-code-sm wrap-anywhere whitespace-pre-wrap select-text"
+<div
+    class="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border-subtle bg-background-surface px-4 py-2 lg:py-3"
 >
-    <dt class="text-content-secondary">Time</dt>
-    <dd>{{ event.time | date: 'MMM d, y, HH:mm:ss.SSS' }}</dd>
-    <dt class="text-content-secondary">Received</dt>
-    <dd>{{ event.observed | date: 'MMM d, y, HH:mm:ss.SSS' }}</dd>
-    <dt class="text-content-secondary">Session</dt>
-    <dd>{{ event.sessionId }} · {{ event.seq }}</dd>
-    <dt class="text-content-secondary">Version</dt>
-    <dd>{{ event.version }}</dd>
-    <dt class="text-content-secondary">Scope</dt>
-    <dd>{{ event.scope }}</dd>
-    @for (field of event.fields | keyvalue; track field.key) {
-        <dt class="text-content-secondary">{{ field.key }}</dt>
-        <dd>{{ field.value ?? 'null' }}</dd>
-    }
-</dl>
+    <code class="min-w-0 flex-1 type-code-sm wrap-anywhere select-text">{{ event.event }}</code>
+    <button
+        hlmBtn
+        type="button"
+        size="sm"
+        variant="secondary"
+        class="w-24"
+        aria-label="Copy event"
+        (click)="copy()"
+    >
+        {{ copyStatus() === 'copied' ? 'Copied' : 'Copy event' }}
+    </button>
+    <button
+        hlmBtn
+        type="button"
+        size="icon"
+        variant="ghost"
+        aria-label="Close event details"
+        (click)="dismiss.emit()"
+    >
+        <app-icon name="close" size="16" aria-hidden="true" />
+    </button>
+    <span
+        role="status"
+        class="type-body-sm text-content-warning"
+        [class]="copyStatus() === 'failed' ? 'w-full' : 'sr-only'"
+    >
+        @if (copyStatus() === 'failed') {
+            Could not copy. Select the text instead.
+        } @else if (copyStatus() === 'copied') {
+            Event copied.
+        }
+    </span>
+</div>
+<div class="grid gap-4 px-4 py-2 type-body-sm wrap-anywhere select-text lg:py-4">
+    <dl
+        class="diagnostic-fields | grid grid-cols-[minmax(6rem,2fr)_3fr] items-baseline gap-x-4 gap-y-2 whitespace-pre-wrap [&>dd]:type-code-sm [&>dt]:text-content-secondary"
+    >
+        @for (field of event.fields | keyvalue; track field.key) {
+            <dt>{{ field.key }}</dt>
+            <dd>{{ field.value ?? 'null' }}</dd>
+        } @empty {
+            <dt>Fields</dt>
+            <dd>None</dd>
+        }
+    </dl>
+    <dl
+        class="event-context | grid grid-cols-[minmax(6rem,2fr)_3fr] gap-x-4 gap-y-2 border-t border-border-subtle pt-4 tabular-nums [&>dt]:text-content-secondary"
+    >
+        <dt>Time</dt>
+        <dd>{{ event.time | date: 'MMM d, y, HH:mm:ss.SSS' }}</dd>
+        <dt>Received</dt>
+        <dd>{{ event.observed | date: 'MMM d, y, HH:mm:ss.SSS' }}</dd>
+        <dt>Session</dt>
+        <dd class="type-code-sm">{{ event.sessionId }}</dd>
+        <dt>Sequence</dt>
+        <dd>{{ event.seq }}</dd>
+        <dt>Version</dt>
+        <dd>{{ event.version }}</dd>
+        <dt>Scope</dt>
+        <dd>{{ event.scope }}</dd>
+    </dl>
+</div>

@@ -1,8 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal, effect } from '@angular/core'
-import { DatePipe } from '@angular/common'
+import { DatePipe, DecimalPipe } from '@angular/common'
 import { HlmButton } from '@spartan-ng/helm/button'
 import type { DiagnosticRecord } from '@release-maestro/core'
+import { IconComponent } from '../shared/components/icon/icon.component'
 import { eventKey, operation, type ViewerState } from './viewer-state'
+
+const numbers = new Intl.NumberFormat('en-US')
 
 export function outcome(row: DiagnosticRecord) {
     const fields = row.fields
@@ -15,8 +18,10 @@ export function outcome(row: DiagnosticRecord) {
         [fields['unavailableFolders'], 'unavailable folders'],
     ]
         .filter(([n]) => Number(n) > 0)
-        .map(([n, label]) => n + ' ' + label)
-    return [name + ' · ' + result, fields['durationMs'] + ' ms', ...details].join(' · ')
+        .map(([n, label]) => numbers.format(Number(n)) + ' ' + label)
+    const duration = fields['durationMs']
+    if (typeof duration === 'number') details.unshift(numbers.format(duration) + ' ms')
+    return { title: name + ' · ' + result, details: details.join(' · ') }
 }
 export function groupProblems(rows: DiagnosticRecord[]) {
     const groups = new Map<string, { key: string; row: DiagnosticRecord; count: number }>()
@@ -38,7 +43,7 @@ export function groupProblems(rows: DiagnosticRecord[]) {
 }
 @Component({
     selector: 'app-overview',
-    imports: [HlmButton, DatePipe],
+    imports: [IconComponent, HlmButton, DatePipe, DecimalPipe],
     templateUrl: './overview.component.html',
     changeDetection: ChangeDetectionStrategy.OnPush,
     host: { class: 'min-h-0 flex-1 overflow-y-auto' },
@@ -104,6 +109,15 @@ export class OverviewComponent {
     }
     readonly key = eventKey
     readonly outcome = outcome
+    readonly descriptions = new Map(
+        Object.entries({
+            'feed.hydration.failed': 'Release details could not load',
+            'bandcamp.http.rate-limited': 'Request rate limited (HTTP 429)',
+            'feed.import.failed': 'Email import failed',
+            'diagnostics.lost': 'Some events are missing',
+            'renderer.console': 'Renderer console message',
+        }),
+    )
     select(row: DiagnosticRecord) {
         const id = operation(row)
         this.inspect.emit({ operation: id, session: row.sessionId, query: id ? '' : row.event })

@@ -1,83 +1,123 @@
 @let snapshot = state().snapshot;
-<main class="diagnostics-overview | mx-auto grid max-w-6xl gap-6 p-6">
-    <section>
-        <h2 tabindex="-1" class="mb-3 type-section-title">Active now</h2>
+<main class="diagnostics-overview | mx-auto grid max-w-6xl grid-cols-1 gap-6 p-6">
+    <section class="grid gap-3">
+        <h2 tabindex="-1" class="type-section-title">Active now</h2>
         @for (work of snapshot?.active; track work.operation) {
             <button
                 hlmBtn
                 variant="navigation"
                 size="none"
-                class="flex w-full flex-wrap gap-3 rounded-lg bg-background-surface p-4"
+                class="flex w-full flex-wrap gap-3 rounded-xl bg-background-surface p-4 text-left"
                 [attr.data-active-operation]="work.operation"
                 (click)="inspect.emit({ operation: work.operation, session: snapshot?.sessionId ?? '' })"
             >
-                <strong>{{ work.label }}</strong>{{ work.phase }}
-                <span class="ml-auto type-body-sm text-content-muted"
-                    >Since {{ work.startedAt | date: 'HH:mm:ss' }}</span
+                <app-icon
+                    [name]="work.label === 'Email import' ? 'email' : 'folderOpen'"
+                    size="18"
+                    color="content.action"
+                    aria-hidden="true"
+                />
+                <strong class="type-label-md text-content-primary">{{ work.label }}</strong>
+                <span class="type-body-sm">{{ work.phase }}</span>
+                <time class="ml-auto type-body-sm tabular-nums"
+                    >Since {{ work.startedAt | date: 'HH:mm:ss' }}</time
                 >
+                <app-icon name="navigationForward" size="16" aria-hidden="true" />
             </button>
         } @empty {
-            <p class="rounded-lg bg-background-surface p-4 text-content-secondary">
-                No scan or email import is running.
-            </p>
+            <p class="type-body-sm text-content-secondary">No scan or email import is running.</p>
         }
     </section>
-    <section (focusin)="holdProblems()" (focusout)="leaveProblems($event)">
-        <h2 #problemsTitle tabindex="-1" class="mb-2 type-section-title">Recent problems</h2>
-        @for (group of problems(); track group.key) {
-            <button
-                hlmBtn
-                size="none"
-                variant="navigation"
-                class="flex w-full flex-wrap gap-3 border-b border-border-subtle py-3"
-                (click)="select(group.row)"
+    <div class="grid gap-6 lg:grid-cols-2 lg:gap-10">
+        <section class="min-w-0" (focusin)="holdProblems()" (focusout)="leaveProblems($event)">
+            <h2
+                #problemsTitle
+                tabindex="-1"
+                class="mb-1 border-b border-border-subtle pb-3 type-section-title"
             >
-                <span class="type-label-sm text-content-warning">{{ group.row.level }}</span>
-                <span class="type-code-sm wrap-anywhere"
-                    >{{ group.row.event }} {{ group.row.fields['category'] }}</span
+                Recent problems
+            </h2>
+            @for (group of problems(); track group.key) {
+                <button
+                    hlmBtn
+                    size="none"
+                    variant="navigation"
+                    class="problem | flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left"
+                    (click)="select(group.row)"
                 >
-                <span class="type-label-sm">× {{ group.count }}</span>
-                <time class="ml-auto type-body-sm text-content-muted">{{
-                    group.row.time | date: 'MMM d, HH:mm:ss'
-                }}</time>
-            </button>
-        } @empty {
-            <p class="text-content-secondary">No warnings or errors in the available logs.</p>
-        }
-        @if (waiting().length) {
-            <button
-                hlmBtn
-                size="sm"
-                variant="secondary"
-                class="mt-2"
-                data-latest-problems
-                (click)="problemsTitle.focus(); refreshProblems()"
-            >
-                Show latest problems · {{ waiting()[0]?.row?.event }}
-                @if (waiting().length > 1) {
-                    and {{ waiting().length - 1 }} more
-                }
-            </button>
-        }
-    </section>
-    <section>
-        <h2 tabindex="-1" class="mb-2 type-section-title">Recent outcomes</h2>
-        @for (row of outcomes(); track key(row)) {
-            <button
-                hlmBtn
-                variant="navigation"
-                size="none"
-                class="flex w-full flex-wrap gap-3 border-b border-border-subtle py-3 text-left"
-                [attr.data-completed-operation]="key(row)"
-                (click)="select(row)"
-            >
-                {{ outcome(row) }}
-                <time class="ml-auto type-body-sm text-content-muted">{{
-                    row.time | date: 'MMM d, HH:mm:ss'
-                }}</time>
-            </button>
-        } @empty {
-            <p class="text-content-secondary">Completed scans and imports will appear here.</p>
-        }
-    </section>
+                    <span
+                        class="w-10 shrink-0 type-label-sm capitalize"
+                        [class]="group.row.level === 'error' ? 'text-content-danger' : 'text-content-warning'"
+                        >{{ group.row.level }}</span
+                    >
+                    <span class="grid min-w-0 flex-1 gap-1">
+                        @if (descriptions.get(group.row.event); as title) {
+                            <strong class="type-label-md text-content-primary">{{ title }}</strong>
+                        }
+                        <span class="type-code-sm wrap-anywhere"
+                            >{{ group.row.event }} {{ group.row.fields['category'] }}</span
+                        >
+                    </span>
+                    @if (group.count > 1) {
+                        <span class="type-label-sm tabular-nums">× {{ group.count | number }}</span>
+                    }
+                    <time class="type-body-xs tabular-nums">{{
+                        group.row.time | date: 'MMM d, HH:mm:ss'
+                    }}</time>
+                    <app-icon name="navigationForward" size="16" aria-hidden="true" />
+                </button>
+            } @empty {
+                <p class="py-3 type-body-sm text-content-secondary">
+                    No warnings or errors in the available logs.
+                </p>
+            }
+            @if (waiting().length) {
+                <button
+                    hlmBtn
+                    size="sm"
+                    variant="secondary"
+                    class="mt-2"
+                    data-latest-problems
+                    (click)="problemsTitle.focus(); refreshProblems()"
+                >
+                    Show latest problems · {{ waiting()[0]?.row?.event }}
+                    @if (waiting().length > 1) {
+                        and {{ waiting().length - 1 }} more
+                    }
+                </button>
+            }
+        </section>
+        <section class="min-w-0">
+            <h2 tabindex="-1" class="mb-1 border-b border-border-subtle pb-3 type-section-title">
+                Recent outcomes
+            </h2>
+            @for (row of outcomes(); track key(row)) {
+                <button
+                    hlmBtn
+                    variant="navigation"
+                    size="none"
+                    class="outcome | flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left"
+                    [attr.data-completed-operation]="key(row)"
+                    (click)="select(row)"
+                >
+                    <app-icon
+                        [name]="row.event === 'library.scan.finished' ? 'folderOpen' : 'email'"
+                        size="16"
+                        aria-hidden="true"
+                    />
+                    <span class="grid min-w-0 flex-1 gap-1">
+                        @let summary = outcome(row);
+                        <strong class="type-label-md text-content-primary">{{ summary.title }}</strong>
+                        <span class="type-body-sm tabular-nums">{{ summary.details }}</span>
+                    </span>
+                    <time class="type-body-xs tabular-nums">{{ row.time | date: 'MMM d, HH:mm:ss' }}</time>
+                    <app-icon name="navigationForward" size="16" aria-hidden="true" />
+                </button>
+            } @empty {
+                <p class="py-3 type-body-sm text-content-secondary">
+                    Completed scans and imports will appear here.
+                </p>
+            }
+        </section>
+    </div>
 </main>
