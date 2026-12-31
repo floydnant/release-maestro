@@ -112,9 +112,10 @@ and [`Cargo.lock`](../apps/metadata-engine/Cargo.lock) for the versions the scan
 Remove an override once upstream resolves to a fixed release. Check these compatibility constraints
 when changing or removing an override.
 
-- **Glob and ASAR.** The Glob override for GHSA-c6wh-w8c3-cv3g replaces a callback API with a promise.
-  The `@electron/asar` patch awaits that promise directly. Without it, the old wrapper stalls macOS
-  universal archive creation. Remove the patch when `@electron/universal` uses a compatible ASAR release.
+- **Glob and ASAR.** The Glob overrides replace a callback API with a promise and select the fixed
+  major line for GHSA-c6wh-w8c3-cv3g, GHSA-c2rc-mfgr-7g6v, GHSA-hp5p-9wvv-f553,
+  GHSA-ph72-6qx5-m2gq and GHSA-w4g8-mp59-hhc3. The `@electron/asar` patch awaits that promise
+  directly. Without it, the old wrapper stalls macOS universal archive creation. Remove the patch when `@electron/universal` uses a compatible ASAR release.
   The [ASAR test](../tools/packaging/asar.test.mjs) creates and merges archives and checks their
   contents, including dotfiles. It establishes packaging compatibility only.
 - **Minimatch.** Keep the override scoped. Extending it to the legacy 3 and 5 lines produced an
