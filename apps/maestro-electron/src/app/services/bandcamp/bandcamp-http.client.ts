@@ -128,7 +128,7 @@ export class BandcampHttpClient {
         let url = originalUrl
         for (;;) {
             signal.throwIfAborted()
-            const cached = this.cachedPage(url, purpose)
+            const cached = this.cache.get(url, purpose)
             if (cached) return cached
             const { hostname } = new URL(url)
             viaBandcamp ||= isBandcampHostname(hostname) || this.knownBandcampHosts.has(hostname)
@@ -173,12 +173,6 @@ export class BandcampHttpClient {
         }
     }
 
-    private cachedPage(url: string, purpose: BandcampRequestPurpose): Page | null {
-        const page = this.cache.get(url, purpose)
-        if (page) this.journal.cacheHit()
-        return page
-    }
-
     /** One Bandcamp hop. During a cooldown it throws {@link BandcampApiRateLimitedException}. */
     private async requestThroughGate(request: PageRequest): Promise<PageResult> {
         const { url, signal, purpose } = request
@@ -189,7 +183,7 @@ export class BandcampHttpClient {
         try {
             signal.throwIfAborted()
             // Admission can follow a long background wait; reuse pages fetched during that wait.
-            const cached = this.cachedPage(url, purpose)
+            const cached = this.cache.get(url, purpose)
             if (cached) {
                 this.logWait(request, true)
                 return { kind: 'page', page: cached }
@@ -202,7 +196,8 @@ export class BandcampHttpClient {
         }
     }
 
-    private logWait({ purpose, queuedAt }: PageRequest, cacheHit: boolean, now = Date.now()): void {
+    private logWait({ purpose, queuedAt }: PageRequest, cacheHit: boolean): void {
+        const now = Date.now()
         const queueWaitMs = now - queuedAt
         if (queueWaitMs < 5000 || now - this.lastWaitLog < 60_000) return
         this.lastWaitLog = now
@@ -226,7 +221,7 @@ export class BandcampHttpClient {
         let response: Response | undefined
         const rateLimitEpochAtStart = this.gate.state.epoch
         const entry = viaBandcamp ? this.journal.start(request, this.gate.state) : null
-        if (entry) this.logWait(request, false, entry.startedAt)
+        if (viaBandcamp) this.logWait(request, false)
         let failure: string | undefined
         try {
             response = await fetch(url, {
