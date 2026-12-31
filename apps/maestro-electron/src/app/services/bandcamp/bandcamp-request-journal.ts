@@ -103,7 +103,7 @@ export class BandcampRequestJournal {
             console.info('[Bandcamp request]', JSON.stringify(entry))
     }
 
-    snapshot(now = Date.now()) {
+    private windows(now: number) {
         const counts = (windowMs: number) => {
             const result = emptyCounts()
             // One-second buckets keep counts bounded and independent of journal eviction.
@@ -116,16 +116,30 @@ export class BandcampRequestJournal {
             }
             return result
         }
+        return { lastMinute: counts(60_000), lastFiveMinutes: counts(300_000) }
+    }
+
+    snapshot(now = Date.now()) {
         return {
             recordedAt: now,
             cacheHits: this.cacheHits,
-            lastMinute: counts(60_000),
-            lastFiveMinutes: counts(300_000),
+            ...this.windows(now),
             recent: this.entries.map(entry => ({ ...entry })),
         }
     }
 
-    rateLimited(gate: BandcampRequestGate['state']): void {
-        console.warn('[Bandcamp rate limit]', JSON.stringify({ ...gate, ...this.snapshot() }))
+    /** Select aggregate fields explicitly. Recent requests can contain private listening history. */
+    traffic(gate: BandcampRequestGate['state']) {
+        const { lastMinute, lastFiveMinutes } = this.windows(Date.now())
+        const starts = (counts: ReturnType<typeof emptyCounts>) =>
+            counts.import.requests + counts.preview.requests + counts.feed.requests
+        return {
+            backgroundIntervalMs: gate.backgroundIntervalMs,
+            backgroundLimit: gate.backgroundLimit,
+            windowLimit: gate.windowLimit,
+            windowStarts: gate.windowStarts,
+            startsLastMinute: starts(lastMinute),
+            startsLastFiveMinutes: starts(lastFiveMinutes),
+        }
     }
 }

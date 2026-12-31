@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises'
  */
 
 import { isAbsolute } from 'node:path'
-import { dialog, ipcMain, shell } from 'electron'
+import { clipboard, dialog, ipcMain, shell } from 'electron'
 import { diContainer } from '../di'
 // import { DatabaseClient } from '../database/database.client' // TODO: Use when needed
 import { Exception, diagnosticEntry, ipcOperations, type FeedLoadError } from '@release-maestro/core'
@@ -126,10 +126,18 @@ handle(ipcOperations.logDiagnostic, (_event, entry) => {
         'renderer',
     )
 })
-handle(ipcOperations.openLogFolder, async () => {
+async function logFolder() {
     const { appPaths } = await import('../app-env')
     await mkdir(appPaths.log, { recursive: true, mode: 0o700 })
-    if (await shell.openPath(appPaths.log)) throw new Error('Could not open the diagnostics folder')
+    return appPaths.log
+}
+
+handle(ipcOperations.openLogFolder, async () => {
+    if (await shell.openPath(await logFolder())) throw new Error('Could not open the diagnostics folder')
+})
+
+handle(ipcOperations.copyLogFolderPath, async () => {
+    await clipboard.writeText(await logFolder())
 })
 
 // Check if feed has items

@@ -1,6 +1,7 @@
 # Diagnostic logging
 
 Settings → Support → Open log folder reveals the local logs and the [reader guide](./diagnostics/README.md).
+Copy log folder path copies the same directory to the clipboard. The path can include your username.
 Development instances use `.app-data.dev/log`. The app data override also isolates the diagnostic
 files and the installation key for tests.
 

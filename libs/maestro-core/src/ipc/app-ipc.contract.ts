@@ -73,6 +73,7 @@ export const ipcOperations = {
     closeWindow: defineIpcRequest()({ channel: 'window-close' }),
     logDiagnostic: defineIpcRequest()({ channel: 'diagnostics:log', input: rendererDiagnosticSchema }),
     openLogFolder: defineIpcRequest()({ channel: 'diagnostics:open-folder' }),
+    copyLogFolderPath: defineIpcRequest()({ channel: 'diagnostics:copy-folder-path' }),
     getAppVersion: defineIpcRequest<string>()({ channel: 'get-app-version' }),
     openUrl: defineIpcRequest()({
         channel: 'open-url',

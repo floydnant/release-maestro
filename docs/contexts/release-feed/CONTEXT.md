@@ -84,7 +84,8 @@ _Avoid_: background sync, polling
 How far a mailbox has been imported: the newest date received that a completed import covered, kept
 per vendor and mailbox (`feed_email_import_checkpoints`). The next import exports only mail received
 from a day before it, so a message that synced in late is still read. A cancelled or failed import
-does not advance it, and neither does an import where an exported email could not be read or parsed.
+does not advance it. The checkpoint also stays unchanged if the importer skips a message after
+an export, file read or validation failure. An _unrecognized email_ still counts as handled.
 It never moves backwards or past the start of the import. Without one, the export reads the whole
 mailbox.
 A message moved into the mailbox long after it was received is older than the checkpoint and is not
@@ -96,6 +97,12 @@ _Avoid_: watermark, cursor, last sync
 **Bandcamp notification**:
 An email from Bandcamp announcing music. The raw material of the feed.
 _Avoid_: email alert, notification email
+
+**Unrecognized email**:
+A readable message that doesn't match a supported notification, including a new release
+announcement without a usable release link. A _fans-bought-music notification_ with no usable
+release links is recognized and counted separately. Neither case requires a retry.
+_Avoid_: skipped email, unreadable email
 
 **New release notification**:
 The notification announcing one release from an artist the user follows

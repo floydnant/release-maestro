@@ -190,6 +190,8 @@ describe('LibraryScanService', () => {
 
     it('a completed scan produces a full terminal result and persists only the aggregate', async () => {
         const status = await service.startScan('onboarding', ['/music'])
+        const warnings = jest.spyOn(console, 'warn').mockImplementation()
+        const info = jest.spyOn(console, 'info').mockImplementation()
 
         updates$.next({ phase: 'discovery', discovered: 3, new: 2, changed: 0, unchanged: 1 })
         // Failure during discovery…
@@ -231,6 +233,19 @@ describe('LibraryScanService', () => {
         // Persisted: aggregate only, never the failure details.
         expect(stateStore.get('lastScan')).toMatchObject({ total: 3, errors: 2 })
         expect(JSON.stringify(stateStore.get('lastScan'))).not.toContain('corrupt.mp3')
+        expect(warnings).toHaveBeenCalledWith(
+            '[main:library-scan] library.scan.finished',
+            expect.objectContaining({ outcome: 'completed', discoveryFailureCount: 1, readFailureCount: 1 }),
+        )
+        expect(info).toHaveBeenCalledWith(
+            '[main:library-scan] library.scan.read-errors',
+            expect.objectContaining({ scanId: status.scanId, errorCode: 'PARSE_FAILED', count: 1 }),
+        )
+        expect(JSON.stringify([warnings.mock.calls, info.mock.calls])).not.toMatch(
+            /locked.flac|corrupt.mp3|bad frame/,
+        )
+        warnings.mockRestore()
+        info.mockRestore()
 
         updates$ = new Subject<LibraryScanUpdate>()
         await service.startScan('manual', ['/music'])

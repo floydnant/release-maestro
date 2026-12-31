@@ -117,6 +117,13 @@ const counts = new Set([
     'readFailureCount',
     'moves',
     'processed',
+    'total',
+    'unrecognized',
+    'purchaseEmailsWithoutLinks',
+    'queueWaitMs',
+    'startsLastMinute',
+    'startsLastFiveMinutes',
+    'windowStarts',
     'newlyImported',
     'skipped',
     'dropped',
@@ -173,7 +180,7 @@ export function diagnosticFields(input: DiagnosticFields): DiagnosticFields {
         if (typeof value === 'number' && counts.has(key) && Number.isFinite(value)) safe[key] = value
         if (
             typeof value === 'boolean' &&
-            ['packaged', 'newDatabase', 'timedOut', 'retry', 'restored'].includes(key)
+            ['packaged', 'newDatabase', 'timedOut', 'retry', 'restored', 'cacheHit'].includes(key)
         )
             safe[key] = value
         if (typeof value !== 'string' || value.length > 512) continue

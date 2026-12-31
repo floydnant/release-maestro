@@ -541,6 +541,7 @@ describe('FeedBackendService email import', () => {
     })
 
     it('carries completed emails into finishing and advances only after the next batch is saved', async () => {
+        const info = jest.spyOn(console, 'info').mockImplementation()
         let finishSaving = () => {}
         const saving = new Promise<void>(resolve => (finishSaving = resolve))
         const ingest = feedRepository.ingestFeedItems.bind(feedRepository)
@@ -572,6 +573,12 @@ describe('FeedBackendService email import', () => {
             { phase: 'finishing', current: 100, total: 100 },
         ])
         expect(reported.at(-1)).toMatchObject({ phase: 'completed', totalProcessed: 100, skippedEmails: 1 })
+        expect(info).toHaveBeenCalledWith(
+            '[main:feed] feed.import.progress',
+            expect.objectContaining({ processed: 100, total: 100, skipped: 1, unrecognized: 99 }),
+        )
+        expect(JSON.stringify(info.mock.calls)).not.toContain('Not a Bandcamp notification')
+        info.mockRestore()
         await expect(feedRepository.getEmailImportCheckpoint('APPLE_MAIL', 'Bandcamp')).resolves.toBeNull()
     })
 
@@ -1184,6 +1191,7 @@ describe('FeedBackendService email import', () => {
     )
 
     it('imports no releases from a fan notification without release links', async () => {
+        const info = jest.spyOn(console, 'info').mockImplementation()
         const { updates } = await runImport()
         emails$.next({ current: 1, total: 1, email: { ...fansBoughtMusicEmail, htmlBody: '' } })
         emails$.complete()
@@ -1193,6 +1201,14 @@ describe('FeedBackendService email import', () => {
             totalImported: 0,
             newlyImported: 0,
         })
+        expect(info).toHaveBeenCalledWith(
+            '[main:feed] feed.import.grouping',
+            expect.objectContaining({ unrecognized: 0, purchaseEmailsWithoutLinks: 1 }),
+        )
+        info.mockRestore()
+        await expect(
+            feedRepository.getEmailImportCheckpoint('APPLE_MAIL', 'Bandcamp'),
+        ).resolves.toBeInstanceOf(Date)
         expect(
             await feedRepository.listFeedItems({
                 index: 0,

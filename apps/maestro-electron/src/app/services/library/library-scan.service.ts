@@ -10,6 +10,8 @@ import {
     LibraryScanTerminalError,
     LibraryScanTerminalResult,
     LibraryScanTrigger,
+    type MetadataErrorCode,
+    metadataErrorCodes,
     ipcOperations,
     toRendererEmitter,
 } from '@release-maestro/core'
@@ -191,6 +193,7 @@ export class LibraryScanService {
         const failures: LibraryScanFileFailure[] = []
         let discoveryFailureCount = 0
         let readFailureCount = 0
+        const readCodes = new Map<MetadataErrorCode, number>()
 
         // A cancelled first scan leaves discovery rows behind. Only a completed
         // scan ends the initial import, even if it took several attempts.
@@ -231,7 +234,11 @@ export class LibraryScanService {
                             break
                         case 'itemError':
                             if (failureStage === 'discovery') discoveryFailureCount += 1
-                            else readFailureCount += 1
+                            else {
+                                readFailureCount += 1
+                                if (update.code && metadataErrorCodes.includes(update.code))
+                                    readCodes.set(update.code, (readCodes.get(update.code) ?? 0) + 1)
+                            }
                             status.failedFiles += 1
                             if (failures.length < FAILURE_DETAIL_LIMIT) {
                                 failures.push({
@@ -243,6 +250,13 @@ export class LibraryScanService {
                             }
                             break
                         case 'completed': {
+                            // Count known failures across the whole scan, even after the UI detail cap.
+                            for (const [errorCode, count] of readCodes)
+                                log.info('library.scan.read-errors', {
+                                    scanId: status.scanId,
+                                    errorCode,
+                                    count,
+                                })
                             // Move matching can reclassify newly discovered paths after deep read.
                             status.new = update.new ?? status.new
                             status.changed = update.changed ?? status.changed
@@ -427,6 +441,7 @@ export class LibraryScanService {
                 : {}),
         }
         if (outcome === 'failed') log.errorEvent('library.scan.finished', logFields)
+        else if (status.failedFiles || status.coverFailureCount) log.warn('library.scan.finished', logFields)
         else log.info('library.scan.finished', logFields)
         this.touch(status)
     }

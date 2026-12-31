@@ -130,6 +130,9 @@ export class EmailImportPass {
     private storedAlbums = 0
     private parentAlbums = 0
     private exported = 0
+    private total = 0
+    private unrecognized = 0
+    private purchaseEmailsWithoutLinks = 0
     private skipped = 0
     private newestReceivedAt: Date | null = null
 
@@ -209,6 +212,7 @@ export class EmailImportPass {
     }
 
     private recordExported({ current, total, email }: EmailImportStreamPacket): EmailImportProgress {
+        this.total = total
         this.exported++
         if (email === null) {
             this.skipped++
@@ -253,7 +257,16 @@ export class EmailImportPass {
     private readyBatches(emails$: Observable<EmailImportStreamPacket>): Observable<EmailSaveBatch> {
         return emails$.pipe(
             // Each exported email joins the queue, and names the releases that need a lookup.
-            map(({ email }) => this.queue.enqueue(email && parseBandcampEmail(email))),
+            map(({ email }) => {
+                const notification = email && parseBandcampEmail(email)
+                if (email && !notification) this.unrecognized++
+                if (
+                    notification?.type === 'EMAIL.BANDCAMP_FANS_BOUGHT_MUSIC' &&
+                    !notification.purchases.length
+                )
+                    this.purchaseEmailsWithoutLinks++
+                return this.queue.enqueue(notification)
+            }),
             // Share each email's lookups between the queue, the lookups, and the end of the export.
             connect(lookups$ =>
                 merge(
@@ -306,7 +319,21 @@ export class EmailImportPass {
         this.signal.throwIfAborted()
         this.resurfaced += await this.feedRepository.ingestFeedItems(feedItems)
         this.imported += feedItems.length
+        const previous = this.saved
         this.saved += emailCount
+        // Report committed progress on large passes, even if a later lookup stalls.
+        if (previous === 0 || Math.floor(previous / 100) !== Math.floor(this.saved / 100)) {
+            log.info('feed.import.progress', {
+                importId: this.importId,
+                total: this.total,
+                exported: this.exported,
+                processed: this.saved,
+                imported: this.imported,
+                skipped: this.skipped,
+                unrecognized: this.unrecognized,
+                purchaseEmailsWithoutLinks: this.purchaseEmailsWithoutLinks,
+            })
+        }
         this.resumeReader?.()
     }
 
@@ -338,6 +365,8 @@ export class EmailImportPass {
 
         log.info('feed.import.grouping', {
             importId: this.importId,
+            unrecognized: this.unrecognized,
+            purchaseEmailsWithoutLinks: this.purchaseEmailsWithoutLinks,
             storedAlbums: this.storedAlbums,
             parentAlbums: this.parentAlbums,
         })
