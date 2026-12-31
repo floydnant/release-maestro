@@ -8,7 +8,7 @@ import { createRendererLogger } from './app/core/logging/logger'
 
 const log = createRendererLogger('bootstrap')
 
-window.addEventListener('error', event => log.error('renderer.exception', event.error))
+window.addEventListener('error', event => log.error('renderer.exception', event.error ?? event.message))
 window.addEventListener('unhandledrejection', event => log.error('renderer.rejection', event.reason))
 
 if (webEnv.production) {

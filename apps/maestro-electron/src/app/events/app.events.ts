@@ -124,6 +124,7 @@ handle(ipcOperations.logDiagnostic, (_event, entry) => {
             entry.time,
         ),
         'renderer',
+        { error: entry.terminalStack },
     )
 })
 async function logFolder() {

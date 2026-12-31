@@ -1,3 +1,4 @@
+import { ApplicationError } from '@release-maestro/core'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
@@ -16,7 +17,10 @@ export class DatabaseClient {
 
     get db(): ReturnType<typeof drizzle> {
         if (!this._db) {
-            throw new Error('Database not initialized. Call initialize() first.')
+            throw new ApplicationError(
+                'DATABASE_NOT_INITIALIZED',
+                'Database not initialized. Call initialize() first.',
+            )
         }
         return this._db
     }
@@ -61,7 +65,10 @@ export class DatabaseClient {
 
     async runMigrations(): Promise<void> {
         if (!this._db) {
-            throw new Error('Database not initialized. Call initialize() first.')
+            throw new ApplicationError(
+                'DATABASE_NOT_INITIALIZED',
+                'Database not initialized. Call initialize() first.',
+            )
         }
 
         try {
@@ -70,7 +77,7 @@ export class DatabaseClient {
             migrate(this._db, { migrationsFolder: migrationsPath })
             log.info('database.migrations.completed')
         } catch (error) {
-            log.error('database.migrations.failed', error)
+            log.error('database.migrations.failed', error, { appCode: 'DATABASE_MIGRATION_FAILED' })
             throw error
         }
     }

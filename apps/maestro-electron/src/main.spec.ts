@@ -166,6 +166,7 @@ describe('main-process shutdown', () => {
         expect(report).toHaveBeenCalledWith(
             '[main:app-shutdown] app.cleanup.failed',
             expect.objectContaining({ errorName: 'Error' }),
+            expect.any(Error),
         )
         expect(mockApp.quit).toHaveBeenCalledTimes(1)
     })

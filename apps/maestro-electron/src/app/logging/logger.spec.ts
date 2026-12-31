@@ -27,6 +27,21 @@ describe('diagnostic files', () => {
         jest.restoreAllMocks()
         fs.rmSync(directory, { recursive: true, force: true })
     })
+    it('persists import and rate-limit counters and drops unrecognized worker codes', () => {
+        const counts = {
+            missingHtml: 2,
+            malformedFallbacks: 1,
+            import429LastFiveMinutes: 4,
+            feedStartsLastMinute: 9,
+            cacheHits: 3,
+        }
+        const sample = diagnosticEntry('warn', 'feed', 'feed.import.grouping', {
+            ...counts,
+            errorCode: 'private',
+        })
+        const record = localRecord(sample, 'main', session, 1, '1.2.3')
+        expect(readRecord(JSON.stringify(record))?.fields).toEqual(counts)
+    })
     it('reads revisions on new records and omits them on earlier builds', () => {
         const revision = 'a'.repeat(40)
         const record = { ...event(1), revision }

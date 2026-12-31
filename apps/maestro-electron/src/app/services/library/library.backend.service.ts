@@ -6,7 +6,7 @@ import {
     MetadataScanUpdate,
     PrescanFileFact,
 } from '@release-maestro/core'
-import { MetadataBackendService } from '../metadata/metadata.backend.service'
+import { MetadataBackendService, MetadataEngineException } from '../metadata/metadata.backend.service'
 import { LibraryBackendRepository } from './library.backend.repository'
 import { isAbsentPathError } from './library-filesystem'
 
@@ -82,7 +82,9 @@ export class LibraryBackendService {
                                     subscriber.next(update)
                                 } else if (update.phase == 'error') {
                                     subscriber.next(update)
-                                    reject(new Error(update.error.message))
+                                    reject(
+                                        new MetadataEngineException(update.error.code, update.error.message),
+                                    )
                                 }
                             },
                             error: reject,
@@ -271,7 +273,10 @@ export class LibraryBackendService {
                 .subscribe({
                     next: update => {
                         if (update.phase == 'error') {
-                            terminalError = new Error(update.error.message)
+                            terminalError = new MetadataEngineException(
+                                update.error.code,
+                                update.error.message,
+                            )
                         } else if (update.phase == 'item' || update.phase == 'itemError') {
                             onUpdate(update)
                         }

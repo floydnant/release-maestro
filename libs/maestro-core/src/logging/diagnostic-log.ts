@@ -1,3 +1,5 @@
+import { applicationErrorCodes } from '../base.exceptions'
+import { exceptionText } from './exception-text'
 import { z } from 'zod'
 import { metadataErrorCodes } from '../schemas/metadata.schema'
 
@@ -6,9 +8,10 @@ const level = z.enum(['debug', 'info', 'warn', 'error'])
 export type DiagnosticLevel = z.infer<typeof level>
 const timestamp = z.number().int().min(0).max(8640000000000000)
 const scalar = z.union([z.number(), z.string().max(2048), z.boolean(), z.null()])
-const fields = z
-    .record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9]{0,47}$/), scalar)
-    .refine(value => Object.keys(value).length <= 32)
+const fields = (limit: number) =>
+    z
+        .record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9]{0,47}$/), scalar)
+        .refine(value => Object.keys(value).length <= limit)
 
 export const rendererEvents = [
     'renderer.ready',
@@ -57,7 +60,9 @@ export const rendererDiagnosticSchema = z.strictObject({
         'apple-mail-settings',
         'library-settings',
     ]),
-    fields,
+    fields: fields(32),
+    // Transient only. Chromium's console-message flattens Error objects.
+    terminalStack: z.string().max(16384).optional(),
 })
 
 export interface DiagnosticEntry {
@@ -89,55 +94,24 @@ export const recordSchema = z.strictObject({
         .string()
         .max(48)
         .regex(/^[a-z][a-z-]*$/),
-    fields,
+    fields: fields(40),
 })
 export type DiagnosticRecord = z.infer<typeof recordSchema>
 
-// Recheck at every boundary, including IPC and file reads. Free text can contain
-// mailbox names, SQL or request bodies even if it looks like an ordinary sentence.
-const messages = new Set([
-    'Value must be 0 or greater and less or equal to max',
-    'max must be greater than 0',
-    'Maximum call stack size exceeded',
-    'Invalid time value',
-    'Invalid array length',
-    'Invalid URL',
-    'Unexpected end of JSON input',
-    'Cannot read properties of undefined',
-    'Cannot read properties of null',
-    'Cannot convert undefined or null to object',
-    'Failed to fetch',
-    'fetch failed',
-    'Load failed',
-    'The operation was aborted.',
-    'The element has no supported sources.',
-    'Desktop API is unavailable',
-    'Unexpected batch event during metadata read',
-    'Library scan service is shutting down',
-    'No tralbum data found',
-    'Database not initialized. Call initialize() first.',
-    'Content Security Policy blocked a blob worker',
-    'Content Security Policy blocked a worker',
-    'Content Security Policy violation',
-    'Failed to load resource',
-])
-
+// Arbitrary browser console output may be mail, markup or data without any
+// indication of its origin. Extract framework codes separately from exceptions.
 export function diagnosticMessageFields(message: string): DiagnosticFields {
-    if (!message) return {}
-    if (messages.has(message)) return { errorMessage: message }
     const angular = /^(NG\d{4,5})(?::|$)/.exec(message)
-    if (angular?.[1]) return { errorCode: angular[1] }
-    const property = /^(Cannot read properties of (?:undefined|null)) \(reading /.exec(message)
-    if (property?.[1]) return { errorMessage: property[1] }
-    return { messageRedacted: true }
+    return angular?.[1] ? { errorCode: angular[1] } : { messageRedacted: true }
 }
 
-// Stack traces may contain full paths, query strings and even user-controlled
-// function names. Only retain generated bundle names at known app locations.
 const rendererBundle = /(?:main|polyfills|chunk)(?:-[\w-]{8})?\.js/
 const electronBundle = /(?:main(?:\.preload)?|\d{1,5})\.js/
 const bundle = new RegExp(`(?:${rendererBundle.source}|${electronBundle.source})`)
-const frame = new RegExp(`at (?:vite-client|\\[code\\]|${bundle.source}):\\d{1,9}:\\d{1,9}`)
+const callable = /(?:async |new )?[a-zA-Z_$][\w$.]{0,62}/
+const frame = new RegExp(
+    `at (?:${callable.source} )?(?:vite-client|node|drizzle-orm|better-sqlite3|undici|\\[code\\]|${bundle.source}):\\d{1,9}:\\d{1,9}`,
+)
 const stackPattern = new RegExp(`^${frame.source}(?:\\n${frame.source}){0,15}$`)
 const rendererScript = new RegExp(
     `^(?:release-maestro://app|http://localhost:\\d{1,5})/(${rendererBundle.source})(?:[?#].*)?$`,
@@ -156,8 +130,10 @@ function stackFrame(line: string): string[] {
     if (!match?.[1]) return []
     // Parse coordinates first. The installation directory can itself contain parentheses.
     const source = match[1].replace(/^.*? \(/, '').replace(/^async /, '')
-    const script = diagnosticScript(source) ?? '[code]'
-    return [`at ${script}:${match[2]}:${match[3]}`]
+    const dependency = /[/\\]node_modules[/\\](drizzle-orm|better-sqlite3|undici)[/\\]/.exec(source)?.[1]
+    const script = diagnosticScript(source) ?? dependency ?? (source.startsWith('node:') ? 'node' : '[code]')
+    const fn = script !== '[code]' && new RegExp(`^(${callable.source}) \\(`).exec(match[1])?.[1]
+    return [`at ${fn ? fn + ' ' : ''}${script}:${match[2]}:${match[3]}`]
 }
 
 const counts = new Set([
@@ -168,6 +144,7 @@ const counts = new Set([
     'exitCode',
     'lineLength',
     'lineNumber',
+    'columnNumber',
     'pendingRequests',
     'timeoutMs',
     'durationMs',
@@ -216,10 +193,35 @@ const counts = new Set([
     'activeBackground',
     'epoch',
     'exported',
+    'scriptFailures',
+    'dataReadFailures',
+    'missingHtml',
+    'htmlReadFailures',
+    'invalidEmails',
+    'redirectFallbacks',
+    'malformedFallbacks',
+    'permanentHttpFallbacks',
+    'cacheHits',
+    'foregroundLeases',
+    'activeForeground',
+    'budgetReadyAt',
+    'feedStartsLastMinute',
+    'importStartsLastMinute',
+    'previewStartsLastMinute',
+    'feedStartsLastFiveMinutes',
+    'importStartsLastFiveMinutes',
+    'previewStartsLastFiveMinutes',
+    'feed429LastMinute',
+    'import429LastMinute',
+    'preview429LastMinute',
+    'feed429LastFiveMinutes',
+    'import429LastFiveMinutes',
+    'preview429LastFiveMinutes',
 ])
 const providerNames =
     /^(?:DatabaseClient|SettingsBackendService|EmailBackendRepository|FeedBackendRepository|BandcampHttpClient|BandcampApiBackendService|WebScrapingService|FeedBackendService|EmailImportService|SidecarProcessService|MetadataBackendService|LibraryBackendRepository|LibraryBrowseRepository|LibraryBackendService|LibraryFoldersService|LibraryScanService)$/
 const options: Record<string, RegExp> = {
+    channel: /^[a-z][a-z:-]{1,63}$/,
     provider: providerNames,
     step: new RegExp(
         `^(?:flushing diagnostics|loading the DI container|running global cleanup|destroying '${providerNames.source.slice(1, -1)}'|waiting for '${providerNames.source.slice(1, -1)}' to initialize)$`,
@@ -231,23 +233,25 @@ const options: Record<string, RegExp> = {
     window: /^(main|diagnostics)$/,
     signal: /^(none|SIG[A-Z]{1,8})$/,
     reason: /^(clean-exit|abnormal-exit|killed|crashed|oom|launch-failed|integrity-failure|unknown|idle|success|rate-limit)$/,
-    errorName:
-        /^(Unknown|Error|AppleMailExportError|TypeError|RangeError|SyntaxError|ReferenceError|AbortError|DOMException|NotAllowedError|NotSupportedError|TimeoutError)$/,
+    errorName: /^(?:Unknown|(?:[A-Za-z][A-Za-z0-9_]{0,46})?(?:Error|Exception))$/,
     errorCode: new RegExp(
-        `^(${metadataErrorCodes.join('|')}|NG\\d{4,5}|EACCES|EIO|ENOENT|ENOSPC|EPERM|EBUSY|ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN|ENOTFOUND|UND_ERR_(CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT|SOCKET)|ETIMEDOUT|EPIPE|SCAN_ERROR|APPLE_MAIL_EXPORT_FAILED|SQLITE_[A-Z_]{1,24})$`,
+        `^(${metadataErrorCodes.join('|')}|NG\\d{4,5}|ERR_[A-Z_]{1,48}|EACCES|EROFS|EMFILE|ENOTDIR|EISDIR|ENFILE|EEXIST|ENOTEMPTY|EINTR|CERT_HAS_EXPIRED|EIO|ENOENT|ENOSPC|EPERM|EBUSY|ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN|ENOTFOUND|UND_ERR_(CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT|SOCKET)|ETIMEDOUT|EPIPE|SCAN_ERROR|APPLE_MAIL_EXPORT_FAILED|SQLITE_[A-Z_]{1,24})$`,
     ),
     method: /^(ping|cancel|scan|prescan|read_file|write_tags|read_files)$/,
     exportMode: /^(full|incremental)$/,
     purpose: /^(feed|import|preview)$/,
-    category: /^(angular|security|resource|deprecated|media|other)$/,
+    module: /^(?:[a-zA-Z_][\w-]{0,62}\.rs|unknown)$/,
+    category: /^(angular|security|resource|deprecated|media|panic|memory|stack|loader|other)$/,
     urlId: /^[0-9a-f]{32}$/,
     errorStack: stackPattern,
+    appCode: new RegExp(`^(${applicationErrorCodes.join('|')})$`),
+
     script: new RegExp(`^(?:vite-client|${bundle.source})$`),
 }
 const ids = new Set(['importId', 'requestId', 'itemId', 'playbackId'])
 export function diagnosticFields(input: DiagnosticFields): DiagnosticFields {
     const safe: DiagnosticFields = {}
-    for (const [key, value] of Object.entries(input).slice(0, 32)) {
+    for (const [key, value] of Object.entries(input).slice(0, 40)) {
         if (typeof value === 'number' && counts.has(key) && Number.isFinite(value)) safe[key] = value
         if (
             typeof value === 'boolean' &&
@@ -261,40 +265,95 @@ export function diagnosticFields(input: DiagnosticFields): DiagnosticFields {
                 'messageRedacted',
             ].includes(key)
         )
-            safe[key] = value
-        if (typeof value !== 'string' || value.length > (key === 'errorStack' ? 1024 : 512)) continue
-        if (key === 'errorMessage' && messages.has(value)) safe[key] = value
+            safe[key] = value || safe[key] === true
+        if (typeof value !== 'string' || value.length > 2048) continue
+        const field = key.replace(/^(?:cause|root)(?=Name$|Code$|Message$|Stack$)/, 'error')
+        if (field === 'errorMessage') {
+            const name = input[key.replace('Message', 'Name')]
+            if (typeof name === 'string' && options['errorName']?.test(name)) {
+                const result = exceptionText(value, name)
+                if (result.errorMessage) safe[key] = result.errorMessage
+                if (result.messageRedacted) safe['messageRedacted'] = true
+            } else if (
+                input['category'] &&
+                /^(?:Content Security Policy (?:blocked a (?:blob )?worker|violation)|Failed to load resource)$/.test(
+                    value,
+                )
+            )
+                safe[key] = value
+            continue
+        }
         if (
             ids.has(key)
                 ? z.uuid().safeParse(value).success
-                : Object.hasOwn(options, key) && options[key]?.test(value)
+                : Object.hasOwn(options, field) && options[field]?.test(value)
         )
             safe[key] = value
     }
     return safe
 }
 
-export function diagnosticErrorSummary(error: unknown): DiagnosticFields {
+function stackLocations(error: Error) {
     try {
-        if (typeof error === 'string') return { errorName: 'Unknown', ...diagnosticMessageFields(error) }
-        if (error instanceof Error || error instanceof DOMException) {
-            // Fetch wraps transport errors in TypeError. Only the known code can
-            // cross the diagnostics boundary, never the cause or its message.
-            const source = 'code' in error ? error : error.cause
-            const code = source && typeof source === 'object' && 'code' in source ? source.code : null
-            return diagnosticFields({
-                errorName: error.name,
-                ...diagnosticMessageFields(error.message),
-                ...(typeof code === 'string' ? { errorCode: code } : {}),
-                ...('exitCode' in error && typeof error.exitCode === 'number'
-                    ? { exitCode: error.exitCode }
-                    : {}),
-            })
-        }
+        const { stack, message } = error
+        if (!stack) return
+        // Drizzle's multi-line SQL can be longer than the entire frame budget.
+        // Discard the message before scanning, including any fake frames in it.
+        const firstLine = stack.indexOf('\n')
+        const start = message ? stack.indexOf(message) : -1
+        const offset = start >= 0 && start < firstLine ? start + message.length : firstLine
+        const frames = stack
+            .slice(offset, offset + 16384)
+            .split('\n')
+            .slice(1, 17)
+            .flatMap(stackFrame)
+        return frames.length ? frames.join('\n') : undefined
     } catch {
-        /* Even error accessors can throw. */
+        return undefined
     }
-    return { errorName: 'Unknown' }
+}
+
+export function diagnosticErrorSummary(error: unknown): DiagnosticFields {
+    const details: DiagnosticFields = { errorName: 'Unknown' }
+    const seen = new Set<unknown>()
+    for (const prefix of ['error', 'cause', 'root']) {
+        if (seen.has(error) || error == null) break
+        seen.add(error)
+        try {
+            if (typeof error === 'string') {
+                details[prefix + 'Name'] = 'Unknown'
+                const angular = /^(NG\d{4,5})(?::|$)/.exec(error)
+                if (angular?.[1]) details[prefix + 'Code'] = angular[1]
+                const text = exceptionText(error, 'Unknown')
+                if (text.errorMessage) details[prefix + 'Message'] = text.errorMessage
+                if (text.messageRedacted) details['messageRedacted'] = true
+                break
+            }
+            if (typeof error !== 'object') break
+            const code = 'code' in error ? error.code : null
+            if (typeof code === 'string') {
+                if (error instanceof Error) details[prefix + 'Code'] = code
+                details['errorCode'] ??= code
+            }
+            if (!(error instanceof Error || error instanceof DOMException)) break
+            const name = options['errorName']?.test(error.name) ? error.name : 'Unknown'
+            details[prefix + 'Name'] = name
+            if ('exitCode' in error && typeof error.exitCode === 'number')
+                details['exitCode'] = error.exitCode
+            if ('appCode' in error && typeof error.appCode === 'string') details['appCode'] ??= error.appCode
+            const text = exceptionText(error.message, name)
+            if (text.errorMessage) details[prefix + 'Message'] = text.errorMessage
+            if (text.messageRedacted) details['messageRedacted'] = true
+            const angular = /^(NG\d{4,5})(?::|$)/.exec(error.message)
+            if (angular?.[1]) details[prefix + 'Code'] = angular[1]
+            const frames = stackLocations(error)
+            if (frames) details[prefix + 'Stack'] = frames
+            error = error.cause
+        } catch {
+            break
+        }
+    }
+    return diagnosticFields(details)
 }
 
 export function diagnosticEntry(
@@ -305,17 +364,6 @@ export function diagnosticEntry(
     error?: unknown,
     time = Date.now(),
 ): DiagnosticEntry {
-    let details: DiagnosticFields = {}
-    if (error !== undefined) {
-        details = diagnosticErrorSummary(error)
-        try {
-            if (error instanceof Error && typeof error.stack === 'string') {
-                const frames = error.stack.slice(0, 8192).split('\n').slice(1, 17).flatMap(stackFrame)
-                if (frames.length) details['errorStack'] = frames.join('\n')
-            }
-        } catch {
-            /* The error type still identifies the failure. */
-        }
-    }
+    const details = error === undefined ? {} : diagnosticErrorSummary(error)
     return { time, level, scope, event, fields: diagnosticFields({ ...details, ...fields }) }
 }

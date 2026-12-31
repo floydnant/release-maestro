@@ -20,12 +20,32 @@ describe(BandcampRequestJournal.name, () => {
             hop: 0,
         }
         expect(journal.start({ ...request, purpose: 'import' }, gate.state)).toBeNull()
+        journal.rateLimited('import')
+        journal.cacheHit()
         await jest.advanceTimersByTimeAsync(61_000)
         journal.start({ ...request, purpose: 'feed' }, gate.state)
         journal.start({ ...request, purpose: 'preview' }, gate.state)
-        expect(journal.traffic(gate.state)).toMatchObject({ startsLastMinute: 2, startsLastFiveMinutes: 3 })
+        journal.rateLimited('preview')
+        expect(journal.traffic(gate.state)).toMatchObject({
+            startsLastMinute: 2,
+            startsLastFiveMinutes: 3,
+            feedStartsLastMinute: 1,
+            importStartsLastMinute: 0,
+            importStartsLastFiveMinutes: 1,
+            previewStartsLastFiveMinutes: 1,
+            import429LastMinute: 0,
+            import429LastFiveMinutes: 1,
+            preview429LastMinute: 1,
+            feed429LastFiveMinutes: 0,
+            cacheHits: 1,
+        })
         await jest.advanceTimersByTimeAsync(300_000)
-        expect(journal.traffic(gate.state)).toMatchObject({ startsLastMinute: 0, startsLastFiveMinutes: 0 })
+        expect(journal.traffic(gate.state)).toMatchObject({
+            startsLastMinute: 0,
+            startsLastFiveMinutes: 0,
+            preview429LastFiveMinutes: 0,
+            cacheHits: 1,
+        })
     })
 
     it('traces redirects and cookie names only on opt-in without credentials or tracking values', () => {

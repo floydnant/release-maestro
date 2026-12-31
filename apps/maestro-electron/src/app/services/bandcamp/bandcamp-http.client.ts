@@ -129,7 +129,10 @@ export class BandcampHttpClient {
         for (;;) {
             signal.throwIfAborted()
             const cached = this.cache.get(url, purpose)
-            if (cached) return cached
+            if (cached) {
+                this.journal.cacheHit()
+                return cached
+            }
             const { hostname } = new URL(url)
             viaBandcamp ||= isBandcampHostname(hostname) || this.knownBandcampHosts.has(hostname)
             if (viaBandcamp && !isBandcampHostname(hostname)) this.knownBandcampHosts.add(hostname)
@@ -185,6 +188,7 @@ export class BandcampHttpClient {
             // Admission can follow a long background wait; reuse pages fetched during that wait.
             const cached = this.cache.get(url, purpose)
             if (cached) {
+                this.journal.cacheHit()
                 this.logWait(request, true)
                 return { kind: 'page', page: cached }
             }
@@ -206,8 +210,8 @@ export class BandcampHttpClient {
             purpose,
             queueWaitMs,
             cacheHit,
-            cooldownUntil: gate.cooldownUntil > queuedAt ? gate.cooldownUntil : null,
             ...this.journal.traffic(gate),
+            cooldownUntil: gate.cooldownUntil > queuedAt ? gate.cooldownUntil : null,
         })
     }
 
@@ -232,6 +236,7 @@ export class BandcampHttpClient {
             })
             if (entry) this.journal.response(entry, response)
             if (viaBandcamp && response.status === 429) {
+                this.journal.rateLimited(purpose)
                 const retryAfterMs = retryAfterDelay(response.headers.get('Retry-After'))
                 const cooldownUntil = this.gate.rateLimited(retryAfterMs, rateLimitEpochAtStart)
                 log.warn('bandcamp.http.rate-limited', {

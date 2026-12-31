@@ -37,10 +37,14 @@ export class WebAudioPlayer {
             this.isLoading.set(false)
             const mediaError = this.audioElem.error
             if (!mediaError || mediaError.code === mediaError.MEDIA_ERR_ABORTED) return
-            log.warn('audio.media.failed', {
-                errorCode: mediaError.code,
-                playbackId: this.attempt?.id ?? null,
-            })
+            log.warn(
+                'audio.media.failed',
+                {
+                    errorCode: mediaError.code,
+                    playbackId: this.attempt?.id ?? null,
+                },
+                mediaError.message || undefined,
+            )
         })
     }
 

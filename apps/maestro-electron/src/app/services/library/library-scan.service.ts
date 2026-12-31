@@ -1,3 +1,4 @@
+import { ApplicationError } from '@release-maestro/core'
 import { coverArtUrl } from '../../cover-art-url'
 import {
     LibraryAlbumPreview,
@@ -125,7 +126,8 @@ export class LibraryScanService {
         }
 
         // A queued takeover can resume after shutdown has cancelled the previous scan.
-        if (this.stopping) throw new Error('Library scan service is shutting down')
+        if (this.stopping)
+            throw new ApplicationError('LIBRARY_SCAN_STOPPING', 'Library scan service is shutting down')
 
         const configuredFolders = paths ?? this.settings.getSettings().library?.folders ?? []
         const status = this.newStatus(trigger, configuredFolders)
@@ -296,6 +298,7 @@ export class LibraryScanService {
                     // An aborted deep read surfaces as a stream error — report it as a cancellation.
                     const outcome: LibraryScanOutcome = signal.aborted ? 'cancelled' : 'failed'
                     this.finishScan(status, outcome, {
+                        cause: err,
                         failures,
                         discoveryFailureCount,
                         readFailureCount,
@@ -381,6 +384,7 @@ export class LibraryScanService {
             missing: number
             artworkOnly?: number
             moves?: number
+            cause?: unknown
             error: LibraryScanTerminalError | null
         },
     ): void {
@@ -434,13 +438,13 @@ export class LibraryScanService {
             readFailureCount: details.readFailureCount,
             coverFailureCount: status.coverFailureCount,
             unavailableFolders: status.unavailableFolders.length,
-            ...(details.error
+            ...(details.error && !details.cause
                 ? {
                       errorCode: details.error.code,
                   }
                 : {}),
         }
-        if (outcome === 'failed') log.errorEvent('library.scan.finished', logFields)
+        if (outcome === 'failed') log.error('library.scan.finished', details.cause, logFields)
         else if (status.failedFiles || status.coverFailureCount) log.warn('library.scan.finished', logFields)
         else log.info('library.scan.finished', logFields)
         this.touch(status)

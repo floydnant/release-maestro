@@ -1,3 +1,4 @@
+import { ApplicationError } from '@release-maestro/core'
 import { z } from 'zod'
 import { ChildProcessWithoutNullStreams, spawn } from 'child_process'
 import { randomUUID } from 'crypto'
@@ -22,6 +23,8 @@ const workerDiagnostic = z.strictObject({
     level: z.enum(['info', 'debug', 'warn', 'error']),
     event: z.enum([
         'engine.started',
+        'engine.panic',
+        'metadata.cover-art.unsupported',
         'engine.unknown-argument',
         'protocol.serialize-failed',
         'protocol.stdin-read-failed',
@@ -30,6 +33,9 @@ const workerDiagnostic = z.strictObject({
     ]),
     time: z.number().int().nonnegative(),
     requestId: z.uuid().nullable(),
+    module: z.string().optional(),
+    lineNumber: z.number().int().nonnegative().optional(),
+    columnNumber: z.number().int().nonnegative().optional(),
 })
 const log = createMainLogger('metadata-worker')
 
@@ -57,7 +63,6 @@ interface PendingRequest {
 export class SidecarProcessService {
     private process: ChildProcessWithoutNullStreams | null = null
     private readline: Interface | null = null
-    private stderrReadline: Interface | null = null
     private readonly pending = new Map<string, PendingRequest>()
 
     // stdout and stderr drain independently. A successful response may arrive
@@ -93,8 +98,9 @@ export class SidecarProcessService {
         this.readline = createInterface({ input: child.stdout })
         this.readline.on('line', line => this.handleLine(line))
 
-        this.stderrReadline = createInterface({ input: child.stderr })
-        this.stderrReadline.on('line', line => this.handleStderrLine(line))
+        // A dying worker can still have a panic buffered while its replacement starts.
+        // Leave this process's stderr reader alive until its own pipe ends.
+        createInterface({ input: child.stderr }).on('line', line => this.handleStderrLine(line, child.pid))
 
         // A write to a closed pipe also emits an error on stdin, independently of its callback.
         child.stdin.on('error', error => {
@@ -104,7 +110,10 @@ export class SidecarProcessService {
         })
         child.on('error', error => {
             log.error('worker.process.error', error)
-            this.handleExit(child, new Error(`metadata-engine failed to start: ${error.message}`))
+            this.handleExit(
+                child,
+                new Error(`metadata-engine failed to start: ${error.message}`, { cause: error }),
+            )
         })
         child.on('close', (code, signal) => {
             // Report the old worker even when another request has already replaced it.
@@ -121,19 +130,21 @@ export class SidecarProcessService {
         return child
     }
 
-    private handleStderrLine(line: string): void {
+    private handleStderrLine(line: string, pid: number | undefined): void {
         if (!line.trim()) return
         try {
             const record: unknown = JSON.parse(line)
             const parsed = workerDiagnostic.safeParse(record)
             if (parsed.success) {
-                const { level, event, time, requestId } = parsed.data
+                const { level, event, time, requestId, ...location } = parsed.data
                 writeDiagnosticEntry(
                     diagnosticEntry(
                         level,
                         'metadata-worker',
                         event,
                         {
+                            ...(event === 'engine.panic' ? location : {}),
+                            pid: pid ?? null,
                             requestId,
                             scanId: requestId
                                 ? (this.pending.get(requestId)?.scanId ??
@@ -149,9 +160,19 @@ export class SidecarProcessService {
                 return
             }
         } catch {
-            // Panic output and older workers can write plain stderr. Only record its length.
+            // The default Rust panic hook also writes the original payload and backtrace.
         }
-        log.warn('worker.stderr.unstructured', { lineLength: line.length })
+        console.error('[worker]', line)
+        const category = line.includes('panicked at')
+            ? 'panic'
+            : /memory allocation .* failed|out of memory/i.test(line)
+              ? 'memory'
+              : /stack overflow/i.test(line)
+                ? 'stack'
+                : /dyld|shared librar|symbol not found/i.test(line)
+                  ? 'loader'
+                  : 'other'
+        log.warn('worker.stderr.unstructured', { category, lineLength: line.length, pid: pid ?? null })
     }
 
     private handleLine(line: string): void {
@@ -162,9 +183,13 @@ export class SidecarProcessService {
         try {
             message = JSON.parse(trimmed) as MetadataWorkerMessage
         } catch {
-            log.error('worker.protocol.invalid-json', new Error('Invalid worker protocol JSON'), {
-                lineLength: trimmed.length,
-            })
+            log.error(
+                'worker.protocol.invalid-json',
+                new ApplicationError('INVALID_WORKER_JSON', 'Invalid worker protocol JSON'),
+                {
+                    lineLength: trimmed.length,
+                },
+            )
             return
         }
 
@@ -200,8 +225,6 @@ export class SidecarProcessService {
         if (this.process !== child) return
         this.readline?.close()
         this.readline = null
-        this.stderrReadline?.close()
-        this.stderrReadline = null
         this.process = null
         this.recentScans.clear()
 

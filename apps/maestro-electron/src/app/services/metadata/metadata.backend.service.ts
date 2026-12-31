@@ -1,3 +1,4 @@
+import { ApplicationError } from '@release-maestro/core'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { Observable } from 'rxjs'
 import {
@@ -73,7 +74,10 @@ export class MetadataBackendService {
     async ping(): Promise<PingResult> {
         const result = unwrap(await this.sidecar.send<PingResult>('ping', {}))
         if (typeof result.extractorVersion !== 'string' || !/^[0-9a-f]{16}$/.test(result.extractorVersion)) {
-            throw new Error('metadata-engine returned an invalid extractor version')
+            throw new ApplicationError(
+                'INVALID_EXTRACTOR_VERSION',
+                'metadata-engine returned an invalid extractor version',
+            )
         }
         return result
     }

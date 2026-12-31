@@ -15,7 +15,7 @@ export function flushWindowWarnings() {
 }
 
 // Chromium also echoes our structured logger. Keep DevTools output intact and
-// count only independent browser messages here. Never forward the original text.
+// count only independent browser messages here. Only the terminal receives the original text.
 const structuredEvents = new Set<string>(rendererEvents)
 
 function consoleFields(message: string): DiagnosticFields | undefined {
@@ -72,6 +72,8 @@ export function observeWindow(win: BrowserWindow) {
         )
     }
     win.webContents.on('console-message', ({ level, message, sourceId, lineNumber }) => {
+        const method = level === 'warning' ? 'warn' : level
+        console[method]('[renderer]', message)
         if (level !== 'warning' && level !== 'error') return
         const fields = consoleFields(message)
         if (!fields) return

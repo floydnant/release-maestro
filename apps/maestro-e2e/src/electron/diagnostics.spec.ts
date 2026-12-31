@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { mkdir, readFile } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { launchReleaseMaestro } from './launch-release-maestro'
 
@@ -55,6 +56,37 @@ test('Settings copies the same local folder it opens without putting its path in
     expect(await readFile(join(directory, 'log', 'main.log'), 'utf8')).not.toContain('private-log-profile')
 })
 
+test('a failed upgrade keeps the SQLite explanation and frames without writing migration SQL', async ({}, testInfo) => {
+    const directory = testInfo.outputPath('private-upgrade-profile')
+    await mkdir(join(directory, 'data'), { recursive: true })
+    const database = new DatabaseSync(join(directory, 'data', 'mailbox-tool.db'))
+    try {
+        database.exec('CREATE TABLE songs (id TEXT)')
+    } finally {
+        database.close()
+    }
+    const app = await launchReleaseMaestro(directory, testInfo)
+    try {
+        await app.firstWindow()
+    } finally {
+        await app.close()
+    }
+    const log = await readFile(join(directory, 'log', 'main.log'), 'utf8')
+    const failed = log
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line))
+        .find(record => record.event === 'database.migrations.failed')
+    expect(failed?.fields).toMatchObject({
+        appCode: 'DATABASE_MIGRATION_FAILED',
+        causeCode: 'SQLITE_ERROR',
+        causeMessage: 'table songs already exists',
+        errorStack: expect.any(String),
+        causeStack: expect.any(String),
+    })
+    expect(log).not.toMatch(/CREATE TABLE|private-upgrade-profile|statement-breakpoint/)
+})
+
 test('keeps named diagnostics private and flushes through app shutdown', async ({}, testInfo) => {
     const directory = testInfo.outputPath('profile')
     await mkdir(directory, { recursive: true })
@@ -83,6 +115,7 @@ test('keeps named diagnostics private and flushes through app shutdown', async (
             console.warn('[feed] feed.retry')
             // Exercise the real renderer logger and Chromium's native policy message.
             const error = new Error('Value must be 0 or greater and less or equal to max')
+            error.stack = error.message + '\n    at renderProgress (file:///private/terminal-only.js:42:11)'
             window.dispatchEvent(new ErrorEvent('error', { error }))
             const blocked = new Promise<void>(resolve => {
                 document.addEventListener('securitypolicyviolation', event => {
@@ -108,15 +141,28 @@ test('keeps named diagnostics private and flushes through app shutdown', async (
     const log = await readFile(join(directory, 'log', 'main.log'), 'utf8')
     expect(log).not.toMatch(/Never persist|private.invalid|secret|diagnostics.lost/)
     const stderr = terminal.join('')
+    expect(stderr).toContain('[bootstrap] renderer.exception')
     expect(stderr).toContain('[renderer:bootstrap] renderer.exception')
+    expect(stderr).toContain('errorStack')
+    expect(stderr).toContain('at renderProgress (file:///private/terminal-only.js:42:11)')
+    expect(log).not.toContain('terminal-only')
     expect(stderr).toContain('Value must be 0 or greater and less or equal to max')
-    expect(stderr).not.toContain('Never persist private mail')
+    expect(stderr).toContain('NG0913: Never persist private mail')
     expect(log).not.toContain('blob:')
     const events = log
         .trim()
         .split('\n')
         .map(line => JSON.parse(line))
     expect(events).toContainEqual(expect.objectContaining({ event: 'app.cleanup.completed' }))
+    expect(events).toContainEqual(
+        expect.objectContaining({
+            event: 'ipc.request.failed',
+            fields: expect.objectContaining({
+                channel: 'diagnostics:log',
+                errorMessage: 'Invalid IPC payload for diagnostics:log',
+            }),
+        }),
+    )
     expect(events).toContainEqual(
         expect.objectContaining({
             v: 1,

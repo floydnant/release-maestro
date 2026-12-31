@@ -15,9 +15,8 @@ import { Observable } from 'rxjs'
 import { BandcampApiBackendService } from '../bandcamp/bandcamp-api.backend.service'
 import {
     BandcampApiException,
-    BandcampApiFailedToFetchTralbumException,
     BandcampApiMalformedTralbumDataException,
-    lookupFailure,
+    lookupStatus,
 } from '../bandcamp/bandcamp-api.exceptions'
 import { EmailBackendRepository } from '../email/email.backend.repository'
 import { SettingsBackendService } from '../settings.backend.service'
@@ -77,12 +76,10 @@ export class FeedBackendService {
         if (tralbum instanceof Error) {
             const fields = {
                 itemId: item.id,
-                ...lookupFailure(tralbum),
+                ...lookupStatus(tralbum),
                 urlId: releaseUrlId(tralbumUrl) ?? null,
             }
-            if (tralbum instanceof BandcampApiFailedToFetchTralbumException)
-                log.errorEvent('feed.hydration.failed', fields)
-            else log.error('feed.hydration.failed', tralbum, fields)
+            log.error('feed.hydration.failed', tralbum, fields)
         }
         return tralbum instanceof Error
             ? mapBandcampReleaseFeedItemToHydratedFeedItem(item, null, tralbum)

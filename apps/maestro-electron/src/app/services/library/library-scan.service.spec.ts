@@ -1,7 +1,7 @@
 import { coverArtUrl } from '../../cover-art-url'
 import { Subject } from 'rxjs'
 import { fromPartial } from '@total-typescript/shoehorn'
-import { LibraryFolderValidation, LibraryScanUpdate } from '@release-maestro/core'
+import { ApplicationError, LibraryFolderValidation, LibraryScanUpdate } from '@release-maestro/core'
 import { deferred } from '../../../test/fixtures/deferred.fixture'
 import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { InMemoryStore } from '../../utils/persistent-store.util'
@@ -343,13 +343,28 @@ describe('LibraryScanService', () => {
         })
         expect(errorLog).toHaveBeenCalledWith(
             '[main:library-scan] library.scan.finished',
-            expect.objectContaining({
-                errorCode: 'SCAN_ERROR',
-            }),
+            expect.objectContaining({ outcome: 'failed' }),
+            expect.any(Error),
         )
         errorLog.mockRestore()
     })
 
+    it('retains the worker error code even though the UI reports a generic scan error', async () => {
+        const status = await service.startScan('onboarding', ['/music'])
+        const errorLog = jest.spyOn(console, 'error').mockImplementation()
+        const error = new ApplicationError(
+            'INVALID_EXTRACTOR_VERSION',
+            'metadata-engine returned an invalid extractor version',
+        )
+        updates$.error(error)
+        expect(status.terminal?.error?.code).toBe('SCAN_ERROR')
+        expect(errorLog).toHaveBeenCalledWith(
+            '[main:library-scan] library.scan.finished',
+            expect.objectContaining({ appCode: 'INVALID_EXTRACTOR_VERSION' }),
+            error,
+        )
+        errorLog.mockRestore()
+    })
     it('keeps a private database path out of the failed scan log', async () => {
         const status = await service.startScan('onboarding', ['/music'])
         const errorLog = jest.spyOn(console, 'error').mockImplementation()
@@ -360,11 +375,10 @@ describe('LibraryScanService', () => {
         expect(status.terminal?.error?.message).toBe(message)
         expect(errorLog).toHaveBeenCalledWith(
             '[main:library-scan] library.scan.finished',
-            expect.objectContaining({
-                errorCode: 'SCAN_ERROR',
-            }),
+            expect.objectContaining({ outcome: 'failed' }),
+            expect.any(Error),
         )
-        expect(JSON.stringify(errorLog.mock.calls)).not.toContain('Private Music')
+        expect(JSON.stringify(errorLog.mock.calls.map(call => call[1]))).not.toContain('Private Music')
         errorLog.mockRestore()
     })
 

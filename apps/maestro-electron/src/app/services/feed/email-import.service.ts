@@ -1,5 +1,4 @@
 import {
-    diagnosticErrorSummary,
     EmailImportProgress,
     EmailImportProgressUpdate,
     EmailImportTrigger,
@@ -119,9 +118,8 @@ export class EmailImportService {
         this.settled = importContext
             .run(started.importId, () => this.run(started))
             .catch(error =>
-                log.errorEvent('feed.import.reporting-failed', {
+                log.error('feed.import.reporting-failed', error, {
                     importId: started.importId,
-                    ...diagnosticErrorSummary(error),
                 }),
             )
             .finally(() => {
@@ -192,8 +190,7 @@ export class EmailImportService {
             )
             await lastValueFrom(progress$.pipe(tap(report)), { defaultValue: undefined })
         } catch (error) {
-            log.errorEvent('feed.import.run.failed', {
-                ...diagnosticErrorSummary(error),
+            log.error('feed.import.run.failed', error, {
                 importId: running.importId,
                 trigger: running.trigger,
             })

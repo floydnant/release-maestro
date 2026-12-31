@@ -335,7 +335,7 @@ describe('AppleMailRepository', () => {
         await osascript.exit(0)
 
         await expect(result).resolves.toEqual([
-            { current: 1, total: 2, email: null },
+            { current: 1, total: 2, email: null, skipReason: 'dataReadFailures' },
             { current: 2, total: 2, email: expect.objectContaining({ subject: 'Second' }) },
         ])
     })
@@ -352,7 +352,9 @@ describe('AppleMailRepository', () => {
         osascript.log(`Processed email 1/1: ${truncated}\n`)
         await osascript.exit(0)
 
-        await expect(result).resolves.toEqual([{ current: 1, total: 1, email: null }])
+        await expect(result).resolves.toEqual([
+            { current: 1, total: 1, email: null, skipReason: 'invalidEmails' },
+        ])
         expect(readFile.mock.calls.filter(([path]) => path === truncated)).toHaveLength(3)
     })
 
@@ -368,7 +370,14 @@ describe('AppleMailRepository', () => {
         osascript.log(`Processed email 1/1: ${filePath}\n`)
         await osascript.exit(0)
 
-        await expect(result).resolves.toEqual([{ current: 1, total: 1, email: null }])
+        await expect(result).resolves.toEqual([
+            {
+                current: 1,
+                total: 1,
+                email: null,
+                skipReason: failure === 'missing' ? 'missingHtml' : 'htmlReadFailures',
+            },
+        ])
     })
 
     it('ignores a long malformed header and imports the remaining message', async () => {
@@ -429,7 +438,9 @@ describe('AppleMailRepository', () => {
         osascript.log('Failed email 1/1: Mail could not read the message source\n')
         await osascript.exit(0)
 
-        await expect(result).resolves.toEqual([{ current: 1, total: 1, email: null }])
+        await expect(result).resolves.toEqual([
+            { current: 1, total: 1, email: null, skipReason: 'scriptFailures' },
+        ])
     })
 
     it('stops reading retries promptly when cancelled', async () => {

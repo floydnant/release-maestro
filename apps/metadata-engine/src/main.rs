@@ -39,17 +39,38 @@ const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 const EXTRACTOR_VERSION: &str = env!("EXTRACTOR_VERSION");
 const DEFAULT_PRESCAN_BATCH_SIZE: usize = 200;
 
-fn diagnostic(level: &str, event: &str, request_id: Option<&str>) {
-    let time = SystemTime::now()
+fn diagnostic_time() -> u128 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_millis();
+        .as_millis()
+}
+
+fn diagnostic(level: &str, event: &str, request_id: Option<&str>) {
+    let time = diagnostic_time();
     let record = json!({"level":level, "time":time, "event":event, "requestId":request_id});
     // A disconnected log pipe must never affect the protocol.
     let _ = writeln!(std::io::stderr().lock(), "{record}");
 }
 
+fn install_panic_diagnostics() {
+    let original = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info.location();
+        let file = location.and_then(|loc| Path::new(loc.file()).file_name()?.to_str());
+        let record = json!({
+            "level": "error", "event": "engine.panic", "time": diagnostic_time(), "requestId": null,
+            "module": file.unwrap_or("unknown"), "lineNumber": location.map_or(0, |loc| loc.line()),
+            "columnNumber": location.map_or(0, |loc| loc.column()),
+        });
+        let _ = writeln!(std::io::stderr().lock(), "{record}");
+        // Preserve the original payload/backtrace for stderr only.
+        original(info);
+    }));
+}
+
 fn main() {
+    install_panic_diagnostics();
     let mut args = std::env::args().skip(1);
     let mut debug = false;
     while let Some(arg) = args.next() {

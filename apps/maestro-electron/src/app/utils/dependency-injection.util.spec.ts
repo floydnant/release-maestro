@@ -201,6 +201,7 @@ describe('DiContainer', () => {
         expect(report).toHaveBeenCalledWith(
             '[main:dependency-injection] di.provider.destroy.failed',
             expect.objectContaining({ errorName: 'Error' }),
+            expect.any(Error),
         )
         expect(release).toHaveBeenCalledTimes(1)
         expect(cleanup).toHaveBeenCalledTimes(1)

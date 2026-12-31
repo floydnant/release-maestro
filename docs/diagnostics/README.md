@@ -18,14 +18,22 @@ milliseconds. Delivery can lag. `version` identifies the app. `source` names the
 `fields` contains typed attributes. Durations ending in Ms are milliseconds. For desktop builds from a Git checkout,
 `revision` identifies the commit. A `-dirty` suffix means local changes could affect the build.
 
-### Investigate a renderer error
+### Investigate an exception
 
-Start with `errorName`, `errorMessage` and `errorCode`. Recognized messages retain safe wording.
-`messageRedacted: true` means unrecognized text was withheld because it can contain private data.
-DevTools retains the original exception. A terminal attached to Electron receives sanitized renderer
-warnings and errors on stderr. `renderer.console` groups browser warnings and errors over five seconds.
+Start with `errorName`, `errorMessage`, `errorCode` and any application-specific `appCode`.
+Follow `causeName`, `causeMessage`, `causeCode` and `causeStack` one level down. The `root`
+fields give the next level when present. Deeper causes are omitted. For a failed upgrade find
+`database.migrations.failed` and check the SQLite cause. The outer query can be withheld.
+
+Messages keep up to 512 characters from the first line. `messageRedacted: true` means at least
+one message was shortened, scrubbed or withheld. Filters target credentials, mail, settings,
+paths, filenames, URLs, quoted values and SQL. **Review files before sharing.** Unlabeled personal
+text can survive filtering. DevTools and Electron terminal output can contain the original details,
+even when piped to a file. `renderer.console` groups browser warnings and errors over five seconds.
 A positive `repeated` counts additional occurrences after the first event.
 
+Each stack retains up to 16 frames. A recognized location may include the function name.
+Directories and query strings are removed. A dependency label identifies the package only.
 An `errorStack` frame such as `at main-ABCDEFGH.js:105:13` gives the generated script, line and column.
 For a published version, find `source-maps-<revision>-<platform>` among the Release workflow artifacts.
 Match the artifact name even if a manual retry appears under a different commit. For other installers
@@ -60,7 +68,11 @@ Production omits debug records by default. Local files are never uploaded automa
 `feed.import.progress` records the first save and each 100-message milestone. Compare
 `processed` (emails handled in committed batches) with `total` (mailbox export size).
 `exported` can run ahead. `skipped` counts messages that need another attempt after an export,
-file read or validation failure. Two other counts explain readable emails that produced no releases.
+file read or validation failure. Check `scriptFailures`, `dataReadFailures`, `missingHtml`,
+`htmlReadFailures` and `invalidEmails` after retries. The progress and grouping records also count
+`permanentHttpFallbacks`, `malformedFallbacks` and `redirectFallbacks` when a lookup falls
+back to the original or redirected link. A fallback can still produce a saved release.
+Two other counts explain readable emails that produced no releases.
 
 - `unrecognized` counts messages that didn't match a supported notification or announcements
   without a usable release link.
@@ -80,7 +92,11 @@ Concurrent waits overlap. `cacheHit: true` means the wait ended without another 
 deadline after applying backoff. The local limits on a 429 reflect the response.
 
 Both events include `startsLastMinute` and `startsLastFiveMinutes` across all purposes
-in one-second buckets. `windowStarts` counts local admissions, which can include cache hits.
+in one-second buckets. The feed, import and preview fields split request starts and actual
+429 responses by purpose, for example `importStartsLastMinute` and `import429LastFiveMinutes`.
+Starts and responses count at their own timestamps. `cacheHits` is cumulative for the client.
+Check `queued`, active foreground and background requests, and `budgetReadyAt` for local pacing.
+`windowStarts` counts local admissions, which can include cache hits.
 `windowLimit` is the app's five-minute budget. These samples cannot establish a server quota.
 
 ### Investigate a library scan
@@ -89,7 +105,8 @@ A scan can complete with file errors. Look for a warning on `library.scan.finish
 compare `discoveryFailureCount`, `readFailureCount` and `coverFailureCount`. On completion,
 `library.scan.read-errors` groups reads with a known error code by `scanId` and `errorCode`.
 Unclassified failures still contribute to the total. Worker requests can cover a batch of files.
-A protocol receipt confirms delivery only.
+A protocol receipt confirms delivery only. For a crash, check `engine.panic` for the Rust module,
+line and column. Unstructured worker stderr is classified by category without retaining its text.
 
 ## When using an AI assistant
 

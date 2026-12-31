@@ -6,8 +6,11 @@ import type {
     PayloadOf,
     ResponseOf,
 } from '@release-maestro/core'
+import { createMainLogger } from '../logging/logger'
 import App from '../app'
 import { isRendererFrame } from '../renderer-protocol'
+
+const log = createMainLogger('ipc')
 
 function parseArgs<T extends IpcRequestDef>(operation: T, args: unknown[]): PayloadArgs<PayloadOf<T>> {
     const { channel, input } = operation
@@ -42,7 +45,18 @@ export function handle<T extends IpcOperationOfKind<'request'>>(
     if ('developmentOnly' in operation && operation.developmentOnly && !App.debugIpcEnabled) return
     ipcMain.handle(operation.channel, (event, ...args: unknown[]) => {
         if (!isTrustedSender(event)) throw new Error('Rejected IPC from an untrusted frame')
-        return listener(event, ...parseArgs(operation, args))
+        // Electron flattens rejected errors across IPC. Capture the original
+        // cause and stack here, without the request arguments or response.
+        const failed = (error: unknown): never => {
+            log.error('ipc.request.failed', error, { channel: operation.channel })
+            throw error
+        }
+        try {
+            const result = listener(event, ...parseArgs(operation, args))
+            return result instanceof Promise ? result.catch(failed) : result
+        } catch (error) {
+            return failed(error)
+        }
     })
 }
 

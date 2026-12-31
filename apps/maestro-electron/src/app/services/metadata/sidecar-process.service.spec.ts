@@ -5,8 +5,9 @@ import { SidecarProcessService } from './sidecar-process.service'
 const mockSpawn = jest.fn()
 jest.mock('child_process', () => ({ spawn: (...args: unknown[]) => mockSpawn(...args) }))
 
-const worker = () =>
+const worker = (pid = 123) =>
     Object.assign(new EventEmitter(), {
+        pid,
         stdin: new PassThrough(),
         stdout: new PassThrough(),
         stderr: new PassThrough(),
@@ -40,6 +41,19 @@ it('fails pending requests on a broken pipe and ignores the old worker exiting a
     sidecar.stop()
 })
 
+it('preserves the original reason when the worker fails to spawn', async () => {
+    const child = worker()
+    mockSpawn.mockReturnValueOnce(child)
+    const service = new SidecarProcessService('metadata-engine')
+    const ping = service.startRequest('ping', {})
+    const cause = Object.assign(new Error('spawn metadata-engine EACCES'), { code: 'EACCES' })
+    child.emit('error', cause)
+    await expect(ping.done).rejects.toMatchObject({
+        message: 'metadata-engine failed to start: spawn metadata-engine EACCES',
+        cause,
+    })
+})
+
 it('logs the termination requested by stop as a normal worker exit', async () => {
     const child = worker()
     mockSpawn.mockReturnValueOnce(child)
@@ -66,7 +80,7 @@ it.each<[{ exitCode: number | null; signalCode: NodeJS.Signals | null }]>([
     [{ exitCode: null, signalCode: 'SIGKILL' }],
     [{ exitCode: null, signalCode: 'SIGTERM' }],
 ])('rejects old requests when the worker exits before its streams close (%o)', async exit => {
-    const oldChild = worker()
+    const oldChild = worker(456)
     const newChild = worker()
     mockSpawn.mockReturnValueOnce(oldChild).mockReturnValueOnce(newChild)
     const service = new SidecarProcessService('metadata-engine')
@@ -81,7 +95,26 @@ it.each<[{ exitCode: number | null; signalCode: NodeJS.Signals | null }]>([
     await firstRejection
 
     oldChild.stdout.end()
-    oldChild.stderr.end()
+    const panic = jest.spyOn(console, 'error').mockImplementation()
+    try {
+        oldChild.stderr.end(
+            JSON.stringify({
+                event: 'engine.panic',
+                level: 'error',
+                time: 123,
+                requestId: null,
+                module: 'metadata.rs',
+                lineNumber: 41,
+                columnNumber: 7,
+            }) + '\n',
+        )
+        expect(panic).toHaveBeenCalledWith(
+            '[worker:metadata-worker] engine.panic',
+            expect.objectContaining({ pid: 456, module: 'metadata.rs', lineNumber: 41, columnNumber: 7 }),
+        )
+    } finally {
+        panic.mockRestore()
+    }
     const warn = jest.spyOn(console, 'warn').mockImplementation()
     try {
         oldChild.emit('close', exit.exitCode, exit.signalCode)
@@ -119,7 +152,7 @@ it('correlates a failed request with the scan that issued it on a reused worker'
             expect(warn).toHaveBeenLastCalledWith('[main:metadata-worker] worker.request.failed', {
                 requestId: id,
                 method: 'prescan',
-                ...(scanId === 1 ? { errorCode: 'BUSY' } : {}),
+                errorCode: scanId === 1 ? 'BUSY' : 'private',
                 scanId,
             })
         }
@@ -151,6 +184,7 @@ it('reports cooperative scan cancellation without a failure warning', async () =
             requestId: id,
             method: 'read_files',
             errorCode: 'CANCELLED',
+            scanId: null,
         })
     } finally {
         warn.mockRestore()
@@ -182,9 +216,49 @@ it('associates late cache diagnostics with the original successful scan', async 
         expect(report).toHaveBeenCalledWith('[worker:metadata-worker] metadata.cover-art.cache-dir-failed', {
             requestId: id,
             scanId: 27,
+            pid: 123,
         })
     } finally {
         report.mockRestore()
+        service.stop()
+    }
+})
+
+it('keeps structured panic locations separate from raw stderr', async () => {
+    const child = worker()
+    mockSpawn.mockReturnValueOnce(child)
+    const service = new SidecarProcessService('metadata-engine')
+    const report = jest.spyOn(console, 'error').mockImplementation()
+    const warning = jest.spyOn(console, 'warn').mockImplementation()
+    try {
+        const { id, done } = service.startRequest('ping', {})
+        child.stderr.write(
+            JSON.stringify({
+                event: 'engine.panic',
+                level: 'error',
+                time: 123,
+                requestId: null,
+                module: 'metadata.rs',
+                lineNumber: 45,
+                columnNumber: 2,
+            }) + '\n',
+        )
+        child.stderr.write('thread panicked at /Users/Private/record.flac\n')
+        expect(report).toHaveBeenCalledWith(
+            '[worker:metadata-worker] engine.panic',
+            expect.objectContaining({ module: 'metadata.rs', lineNumber: 45, columnNumber: 2 }),
+        )
+        expect(report).toHaveBeenCalledWith('[worker]', expect.stringContaining('/Users/Private'))
+        expect(warning).toHaveBeenCalledWith(
+            '[main:metadata-worker] worker.stderr.unstructured',
+            expect.objectContaining({ category: 'panic' }),
+        )
+        expect(JSON.stringify(warning.mock.calls)).not.toContain('Private')
+        child.stdout.write(JSON.stringify({ type: 'response', id, ok: true }) + '\n')
+        await done
+    } finally {
+        report.mockRestore()
+        warning.mockRestore()
         service.stop()
     }
 })

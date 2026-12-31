@@ -51,16 +51,31 @@ export function initializeLogging(
         files?.finalWrite(
             record(diagnosticEntry('error', 'process', 'process.uncaught-exception', {}, error)),
         )
+        console.error('[main:process] process.uncaught-exception', error)
     })
     process.on('unhandledRejection', (reason: unknown) =>
         createMainLogger('process').error('process.unhandled-rejection', reason),
     )
 }
 
-export function writeDiagnosticEntry(entry: DiagnosticEntry, source: DiagnosticRecord['source']): void {
-    // DevTools keeps the original exception. Terminal users also need the safe incident.
-    if (source !== 'renderer' || entry.level === 'warn' || entry.level === 'error') {
-        console[entry.level](`[${source}:${entry.scope}] ${entry.event}`, entry.fields)
+export function writeDiagnosticEntry(
+    entry: DiagnosticEntry,
+    source: DiagnosticRecord['source'],
+    original?: { fields?: DiagnosticFields; error?: unknown },
+): void {
+    // Renderer console output is mirrored directly from Chromium, including repeats.
+    // Never pass terminal arguments to the file writer, even when stderr is piped.
+    // Chromium flattens JS objects to "[object Object]". Include the structured
+    // context alongside the original console message for application incidents.
+    if (
+        source !== 'renderer' ||
+        (entry.scope !== 'chromium' && (entry.level === 'warn' || entry.level === 'error'))
+    ) {
+        console[entry.level](
+            `[${source}:${entry.scope}] ${entry.event}`,
+            { ...entry.fields, ...original?.fields },
+            ...(original?.error === undefined ? [] : [original.error]),
+        )
     }
     if (!files || (!debug && entry.level === 'debug')) return
     files.enqueue(record(entry, source))
@@ -74,15 +89,17 @@ export function createMainLogger(scope: string) {
         error?: unknown,
     ) => {
         const importId = scope === 'apple-mail' || scope === 'bandcamp' ? importContext.getStore() : undefined
-        writeDiagnosticEntry(
-            diagnosticEntry(level, scope, event, importId ? { ...fields, importId } : fields, error),
-            'main',
-        )
+        const context = importId ? { ...fields, importId } : fields
+        writeDiagnosticEntry(diagnosticEntry(level, scope, event, context, error), 'main', {
+            fields: context,
+            error,
+        })
     }
     return {
         debug: (event: string, fields?: DiagnosticFields) => emit('debug', event, fields),
         info: (event: string, fields?: DiagnosticFields) => emit('info', event, fields),
-        warn: (event: string, fields?: DiagnosticFields) => emit('warn', event, fields),
+        warn: (event: string, fields?: DiagnosticFields, error?: unknown) =>
+            emit('warn', event, fields, error),
         error: (event: string, error: unknown, fields?: DiagnosticFields) =>
             emit('error', event, fields, error),
         errorEvent: (event: string, fields?: DiagnosticFields) => emit('error', event, fields),

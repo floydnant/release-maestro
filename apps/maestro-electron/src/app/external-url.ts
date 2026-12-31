@@ -23,7 +23,7 @@ export const openUrlInNativeBrowser = (url: string) => {
         return
     }
 
-    void shell.openExternal(url).catch(() => {
-        log.errorEvent('external-url.open.failed')
+    void shell.openExternal(url).catch(error => {
+        log.error('external-url.open.failed', error)
     })
 }
