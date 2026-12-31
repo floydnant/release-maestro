@@ -10,7 +10,7 @@ const location = /[/\\@]|\b(?:mailto|data|blob):|\b[\w-]+\.(?:com|org|net|io|dev
 const file = /\.(?:[a-z][a-z0-9]{0,9}|\d[a-z][a-z0-9]{0,8}|669)\b/i
 // Dotted runtime symbols and SQLite identifiers can resemble filenames.
 const runtimeFailure =
-    /^(?:object null|number -?\d+(?:\.\d+)?|(?:[a-z_$][\w$]*\.)*[a-z_$][\w$]*) is not (?:a function|iterable(?: \(cannot read property Symbol\(Symbol\.(?:asyncIterator|iterator)\)\))?)$/i
+    /^(?:object null|boolean (?:true|false)|number (?:NaN|-?Infinity|-?\d+(?:\.\d+)?(?:e[+-]\d+)?)|(?:[a-z_$][\w$]*\.)*[a-z_$][\w$]*) is not (?:a function|iterable(?: \(cannot read property Symbol\(Symbol\.(?:asyncIterator|iterator)\)\))?)$/i
 const sqliteIdentifier =
     /^(?:(?:(?:UNIQUE|NOT NULL) constraint failed|no such (?:column|table|index)|ambiguous column name|duplicate column name): [\w.]+(?:, [\w.]+)*|table \w+ has no column named \w+)$/i
 const payload =
@@ -42,7 +42,11 @@ export function exceptionText(message: string, name: string): ExceptionText {
     // A filename can contain apostrophes, spaces and punctuation. Find paths
     // and labels before processing quoted strings. Stop at an earlier delimiter
     // instead of trying to guess where a private value ends.
-    let safe = text.replace(/\b[a-z][\w+.-]*:\/\/\S+/gi, '[redacted]')
+    let safe = text
+        .replace(/\b[a-z][\w+.-]*:\/\/\S+/gi, '[redacted]')
+        // Node embeds the executable's absolute path in spawn failures. Keep
+        // the operation here and the OS code from the original cause.
+        .replace(/\bspawn (?:[A-Z]:[\\/]|\/|\\\\).*/i, 'spawn [redacted]')
     // Detect a filename before a word in the title can look like a field label.
     for (const pattern of [file, location, credential, privateField]) {
         const match = pattern.exec(safe)

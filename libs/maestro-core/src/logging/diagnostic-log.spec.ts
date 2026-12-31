@@ -201,12 +201,28 @@ describe('diagnostic inputs', () => {
         ['SqliteError', 'duplicate column name: mailbox_name'],
         ['TypeError', 'this.items is not iterable'],
         ['TypeError', 'object null is not iterable (cannot read property Symbol(Symbol.iterator))'],
+        ['TypeError', 'boolean true is not iterable (cannot read property Symbol(Symbol.iterator))'],
+        ['TypeError', 'number 1e+21 is not iterable (cannot read property Symbol(Symbol.iterator))'],
         ['TypeError', 'number 5 is not iterable (cannot read property Symbol(Symbol.iterator))'],
         ['TypeError', 'undefined is not iterable (cannot read property Symbol(Symbol.iterator))'],
     ])('keeps actionable %s symbols in %s', (name, message) => {
         expect(diagnosticErrorSummary(Object.assign(new Error(message), { name }))).toMatchObject({
             errorMessage: message,
         })
+    })
+    it.each([
+        '/Applications/Private.app/Contents/metadata-engine',
+        String.raw`C:\Private\metadata-engine.exe`,
+    ])('keeps the failed worker operation without its executable path (%s)', path => {
+        const cause = Object.assign(new Error('spawn ' + path + ' ENOENT'), { code: 'ENOENT' })
+        const error = new Error('metadata-engine failed to start: ' + cause.message, { cause })
+        const fields = diagnosticFields(diagnosticErrorSummary(error))
+        expect(fields).toMatchObject({
+            errorMessage: 'metadata-engine failed to start: spawn [redacted]',
+            causeCode: 'ENOENT',
+            messageRedacted: true,
+        })
+        expect(JSON.stringify(fields)).not.toContain('Private')
     })
     it('does not persist arbitrary AppleScript, schema validation or metadata worker text', () => {
         for (const name of ['AppleMailExportError', 'ZodError', 'MetadataEngineException']) {
