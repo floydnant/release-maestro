@@ -187,12 +187,8 @@
                                                         hlmProgress
                                                         class="track-progress-bar | absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-border-subtle"
                                                         [attr.aria-label]="track.title + ' playback progress'"
-                                                        [max]="audioPlayer.duration() || 1"
-                                                        [value]="
-                                                            (trackProgress(track.streamUrl) *
-                                                                audioPlayer.duration()) /
-                                                            100
-                                                        "
+                                                        [max]="playbackDuration() || 1"
+                                                        [value]="playbackPosition()"
                                                         [getValueLabel]="playbackProgressLabel"
                                                         glow="off"
                                                     >

@@ -1,20 +1,23 @@
 # Diagnostic logging
 
 Settings → Support → Open log folder reveals the local logs and the [reader guide](./diagnostics/README.md).
-Copy log folder path copies the same directory to the clipboard. The path can include your username.
+The adjacent Copy log folder path button copies the same directory to the clipboard. The path can include your username.
 Development instances use `.app-data.dev/log`. The app data override also isolates the diagnostic
 files and the installation key for tests.
 
 Electron main owns the only file writer. Named renderer calls use the desktop IPC contract and the
 same sender and frame checks as the other desktop requests. DevTools receives each named event in
-both builds. Chromium warnings are recognized by category without retaining arbitrary console text.
+both builds. Electron mirrors sanitized renderer warnings and errors to stderr. Chromium messages
+are grouped by severity, category and safe details, with at most 32 distinct groups per window
+during a five-second burst. DevTools retains the original messages.
 The Rust worker uses stderr for timestamped JSON and reserves stdout for its request protocol.
 Use `RELEASE_MAESTRO_LOG_LEVEL=debug` for worker request correlation in a packaged build.
 
 Choose stable event names at the operation owner. Allow only bounded scalar fields in
-`diagnosticFields`. Add renderer names to the preload schema. Omit settings, credentials, message
-text, mail contents, paths, raw URLs, pages and metadata. Keep error types, safe codes and stack
-positions. Do not log individual files, scan ticks or successful request URLs.
+`diagnosticFields`. Add renderer names to the preload schema. Omit settings, credentials, arbitrary
+error text, mail contents, paths, raw URLs, pages and metadata. Keep error types, safe codes and
+stack positions. Only add fixed, non-sensitive wording to the message allowlist. Normalize dynamic
+messages to safe templates or error codes before crossing IPC. Do not log individual files, scan ticks or successful request URLs.
 [ADR 0008](./adr/0008-diagnostics-keeps-bandcamp-request-details-in-memory.md) governs URL IDs.
 
 `localRecord` assigns a session and sequence number. `toLogRecord` maps the compact record to
@@ -30,3 +33,11 @@ The installation key stays in the configuration directory. First launch publishe
 private file with a hard link so concurrent launches use the same key. If the filesystem cannot
 create that link or the existing key is unsafe, logging continues without release IDs and records
 `diagnostics.identity.unavailable`. Keep the configuration directory out of support reports.
+
+## Source maps
+
+Electron embeds the checkout revision at build time. The same revision is an Nx input for
+bundling and packaging. The Build workflow archives hidden JavaScript maps separately from
+installers, without embedded source contents. Use the matching commit for source text. For local
+production builds keep the maps in `dist/apps/maestro-electron` and `dist/apps/maestro-renderer/browser`
+alongside the exact generated bundles. See the [reader guide](./diagnostics/README.md) for lookup.

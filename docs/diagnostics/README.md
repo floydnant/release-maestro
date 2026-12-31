@@ -15,8 +15,28 @@ Version 1 uses `v: 1`. The pair `sessionId` and `seq` identifies an event in rec
 `time` is the source timestamp and `observed` is the main process receipt time, both in Unix
 milliseconds. Delivery can lag. `version` identifies the app. `source` names the process,
 `scope` the subsystem, `level` the severity and `event` the decision or outcome.
-`fields` contains typed attributes. Durations ending in Ms are milliseconds. Error stacks
-keep line and column numbers while omitting paths, function names and message text.
+`fields` contains typed attributes. Durations ending in Ms are milliseconds. For desktop builds from a Git checkout,
+`revision` identifies the commit. A `-dirty` suffix means local changes could affect the build.
+
+### Investigate a renderer error
+
+Start with `errorName`, `errorMessage` and `errorCode`. Recognized messages retain safe wording.
+`messageRedacted: true` means unrecognized text was withheld because it can contain private data.
+DevTools retains the original exception. A terminal attached to Electron receives sanitized renderer
+warnings and errors on stderr. `renderer.console` groups browser warnings and errors over five seconds.
+A positive `repeated` counts additional occurrences after the first event.
+
+An `errorStack` frame such as `at main-ABCDEFGH.js:105:13` gives the generated script, line and column.
+For a published version, find `source-maps-<revision>-<platform>` among the Release workflow artifacts.
+Match the artifact name even if a manual retry appears under a different commit. For other installers
+look in the Quality or manual Build run.
+Translate the platform in `app.start` from `darwin` to `macos`, `win32` to `windows` or keep `linux`.
+Artifacts expire under the repository retention policy. Match the script to its `.js.map`. Use the renderer
+maps for renderer events and the Electron maps for main. Lines and columns in the log start at one. Use the actual build's
+maps for local changes. A `[code]` frame has no recognized script, so its coordinates alone cannot
+identify a unique source location.
+
+### Link related events
 
 Follow the session and operation IDs in `fields`. They are application identifiers, not trace IDs.
 A `urlId` is an installation-specific pseudonym for a release address involved in an incident.

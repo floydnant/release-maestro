@@ -58,7 +58,10 @@ export function initializeLogging(
 }
 
 export function writeDiagnosticEntry(entry: DiagnosticEntry, source: DiagnosticRecord['source']): void {
-    if (source !== 'renderer') console[entry.level](`[${source}:${entry.scope}] ${entry.event}`, entry.fields)
+    // DevTools keeps the original exception. Terminal users also need the safe incident.
+    if (source !== 'renderer' || entry.level === 'warn' || entry.level === 'error') {
+        console[entry.level](`[${source}:${entry.scope}] ${entry.event}`, entry.fields)
+    }
     if (!files || (!debug && entry.level === 'debug')) return
     files.enqueue(record(entry, source))
 }

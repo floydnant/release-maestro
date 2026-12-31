@@ -26,13 +26,27 @@ test('Settings copies the same local folder it opens without putting its path in
             return paths
         })
         const copy = settings.getByRole('button', { name: 'Copy log folder path' })
+        const open = settings.getByRole('button', { name: 'Open log folder' })
+        const row = settings.getByRole('list', { name: 'Support' })
+        const before = await row.boundingBox()
+        const icon = copy.locator('svg')
+        await expect(icon).toBeVisible()
+        const original = await icon.innerHTML()
+        const openBox = await open.evaluate(button => button.getBoundingClientRect().toJSON())
+        const copyBox = await copy.evaluate(button => button.getBoundingClientRect().toJSON())
+        expect(copyBox.top).toBeGreaterThanOrEqual(openBox.top)
+        expect(copyBox.bottom).toBeLessThanOrEqual(openBox.bottom)
         await copy.click()
         await expect(settings.getByRole('alert')).toHaveText('Could not copy the path. Try again.')
-        await settings.getByRole('button', { name: 'Open log folder' }).click()
+        await open.click()
         await expect(copy).toBeEnabled()
         await copy.click()
         await expect(settings.getByRole('status')).toHaveText('Path copied.')
         await expect(settings.getByRole('alert')).toHaveCount(0)
+        await expect.poll(() => icon.innerHTML()).not.toBe(original)
+        expect(await row.boundingBox()).toEqual(before)
+        await expect(settings.getByRole('status')).toBeEmpty()
+        await expect.poll(() => icon.innerHTML()).toBe(original)
         const folder = join(directory, 'log')
         expect(await calls.jsonValue()).toEqual([folder, folder])
     } finally {
@@ -45,6 +59,8 @@ test('keeps named diagnostics private and flushes through app shutdown', async (
     const directory = testInfo.outputPath('profile')
     await mkdir(directory, { recursive: true })
     const app = await launchReleaseMaestro(directory, testInfo)
+    const terminal: string[] = []
+    app.process().stderr?.on('data', chunk => terminal.push(String(chunk)))
     const sourceTime = Date.now() - 4000
     try {
         const page = await app.firstWindow()
@@ -59,10 +75,29 @@ test('keeps named diagnostics private and flushes through app shutdown', async (
                     attempt: 2,
                     subject: 'Never persist private mail',
                     url: 'https://private.invalid/?key=secret',
+                    errorMessage: 'Never persist private mail',
+                    errorStack: 'at private.invalid:4:2',
                 },
             })
             for (let i = 0; i < 3; i++) console.warn('NG0913: Never persist private mail')
             console.warn('[feed] feed.retry')
+            // Exercise the real renderer logger and Chromium's native policy message.
+            const error = new Error('Value must be 0 or greater and less or equal to max')
+            window.dispatchEvent(new ErrorEvent('error', { error }))
+            const blocked = new Promise<void>(resolve => {
+                document.addEventListener('securitypolicyviolation', event => {
+                    if (event.effectiveDirective === 'worker-src') resolve()
+                })
+            })
+            const url = URL.createObjectURL(new Blob(['void 0']))
+            try {
+                new Worker(url).terminate()
+            } catch {
+                // Some Chromium versions reject construction synchronously.
+            } finally {
+                URL.revokeObjectURL(url)
+            }
+            await blocked
         }, sourceTime)
         await expect(
             page.evaluate(() => Reflect.apply(window.maestro.logDiagnostic, null, [{ event: 'app.start' }])),
@@ -72,6 +107,11 @@ test('keeps named diagnostics private and flushes through app shutdown', async (
     }
     const log = await readFile(join(directory, 'log', 'main.log'), 'utf8')
     expect(log).not.toMatch(/Never persist|private.invalid|secret|diagnostics.lost/)
+    const stderr = terminal.join('')
+    expect(stderr).toContain('[renderer:bootstrap] renderer.exception')
+    expect(stderr).toContain('Value must be 0 or greater and less or equal to max')
+    expect(stderr).not.toContain('Never persist private mail')
+    expect(log).not.toContain('blob:')
     const events = log
         .trim()
         .split('\n')
@@ -87,8 +127,16 @@ test('keeps named diagnostics private and flushes through app shutdown', async (
             fields: { window: 'main', attempt: 2 },
         }),
     )
+    const errors = events.filter(event => event.event === 'renderer.exception')
+    expect(errors).toHaveLength(1)
+    expect(errors[0].fields.errorMessage).toBe('Value must be 0 or greater and less or equal to max')
     expect(
-        events.filter(event => event.event === 'renderer.console').map(event => event.fields.repeated),
+        events.filter(event => event.fields.errorMessage === 'Content Security Policy blocked a blob worker'),
+    ).toHaveLength(1)
+    expect(
+        events
+            .filter(event => event.event === 'renderer.console' && event.fields.category === 'angular')
+            .map(event => event.fields.repeated),
     ).toEqual([0, 2])
     expect(await readFile(join(directory, 'log', 'README.md'), 'utf8')).toContain('sessionId')
 })

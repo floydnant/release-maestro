@@ -27,6 +27,16 @@ describe('diagnostic files', () => {
         jest.restoreAllMocks()
         fs.rmSync(directory, { recursive: true, force: true })
     })
+    it('reads revisions on new records and omits them on earlier builds', () => {
+        const revision = 'a'.repeat(40)
+        const record = { ...event(1), revision }
+        expect(readRecord(JSON.stringify(record))).toEqual(record)
+        expect(toLogRecord(record).Resource['vcs.ref.head.revision']).toBe(revision)
+        expect(readRecord(JSON.stringify({ ...record, revision: 'private' }))).toBeUndefined()
+        expect(readRecord(JSON.stringify(event(1)))).toEqual(
+            expect.not.objectContaining({ revision: expect.anything() }),
+        )
+    })
     it('repairs interrupted records on restart and restricts both files', async () => {
         for (const path of [current, backup]) fs.writeFileSync(path, '{"partial"', { mode: 0o644 })
         files = start()
@@ -259,7 +269,24 @@ it('groups console bursts by severity and category without keeping message text'
         win.webContents.emit('console-message', { level: 'warning', message: '[feed] feed.retry' })
         expect(log).toHaveBeenCalledTimes(2)
         jest.advanceTimersByTime(5000)
-        expect(log.mock.calls[2]?.[0].fields).toEqual({ window: 'main', category: 'angular', repeated: 1 })
+        expect(log.mock.calls[2]?.[0].fields).toEqual({
+            window: 'main',
+            category: 'angular',
+            errorCode: 'NG0913',
+            repeated: 1,
+        })
+        win.webContents.emit('console-message', {
+            level: 'error',
+            message: '[angular] angular.unhandled-error [object Object] Error: private',
+        })
+        win.webContents.emit('console-message', { level: 'error', message: 'private' })
+        expect(log.mock.calls[3]?.[0].fields).toEqual({
+            window: 'main',
+            category: 'other',
+            messageRedacted: true,
+            repeated: 0,
+        })
+        win.emit('closed')
         expect(JSON.stringify(log.mock.calls)).not.toContain('private')
     } finally {
         jest.useRealTimers()

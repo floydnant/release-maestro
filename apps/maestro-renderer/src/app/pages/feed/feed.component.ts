@@ -541,14 +541,16 @@ export class FeedComponent {
         return streamUrl != null && streamUrl == this.audioPlayer.currentUrl()
     }
 
-    trackProgress(streamUrl: string | null) {
-        if (!this.isCurrentTrack(streamUrl)) return 0
-
+    // Keep progress in seconds. A percentage round trip can exceed the
+    // duration by a fraction of a millisecond and fail the control's range check.
+    readonly playbackDuration = computed(() => {
         const duration = this.audioPlayer.duration()
-        if (!Number.isFinite(duration) || duration <= 0) return 0
-
-        return Math.min(Math.max((this.audioPlayer.playerTime() / duration) * 100, 0), 100)
-    }
+        return Number.isFinite(duration) && duration > 0 ? duration : 0
+    })
+    readonly playbackPosition = computed(() => {
+        const seconds = this.audioPlayer.playerTime()
+        return Number.isFinite(seconds) ? Math.min(Math.max(seconds, 0), this.playbackDuration()) : 0
+    })
 
     @HostListener('document:keydown.ArrowDown', ['$event'])
     @HostListener('document:keydown.J', ['$event'])

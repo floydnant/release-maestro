@@ -1,4 +1,10 @@
-import { diagnosticEntry } from '@release-maestro/core'
+import {
+    diagnosticEntry,
+    diagnosticMessageFields,
+    diagnosticScript,
+    rendererEvents,
+    type DiagnosticFields,
+} from '@release-maestro/core'
 import type { BrowserWindow } from 'electron'
 import { createMainLogger, writeDiagnosticEntry } from './logger'
 
@@ -8,8 +14,33 @@ export function flushWindowWarnings() {
     for (const drain of windowDrains) drain()
 }
 
-/** Chromium receives the app's own console output too. Only classify known platform
- * warnings, and never forward the console text, source URL or page data. */
+// Chromium also echoes our structured logger. Keep DevTools output intact and
+// count only independent browser messages here. Never forward the original text.
+const structuredEvents = new Set<string>(rendererEvents)
+
+function consoleFields(message: string): DiagnosticFields | undefined {
+    const event = /^\[[a-z-]+\] ([a-z.-]+)(?: |$)/.exec(message)?.[1]
+    if (event && structuredEvents.has(event)) return
+    if (message.startsWith('Failed to load resource:')) {
+        return { category: 'resource', errorMessage: 'Failed to load resource' }
+    }
+    if (message.startsWith('[Deprecation]')) return { category: 'deprecated' }
+    if (message.includes('Content Security Policy')) {
+        const worker = /^Creating a worker from '/.test(message)
+        const errorMessage = !worker
+            ? 'Content Security Policy violation'
+            : message.startsWith("Creating a worker from 'blob:")
+              ? 'Content Security Policy blocked a blob worker'
+              : 'Content Security Policy blocked a worker'
+        return { category: 'security', errorMessage }
+    }
+    if (/^(Electron Security Warning|Refused to (load|execute|connect))/.test(message)) {
+        return { category: 'security' }
+    }
+    const details = diagnosticMessageFields(message)
+    return { category: details['errorCode'] ? 'angular' : 'other', ...details }
+}
+
 export function observeWindow(win: BrowserWindow) {
     const log = createMainLogger('electron')
     const window = 'main'
@@ -34,36 +65,35 @@ export function observeWindow(win: BrowserWindow) {
         windowDrains.delete(drain)
         drain()
     })
-    function report(category: string, level: 'warn' | 'error', repeated: number) {
+    function report(fields: DiagnosticFields, level: 'warn' | 'error', repeated: number) {
         writeDiagnosticEntry(
-            diagnosticEntry(level, 'chromium', 'renderer.console', { window, category, repeated }),
+            diagnosticEntry(level, 'chromium', 'renderer.console', { window, ...fields, repeated }),
             'renderer',
         )
     }
-    win.webContents.on('console-message', ({ level, message }) => {
+    win.webContents.on('console-message', ({ level, message, sourceId, lineNumber }) => {
         if (level !== 'warning' && level !== 'error') return
-        const category = /^NG\d+:/.test(message)
-            ? 'angular'
-            : /^Failed to load resource:/.test(message)
-              ? 'resource'
-              : /^\[Deprecation\]/.test(message)
-                ? 'deprecated'
-                : /^(Electron Security Warning|Refused to (load|execute|connect))/.test(message)
-                  ? 'security'
-                  : null
-        if (!category) return
-        const key = level + category
+        const fields = consoleFields(message)
+        if (!fields) return
+        const script = diagnosticScript(sourceId)
+        if (script) {
+            fields['script'] = script
+            fields['lineNumber'] = lineNumber
+        }
+        // Cap distinct locations per burst as well as messages per category.
+        const key = level + JSON.stringify(fields)
         const previous = seen.get(key)
         if (previous) {
             previous.count++
             return
         }
+        if (seen.size >= 32) return
         const severity = level === 'error' ? 'error' : 'warn'
-        report(category, severity, 0)
+        report(fields, severity, 0)
         const flush = () => {
             const count = seen.get(key)?.count
             seen.delete(key)
-            if (count) report(category, severity, count)
+            if (count) report(fields, severity, count)
         }
         seen.set(key, { count: 0, timer: setTimeout(flush, 5000), flush })
     })

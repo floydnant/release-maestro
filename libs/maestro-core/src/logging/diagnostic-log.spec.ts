@@ -1,4 +1,9 @@
-import { diagnosticEntry, rendererDiagnosticSchema, diagnosticErrorSummary } from './diagnostic-log'
+import {
+    diagnosticFields,
+    diagnosticEntry,
+    rendererDiagnosticSchema,
+    diagnosticErrorSummary,
+} from './diagnostic-log'
 
 describe('diagnostic inputs', () => {
     it('keeps bounded stack locations and typed context without message text or page data', () => {
@@ -22,20 +27,83 @@ describe('diagnostic inputs', () => {
         expect(entry.fields).toEqual({
             errorName: 'TypeError',
             count: 3,
+            messageRedacted: true,
             errorStack: 'at [code]:12:8\nat [code]:1:2',
         })
-        expect(diagnosticErrorSummary(error)).toEqual({ errorName: 'TypeError', errorCode: 'EIO' })
+        expect(diagnosticErrorSummary(error)).toEqual({
+            errorName: 'TypeError',
+            errorCode: 'EIO',
+            messageRedacted: true,
+        })
     })
     it('allows only recognized transport codes from a nested fetch failure', () => {
         for (const code of ['ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'EAI_AGAIN']) {
             expect(diagnosticErrorSummary(new TypeError('fetch failed', { cause: { code } }))).toEqual({
                 errorName: 'TypeError',
                 errorCode: code,
+                errorMessage: 'fetch failed',
             })
         }
         expect(
             diagnosticErrorSummary(new TypeError('fetch failed', { cause: { code: 'UND_ERR_PRIVATE' } })),
-        ).toEqual({ errorName: 'TypeError' })
+        ).toEqual({ errorName: 'TypeError', errorMessage: 'fetch failed' })
+    })
+    it('keeps actionable messages and mappable app coordinates across the persistence boundary', () => {
+        const error = new Error('Value must be 0 or greater and less or equal to max')
+        error.stack = [
+            'Error: private',
+            '    at f (release-maestro://app/chunk-D9_8wulZ.js:105:13)',
+            '    at http://localhost:4200/main.js?token=private:95:12',
+            '    at handler (/Users/private/App/maestro-electron/main.js:5:9)',
+            '    at https://private.test/chunk-abcdefgh.js:1:2',
+            '    at release-maestro://app/private.js:4:2',
+        ].join('\n')
+        const entry = diagnosticEntry('error', 'angular', 'angular.unhandled-error', {}, error)
+        expect(diagnosticFields(entry.fields)).toEqual({
+            errorName: 'Error',
+            errorMessage: error.message,
+            errorStack:
+                'at chunk-D9_8wulZ.js:105:13\nat main.js:95:12\nat main.js:5:9\nat [code]:1:2\nat [code]:4:2',
+        })
+        expect(
+            diagnosticFields({ errorMessage: error.message + ' private', errorStack: 'at private.js:1:1' }),
+        ).toEqual({})
+        error.stack =
+            'Error\n' + '    at release-maestro://app/polyfills-ABCDEFGH.js:123456:1234\n'.repeat(30)
+        expect(
+            String(
+                diagnosticEntry('error', 'angular', 'angular.unhandled-error', {}, error).fields[
+                    'errorStack'
+                ],
+            ).split('\n'),
+        ).toHaveLength(16)
+    })
+    it.each([
+        [String.raw`C:\Program Files (x86)\app.asar\maestro-electron\main.js`, 'main.js'],
+        ['/Applications/App (1).app/maestro-electron/main.preload.js', 'main.preload.js'],
+        ['/private (name)/unknown.js', '[code]'],
+        ['/private/maestro-electron-development/main.js', 'main.js'],
+        ['/private/maestro-electron-e2e/main.js', 'main.js'],
+    ])('retains stack coordinates without the path for %s', (source, script) => {
+        const error = new Error()
+        error.stack = `Error\n    at fn (${source}:42:9)`
+        expect(diagnosticEntry('error', 'app', 'app.failed', {}, error).fields['errorStack']).toBe(
+            `at ${script}:42:9`,
+        )
+    })
+    it('removes private details from runtime errors without losing the failure type', () => {
+        expect(diagnosticErrorSummary(new Error("Cannot read properties of null (reading 'Inbox')"))).toEqual(
+            { errorName: 'Error', errorMessage: 'Cannot read properties of null' },
+        )
+        expect(diagnosticErrorSummary(new Error('NG0100: private'))).toEqual({
+            errorName: 'Error',
+            errorCode: 'NG0100',
+        })
+        expect(diagnosticErrorSummary(Object.assign(new Error('NG0203'), { code: -203 }))).toEqual({
+            errorName: 'Error',
+            errorCode: 'NG0203',
+        })
+        expect(diagnosticErrorSummary('secret')).toEqual({ errorName: 'Unknown', messageRedacted: true })
     })
     it('refuses arbitrary IPC names, nested objects and oversized payloads', () => {
         const entry = diagnosticEntry('warn', 'feed', 'feed.retry', { count: 1 })

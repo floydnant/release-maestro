@@ -65,6 +65,15 @@ jobs:
             - name: Build installers
               run: make package
 
+            - name: Archive source maps separately from installers
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: source-maps-${{ inputs.release-sha || github.sha }}-${{ matrix.platform }}
+                  path: |
+                      dist/apps/maestro-electron/*.js.map
+                      dist/apps/maestro-renderer/browser/*.js.map
+                  if-no-files-found: error
+
             - name: Fetch locked SBOM dependencies
               run: cargo fetch --locked --manifest-path apps/metadata-engine/Cargo.toml
 

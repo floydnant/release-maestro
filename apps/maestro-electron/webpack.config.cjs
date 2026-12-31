@@ -1,3 +1,4 @@
+const buildRevision = require('./build-revision.cjs')
 const { join } = require('node:path')
 const { readFileSync, writeFileSync } = require('node:fs')
 
@@ -7,6 +8,24 @@ const { readFileSync, writeFileSync } = require('node:fs')
  */
 module.exports = (config, { normalizedOptions }) => {
     config.context = join(__dirname, '../..')
+
+    if (normalizedOptions.optimization) {
+        config.devtool = 'hidden-nosources-source-map'
+        // Nx creates the manifest before webpack. Discard retired preloads and
+        // maps so incremental packaging cannot pick them up through a glob.
+        config.output = { ...config.output, clean: { keep: /^package\.json$/ } }
+    }
+    const revision = buildRevision()
+    if (revision) {
+        config.plugins ??= []
+        config.plugins.push({
+            apply(compiler) {
+                new compiler.webpack.DefinePlugin({
+                    __BUILD_REVISION__: JSON.stringify(revision),
+                }).apply(compiler)
+            },
+        })
+    }
 
     // The sandboxed preload imports the IPC schemas and cannot require npm packages.
     if (Array.isArray(config.externals)) {
