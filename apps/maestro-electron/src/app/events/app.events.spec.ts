@@ -71,7 +71,11 @@ describe.each([
         try {
             await handler(trustedEvent)
             await starting
-            expect(report).toHaveBeenCalledWith(expect.any(String), failure)
+            expect(report).toHaveBeenCalledWith(
+                '[main:ipc] ipc.cancel.failed',
+                expect.objectContaining({ errorName: 'Error' }),
+                failure,
+            )
         } finally {
             report.mockRestore()
         }
@@ -116,7 +120,7 @@ describe('open-url IPC boundary', () => {
         async url => {
             await openUrlHandler(trustedEvent, url)
             expect(openExternal).not.toHaveBeenCalled()
-            expect(console.warn).toHaveBeenCalledWith(expect.any(String), url)
+            expect(console.warn).toHaveBeenCalledWith('[main:external-url] external-url.refused', {})
         },
     )
 })
@@ -187,10 +191,17 @@ it.each([{ trigger: 'debug' }, { trigger: 'manual', paths: [tmpdir()] }])(
         if (!startScan) throw new Error('Scan handler was not registered')
         const production = jest.replaceProperty(environment, 'production', true)
         const lookup = jest.spyOn(diContainer, 'get')
+        const report = jest.spyOn(console, 'error').mockImplementation()
         try {
             await expect(startScan(trustedEvent, request)).rejects.toThrow('only in development')
             expect(lookup).not.toHaveBeenCalled()
+            expect(report).toHaveBeenCalledWith(
+                '[main:ipc] ipc.request.failed',
+                expect.objectContaining({ channel: ipcOperations.startScan.channel }),
+                expect.any(Error),
+            )
         } finally {
+            report.mockRestore()
             lookup.mockRestore()
             production.restore()
         }

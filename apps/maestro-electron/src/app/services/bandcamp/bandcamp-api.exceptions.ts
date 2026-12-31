@@ -1,4 +1,4 @@
-import { Exception, USE_SAME_MESSAGE } from '@release-maestro/core'
+import { type DiagnosticFields, Exception, USE_SAME_MESSAGE } from '@release-maestro/core'
 
 export class BandcampApiException extends Exception {}
 
@@ -44,11 +44,16 @@ export class BandcampApiFailedToFetchTralbumException extends BandcampApiExcepti
 export class BandcampApiMalformedTralbumDataException extends BandcampApiException {
     constructor(
         public url: string,
-        public originalEror?: Error,
+        cause?: Error,
     ) {
         super(
             `Failed to parse tralbum data from ${url}`,
             "We weren't able to retrieve the album or track data from Bandcamp. This is likely due to a change in the Bandcamp website structure.",
         )
+        this.cause = cause
     }
+}
+
+export function lookupStatus(error: unknown): DiagnosticFields {
+    return error instanceof BandcampApiFailedToFetchTralbumException ? { httpStatus: error.status } : {}
 }

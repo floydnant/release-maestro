@@ -1,3 +1,4 @@
+import { ApplicationError } from '@release-maestro/core'
 import { execFile, spawn } from 'child_process'
 import { app } from 'electron'
 import * as fs from 'fs/promises'
@@ -7,6 +8,9 @@ import { Observable, Subject } from 'rxjs'
 import { Email, EmailImportStreamPacket, emailSchema } from '@release-maestro/core'
 import { appPaths } from '../../app-env'
 import type { EmailImporterPlugin, WaitForEmailCapacity } from './email.backend.repository'
+import { createMainLogger } from '../../logging/logger'
+
+const log = createMainLogger('apple-mail')
 
 const validateEmail = (data: unknown): Email | null => {
     const result = emailSchema.safeParse(data)
@@ -112,13 +116,26 @@ export const formatAppleScriptDate = (date: Date): string =>
     `${date.getFullYear()}-${padTwoDigits(date.getMonth() + 1)}-${padTwoDigits(date.getDate())}` +
     `T${padTwoDigits(date.getHours())}:${padTwoDigits(date.getMinutes())}:${padTwoDigits(date.getSeconds())}`
 
+class AppleMailExportError extends Error {
+    readonly code = 'APPLE_MAIL_EXPORT_FAILED'
+
+    constructor(
+        message: string,
+        readonly exitCode: number | null,
+    ) {
+        super(message)
+        this.name = 'AppleMailExportError'
+    }
+}
+
 const toExportError = (exitCode: number | null, unhandledOutput: string[]): Error => {
     const mailError = unhandledOutput
         .map(line => line.match(/Mail got an error: (.+)/)?.[1])
         .find(message => message !== undefined)
 
-    return new Error(
+    return new AppleMailExportError(
         `[AppleMailImporter] ${mailError ?? unhandledOutput.at(-1) ?? `osascript exited with code ${exitCode}`}`,
+        exitCode,
     )
 }
 
@@ -134,7 +151,7 @@ const isMailRunning = (): Promise<boolean> =>
     runAppleScript('application "Mail" is running').then(
         output => output !== 'false',
         error => {
-            console.error('[AppleMailImporter] Could not tell whether Mail is running:', error)
+            log.error('apple-mail.running-check.failed', error)
             return true
         },
     )
@@ -142,7 +159,7 @@ const isMailRunning = (): Promise<boolean> =>
 const quitMail = (): Promise<void> =>
     runAppleScript('if application "Mail" is running then tell application "Mail" to quit').then(
         () => undefined,
-        error => console.error('[AppleMailImporter] Could not quit Mail:', error),
+        error => log.error('apple-mail.quit.failed', error),
     )
 
 export class AppleMailRepository implements EmailImporterPlugin {
@@ -155,7 +172,12 @@ export class AppleMailRepository implements EmailImporterPlugin {
         const result$ = new Subject<EmailImportStreamPacket>()
 
         if (!mailboxName) {
-            result$.error(new Error('[AppleMailImporter] Mailbox name is not set in settings'))
+            result$.error(
+                new ApplicationError(
+                    'MAILBOX_NOT_CONFIGURED',
+                    '[AppleMailImporter] Mailbox name is not set in settings',
+                ),
+            )
             return result$
         }
 
@@ -182,13 +204,12 @@ export class AppleMailRepository implements EmailImporterPlugin {
                             return this.handleExportLine(line, result$, unhandledOutput, abortSignal)
                         })
                         .catch((error: unknown) => {
-                            console.error('[AppleMailImporter] ', error)
+                            log.error('apple-mail.export-line.failed', error)
                             lineFailure ??= error instanceof Error ? error : new Error(String(error))
                         })
                 })
-                childProcess.stdout.on('data', data => {
-                    console.log('[AppleMailImporter] ', String(data).replace(/\n$/, ''))
-                })
+                // Drain script output. It can contain message text and must not enter diagnostics.
+                childProcess.stdout.resume()
 
                 let isSettled = false
                 /** `getError` runs once every line is handled, so it sees all of the script's output. */
@@ -203,19 +224,14 @@ export class AppleMailRepository implements EmailImporterPlugin {
 
                         // An aborted export completes rather than errors: the user asked it to stop
                         if (error && !abortSignal.aborted) {
-                            console.error('[AppleMailImporter] ', error.message)
+                            log.error('apple-mail.export.failed', error)
                             result$.error(error)
                         } else {
                             result$.complete()
                         }
 
                         fs.rm(exportPath, { recursive: true }).catch(err => {
-                            console.error(
-                                '[AppleMailImporter] Error removing export directory',
-                                exportPath,
-                                ':',
-                                err,
-                            )
+                            log.error('apple-mail.export-cleanup.failed', err)
                         })
                     })
                 }
@@ -250,7 +266,7 @@ export class AppleMailRepository implements EmailImporterPlugin {
         if (abortSignal.aborted) return
         const match = line.match(/^(Processed|Failed) email (\d+)\/(\d+): (.*)$/)
         if (!match) {
-            console.error('[AppleMailImporter] ', line)
+            log.warn('apple-mail.script-output.unrecognized', { lineLength: line.length })
             unhandledOutput.push(line)
             return
         }
@@ -258,32 +274,39 @@ export class AppleMailRepository implements EmailImporterPlugin {
         const [, outcome, current, total, filePath] = match
         const progress = { current: Number(current), total: Number(total) }
         if (outcome === 'Failed' || !filePath) {
-            console.warn('[AppleMailImporter] Message left for the next import:', line)
-            result$.next({ ...progress, email: null })
+            result$.next({ ...progress, email: null, skipReason: 'scriptFailures' })
             return
         }
 
+        let skipReason: EmailImportStreamPacket['skipReason'] = 'dataReadFailures'
         for (let attempt = 1; attempt <= 3; attempt++) {
             if (abortSignal.aborted) return
             try {
                 // Even a message without HTML has an empty .html file. Missing or unreadable HTML
                 // therefore means an incomplete export, rather than a valid empty body.
-                const [dataFileContents, htmlFileContents] = await Promise.all([
+                const [data, html] = await Promise.allSettled([
                     fs.readFile(filePath, 'utf-8'),
                     fs.readFile(filePath.replace(/\.txt$/, '.html'), 'utf-8'),
                 ])
                 if (abortSignal.aborted) return
-                const email = parseAppleMailFile(dataFileContents, htmlFileContents)
-                if (!email) throw new Error(`Could not parse exported email ${filePath}`)
-                result$.next({ ...progress, email })
-                return
-            } catch (error: unknown) {
-                if (abortSignal.aborted) return
-                if (attempt === 3) {
-                    console.warn('[AppleMailImporter] Message left for the next import:', filePath, error)
-                    result$.next({ ...progress, email: null })
+                if (data.status === 'rejected') {
+                    skipReason = 'dataReadFailures'
+                    continue
                 }
+                if (html.status === 'rejected') {
+                    skipReason = html.reason?.code === 'ENOENT' ? 'missingHtml' : 'htmlReadFailures'
+                    continue
+                }
+                const email = parseAppleMailFile(data.value, html.value)
+                if (email) {
+                    result$.next({ ...progress, email })
+                    return
+                }
+            } catch {
+                // A decoder may throw on invalid input. Never log the exported data.
             }
+            skipReason = 'invalidEmails'
         }
+        if (!abortSignal.aborted) result$.next({ ...progress, email: null, skipReason })
     }
 }

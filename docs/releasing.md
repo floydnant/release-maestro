@@ -14,7 +14,8 @@ Merge the release-please PR to publish a version. The bot maintains root
    main has not advanced during the scan.
 4. The Release workflow resolves the immutable tag commit and runs another full security scan.
    After that passes, it builds installers from that commit on Linux, macOS, and Windows.
-   Builds also save per-platform SBOMs as Actions artifacts.
+   Builds also save per-platform SBOMs and [JavaScript source maps](diagnostics/README.md#investigate-a-renderer-error)
+   as separate Actions artifacts. They expire under the repository retention policy.
 5. After all builds pass, the workflow attaches installers and updater metadata.
 
 Quality selects [E2E jobs](testing.md#which-ci-jobs-run) and calls Build when a change needs installers.

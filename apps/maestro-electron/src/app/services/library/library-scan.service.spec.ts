@@ -1,7 +1,7 @@
 import { coverArtUrl } from '../../cover-art-url'
 import { Subject } from 'rxjs'
 import { fromPartial } from '@total-typescript/shoehorn'
-import { LibraryFolderValidation, LibraryScanUpdate } from '@release-maestro/core'
+import { ApplicationError, LibraryFolderValidation, LibraryScanUpdate } from '@release-maestro/core'
 import { deferred } from '../../../test/fixtures/deferred.fixture'
 import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { InMemoryStore } from '../../utils/persistent-store.util'
@@ -190,6 +190,8 @@ describe('LibraryScanService', () => {
 
     it('a completed scan produces a full terminal result and persists only the aggregate', async () => {
         const status = await service.startScan('onboarding', ['/music'])
+        const warnings = jest.spyOn(console, 'warn').mockImplementation()
+        const info = jest.spyOn(console, 'info').mockImplementation()
 
         updates$.next({ phase: 'discovery', discovered: 3, new: 2, changed: 0, unchanged: 1 })
         // Failure during discovery…
@@ -231,6 +233,19 @@ describe('LibraryScanService', () => {
         // Persisted: aggregate only, never the failure details.
         expect(stateStore.get('lastScan')).toMatchObject({ total: 3, errors: 2 })
         expect(JSON.stringify(stateStore.get('lastScan'))).not.toContain('corrupt.mp3')
+        expect(warnings).toHaveBeenCalledWith(
+            '[main:library-scan] library.scan.finished',
+            expect.objectContaining({ outcome: 'completed', discoveryFailureCount: 1, readFailureCount: 1 }),
+        )
+        expect(info).toHaveBeenCalledWith(
+            '[main:library-scan] library.scan.read-errors',
+            expect.objectContaining({ scanId: status.scanId, errorCode: 'PARSE_FAILED', count: 1 }),
+        )
+        expect(JSON.stringify([warnings.mock.calls, info.mock.calls])).not.toMatch(
+            /locked.flac|corrupt.mp3|bad frame/,
+        )
+        warnings.mockRestore()
+        info.mockRestore()
 
         updates$ = new Subject<LibraryScanUpdate>()
         await service.startScan('manual', ['/music'])
@@ -317,14 +332,54 @@ describe('LibraryScanService', () => {
 
     it('a stream error terminates as failed with a structured error', async () => {
         const status = await service.startScan('onboarding', ['/music'])
+        const errorLog = jest.spyOn(console, 'error').mockImplementation()
 
-        updates$.error(new Error('engine exploded'))
+        updates$.error(new Error('SQLITE_FULL: database or disk is full'))
 
         expect(status.phase).toBe('failed')
         expect(status.terminal).toMatchObject({
             outcome: 'failed',
-            error: { code: 'SCAN_ERROR', message: 'engine exploded' },
+            error: { code: 'SCAN_ERROR', message: 'SQLITE_FULL: database or disk is full' },
         })
+        expect(errorLog).toHaveBeenCalledWith(
+            '[main:library-scan] library.scan.finished',
+            expect.objectContaining({ outcome: 'failed' }),
+            expect.any(Error),
+        )
+        errorLog.mockRestore()
+    })
+
+    it('retains the worker error code even though the UI reports a generic scan error', async () => {
+        const status = await service.startScan('onboarding', ['/music'])
+        const errorLog = jest.spyOn(console, 'error').mockImplementation()
+        const error = new ApplicationError(
+            'INVALID_EXTRACTOR_VERSION',
+            'metadata-engine returned an invalid extractor version',
+        )
+        updates$.error(error)
+        expect(status.terminal?.error?.code).toBe('SCAN_ERROR')
+        expect(errorLog).toHaveBeenCalledWith(
+            '[main:library-scan] library.scan.finished',
+            expect.objectContaining({ appCode: 'INVALID_EXTRACTOR_VERSION' }),
+            error,
+        )
+        errorLog.mockRestore()
+    })
+    it('keeps a private database path out of the failed scan log', async () => {
+        const status = await service.startScan('onboarding', ['/music'])
+        const errorLog = jest.spyOn(console, 'error').mockImplementation()
+        const message = 'SQLITE_CANTOPEN: unable to open /Users/alice/Private Music/db.sqlite'
+
+        updates$.error(new Error(message))
+
+        expect(status.terminal?.error?.message).toBe(message)
+        expect(errorLog).toHaveBeenCalledWith(
+            '[main:library-scan] library.scan.finished',
+            expect.objectContaining({ outcome: 'failed' }),
+            expect.any(Error),
+        )
+        expect(JSON.stringify(errorLog.mock.calls.map(call => call[1]))).not.toContain('Private Music')
+        errorLog.mockRestore()
     })
 
     it('bumps the revision monotonically with every mutation', async () => {

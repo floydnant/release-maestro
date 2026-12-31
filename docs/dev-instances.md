@@ -40,7 +40,7 @@ make dev-reallocate
 `RELEASE_MAESTRO_APP_DATA_DIR` selects a different writable app-data directory.
 `RELEASE_MAESTRO_BANDCAMP_DIAGNOSTICS=1` logs every Bandcamp request to the main-process console:
 its URL without the query, purpose, status, timings and request gate state. A Bandcamp rate limit
-always logs request counts and the last 20 requests.
+logs recent request counts and the current pacing limits.
 
 ## Lifecycle and claims
 

@@ -5,9 +5,12 @@ import { deferred } from './test/fixtures/deferred.fixture'
 const mockApp = Object.assign(new EventEmitter(), {
     quit: jest.fn(),
     setName: jest.fn(),
+    isPackaged: false,
 })
 const mockDestroyAll = jest.fn<Promise<void>, []>()
 
+jest.mock('./app/logging/logging.events', () => ({}))
+jest.mock('./environments/environment', () => ({ environment: { version: 'test' } }))
 jest.mock('dotenv/config', () => ({}))
 jest.mock('electron', () => ({
     app: mockApp,
@@ -80,16 +83,18 @@ describe('main-process shutdown', () => {
 
     it('bounds the whole quit without closing a dependency under a stalled destroy hook', async () => {
         const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        const warning = jest.spyOn(console, 'warn').mockImplementation()
+        const flush = jest.spyOn(await import('./app/logging/logger'), 'flushLogging')
         const ready = deferred()
         const drained = deferred()
         const close = jest.fn()
-        class Database {}
-        class Importer {}
+        class DatabaseClient {}
+        class EmailImportService {}
         const container = new DiContainer({
             providers: [
-                { provide: Database, useValue: { [PROVIDER_DESTROY]: close } },
+                { provide: DatabaseClient, useValue: { [PROVIDER_DESTROY]: close } },
                 {
-                    provide: Importer,
+                    provide: EmailImportService,
                     useFactory: async () => {
                         await ready.promise
                         return { [PROVIDER_DESTROY]: () => drained.promise }
@@ -98,21 +103,31 @@ describe('main-process shutdown', () => {
             ],
         })
         mockDestroyAll.mockImplementation(container.destroyAll.bind(container))
-        await container.get(Database)
-        const initializing = container.get(Importer)
+        await container.get(DatabaseClient)
+        const initializing = container.get(EmailImportService)
         mockApp.emit('before-quit', { preventDefault: jest.fn() })
 
         await jest.advanceTimersByTimeAsync(6_000)
         ready.resolve()
         await initializing
         mockApp.emit('before-quit', { preventDefault: jest.fn() })
-        await jest.advanceTimersByTimeAsync(3_999)
+        await jest.advanceTimersByTimeAsync(3_750)
+        expect(warning).toHaveBeenCalledWith('[main:app-shutdown] app.cleanup.stalled', {
+            timeoutMs: 10000,
+            step: "destroying 'EmailImportService'",
+        })
+        expect(flush).toHaveBeenCalledTimes(1)
+        await jest.advanceTimersByTimeAsync(249)
         expect(mockApp.quit).not.toHaveBeenCalled()
         expect(report).not.toHaveBeenCalled()
 
         await jest.advanceTimersByTimeAsync(1)
         expect(mockApp.quit).toHaveBeenCalledTimes(1)
-        expect(report).toHaveBeenCalledWith(expect.stringMatching(/timed out.*destroying 'Importer'/))
+        expect(report).toHaveBeenCalledWith(
+            '[main:app-shutdown] app.cleanup.timed-out',
+            expect.objectContaining({ timeoutMs: 10_000, step: "destroying 'EmailImportService'" }),
+        )
+        expect(flush).toHaveBeenCalledTimes(2)
         expect(close).not.toHaveBeenCalled()
 
         drained.resolve()
@@ -123,6 +138,24 @@ describe('main-process shutdown', () => {
         expect(jest.getTimerCount()).toBe(0)
     })
 
+    it('keeps the original deadline when the diagnostic drive stalls', async () => {
+        const logger = await import('./app/logging/logger')
+        const stalled = deferred()
+        jest.spyOn(logger, 'flushLogging').mockReturnValue(stalled.promise)
+        const report = jest.spyOn(console, 'error').mockImplementation()
+        mockDestroyAll.mockResolvedValue()
+        mockApp.emit('before-quit', { preventDefault: jest.fn() })
+        await jest.advanceTimersByTimeAsync(9999)
+        expect(mockApp.quit).not.toHaveBeenCalled()
+        await jest.advanceTimersByTimeAsync(1)
+        expect(mockApp.quit).toHaveBeenCalledTimes(1)
+        expect(report).toHaveBeenCalledWith('[main:app-shutdown] app.cleanup.timed-out', {
+            step: 'flushing diagnostics',
+            timeoutMs: 10000,
+        })
+        stalled.resolve()
+    })
+
     it('still quits if dependency cleanup fails', async () => {
         const failure = new Error('database cleanup failed')
         mockDestroyAll.mockRejectedValue(failure)
@@ -130,7 +163,11 @@ describe('main-process shutdown', () => {
 
         mockApp.emit('before-quit', { preventDefault: jest.fn() })
         await jest.advanceTimersByTimeAsync(0)
-        expect(report).toHaveBeenCalledWith('Error during cleanup:', failure)
+        expect(report).toHaveBeenCalledWith(
+            '[main:app-shutdown] app.cleanup.failed',
+            expect.objectContaining({ errorName: 'Error' }),
+            expect.any(Error),
+        )
         expect(mockApp.quit).toHaveBeenCalledTimes(1)
     })
 })

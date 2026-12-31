@@ -1,11 +1,15 @@
+import { ApplicationError } from '@release-maestro/core'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import fs from 'fs/promises'
 import { join } from 'path'
 import { appPaths } from '../app-env'
+import { createMainLogger } from '../logging/logger'
 import { PROVIDER_DESTROY, PROVIDER_INIT } from '../utils/dependency-injection.util'
 import * as schema from './drizzle.schema'
+
+const log = createMainLogger('database')
 
 export class DatabaseClient {
     private _sqlite: Database.Database | null = null
@@ -13,7 +17,10 @@ export class DatabaseClient {
 
     get db(): ReturnType<typeof drizzle> {
         if (!this._db) {
-            throw new Error('Database not initialized. Call initialize() first.')
+            throw new ApplicationError(
+                'DATABASE_NOT_INITIALIZED',
+                'Database not initialized. Call initialize() first.',
+            )
         }
         return this._db
     }
@@ -39,7 +46,7 @@ export class DatabaseClient {
         if (!exists) {
             await fs.mkdir(appPaths.data, { recursive: true })
         }
-        console.log(`Initializing database at: ${dbPath}`)
+        log.info('database.initialize.started', { newDatabase: !exists })
 
         this._sqlite = new Database(dbPath)
         this._sqlite.pragma('foreign_keys = ON')
@@ -58,15 +65,19 @@ export class DatabaseClient {
 
     async runMigrations(): Promise<void> {
         if (!this._db) {
-            throw new Error('Database not initialized. Call initialize() first.')
+            throw new ApplicationError(
+                'DATABASE_NOT_INITIALIZED',
+                'Database not initialized. Call initialize() first.',
+            )
         }
 
         try {
             const migrationsPath = join(appPaths.resources, 'drizzle')
-            console.log('Running database migrations from:', migrationsPath)
+            log.info('database.migrations.started')
             migrate(this._db, { migrationsFolder: migrationsPath })
+            log.info('database.migrations.completed')
         } catch (error) {
-            console.error('Failed to run migrations:', error)
+            log.error('database.migrations.failed', error, { appCode: 'DATABASE_MIGRATION_FAILED' })
             throw error
         }
     }

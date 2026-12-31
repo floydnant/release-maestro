@@ -1,3 +1,4 @@
+import { scanContext } from '../../logging/logger'
 import { firstValueFrom, toArray } from 'rxjs'
 import { MetadataEvent, MetadataResponse, MetadataScanUpdate, ScanResult } from '@release-maestro/core'
 import { MetadataBackendService, MetadataEngineException } from './metadata.backend.service'
@@ -243,7 +244,9 @@ describe('MetadataBackendService', () => {
             const report = jest.spyOn(console, 'error').mockImplementation(() => undefined)
             jest.spyOn(sidecar, 'send').mockRejectedValueOnce(failure)
             try {
-                const result = firstValueFrom(service.prescan(['/music'], controller.signal))
+                const result = scanContext.run(27, () =>
+                    firstValueFrom(service.prescan(['/music'], controller.signal)),
+                )
                 controller.abort()
                 sidecar.finishScan({
                     type: 'response',
@@ -252,7 +255,11 @@ describe('MetadataBackendService', () => {
                     result: { count: 0, errors: 0 },
                 })
                 await result
-                expect(report).toHaveBeenCalledWith(expect.stringContaining('cancel'), failure)
+                expect(report).toHaveBeenCalledWith(
+                    '[main:metadata] metadata.cancel.failed',
+                    expect.objectContaining({ errorName: 'Error', scanId: 27 }),
+                    failure,
+                )
             } finally {
                 report.mockRestore()
             }

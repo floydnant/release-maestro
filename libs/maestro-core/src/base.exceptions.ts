@@ -1,3 +1,22 @@
+export const applicationErrorCodes = [
+    'MAILBOX_NOT_CONFIGURED',
+    'IMPORT_UNRESOLVED_EMAILS',
+    'INVALID_EXTRACTOR_VERSION',
+    'DATABASE_NOT_INITIALIZED',
+    'DATABASE_MIGRATION_FAILED',
+    'INVALID_WORKER_JSON',
+    'LIBRARY_SCAN_STOPPING',
+] as const
+
+export class ApplicationError extends Error {
+    constructor(
+        readonly appCode: (typeof applicationErrorCodes)[number],
+        message: string,
+    ) {
+        super(message)
+    }
+}
+
 export const USE_SAME_MESSAGE = Symbol('useSameMessage')
 
 export abstract class Exception extends Error {
@@ -24,5 +43,6 @@ export class FetchFailedException extends Exception {
         userFacingMessage: string | typeof USE_SAME_MESSAGE,
     ) {
         super(message, userFacingMessage)
+        this.cause = originalError
     }
 }

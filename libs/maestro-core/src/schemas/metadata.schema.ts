@@ -121,17 +121,20 @@ export type SongMetadataUpdate = z.infer<typeof songMetadataUpdateSchema>
 
 export const METADATA_PROTOCOL_VERSION = 1
 
-export type MetadataErrorCode =
-    | 'INVALID_REQUEST'
-    | 'UNKNOWN_METHOD'
-    | 'BUSY'
-    | 'FILE_NOT_FOUND'
-    | 'UNSUPPORTED_FORMAT'
-    | 'PARSE_FAILED'
-    | 'WRITE_FAILED'
-    | 'ARTWORK_CACHE_FAILED'
-    | 'CANCELLED'
-    | 'INTERNAL_ERROR'
+export const metadataErrorCodes = [
+    'INVALID_REQUEST',
+    'UNKNOWN_METHOD',
+    'BUSY',
+    'FILE_NOT_FOUND',
+    'UNSUPPORTED_FORMAT',
+    'NOT_AN_AUDIO_FILE',
+    'PARSE_FAILED',
+    'WRITE_FAILED',
+    'ARTWORK_CACHE_FAILED',
+    'CANCELLED',
+    'INTERNAL_ERROR',
+] as const
+export type MetadataErrorCode = (typeof metadataErrorCodes)[number]
 
 export interface MetadataProtocolError {
     code: MetadataErrorCode

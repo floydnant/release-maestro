@@ -198,7 +198,11 @@ describe('DiContainer', () => {
         await container.get(Resource)
 
         await container.destroyAll()
-        expect(report).toHaveBeenCalledWith(expect.stringContaining('Resource'), failure)
+        expect(report).toHaveBeenCalledWith(
+            '[main:dependency-injection] di.provider.destroy.failed',
+            expect.objectContaining({ errorName: 'Error' }),
+            expect.any(Error),
+        )
         expect(release).toHaveBeenCalledTimes(1)
         expect(cleanup).toHaveBeenCalledTimes(1)
     })

@@ -836,17 +836,15 @@ describe(FeedComponent.name, () => {
         expect(scrollCurrentTrackIntoView).toHaveBeenCalledTimes(1)
     })
 
-    it('reports the current track progress as a bounded percentage', () => {
-        const streamUrl = 'https://example.com/preview.mp3'
-        audioPlayer.currentUrl.set(streamUrl)
-        audioPlayer.duration.set(200)
+    it('keeps elapsed seconds within the progress range, including at a fractional track end', () => {
+        audioPlayer.duration.set(100.011)
         audioPlayer.playerTime.set(50)
-
-        expect(component.trackProgress(streamUrl)).toBe(25)
-
+        expect(component.playbackPosition()).toBe(50)
+        audioPlayer.playerTime.set(100.011)
+        expect(component.playbackPosition()).toBe(component.playbackDuration())
         audioPlayer.playerTime.set(300)
-
-        expect(component.trackProgress(streamUrl)).toBe(100)
-        expect(component.trackProgress('https://example.com/another-preview.mp3')).toBe(0)
+        expect(component.playbackPosition()).toBe(100.011)
+        audioPlayer.duration.set(0)
+        expect(component.playbackPosition()).toBe(0)
     })
 })

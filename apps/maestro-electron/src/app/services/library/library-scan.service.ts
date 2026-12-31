@@ -1,3 +1,4 @@
+import { ApplicationError } from '@release-maestro/core'
 import { coverArtUrl } from '../../cover-art-url'
 import {
     LibraryAlbumPreview,
@@ -10,6 +11,8 @@ import {
     LibraryScanTerminalError,
     LibraryScanTerminalResult,
     LibraryScanTrigger,
+    type MetadataErrorCode,
+    metadataErrorCodes,
     ipcOperations,
     toRendererEmitter,
 } from '@release-maestro/core'
@@ -17,6 +20,7 @@ import { BrowserWindow } from 'electron'
 import { PROVIDER_DESTROY } from '../../utils/dependency-injection.util'
 import { PersistentStore } from '../../utils/persistent-store.util'
 import { SettingsBackendService } from '../settings.backend.service'
+import { createMainLogger, scanContext } from '../../logging/logger'
 import { LibraryFoldersService } from './library-folders.service'
 import { LibraryBackendService } from './library.backend.service'
 
@@ -30,6 +34,7 @@ const BROADCAST_INTERVAL_MS = 200
 const SNAPSHOT_ALBUM_LIMIT = 200
 /** Cap on per-file failure *details*; the failure counts always stay exact. */
 const FAILURE_DETAIL_LIMIT = 1_000
+const log = createMainLogger('library-scan')
 
 export interface LibraryScanState extends Record<string, unknown> {
     lastScan?: LibraryLastScanInfo | null
@@ -80,7 +85,7 @@ export class LibraryScanService {
          */
         private readonly stateStore: PersistentStore<LibraryScanState>,
     ) {
-        console.log('[LibraryScanService] state store path:', this.stateStore.path)
+        log.debug('library.scan-state.loaded')
     }
 
     get isScanning(): boolean {
@@ -121,7 +126,8 @@ export class LibraryScanService {
         }
 
         // A queued takeover can resume after shutdown has cancelled the previous scan.
-        if (this.stopping) throw new Error('Library scan service is shutting down')
+        if (this.stopping)
+            throw new ApplicationError('LIBRARY_SCAN_STOPPING', 'Library scan service is shutting down')
 
         const configuredFolders = paths ?? this.settings.getSettings().library?.folders ?? []
         const status = this.newStatus(trigger, configuredFolders)
@@ -132,6 +138,16 @@ export class LibraryScanService {
             return status
         }
 
+        log.info('library.scan.started', {
+            scanId: status.scanId,
+            trigger,
+            folderCount: configuredFolders.length,
+        })
+
+        return scanContext.run(status.scanId, () => this.runScan(status, configuredFolders))
+    }
+
+    private async runScan(status: LibraryScanStatus, configuredFolders: string[]) {
         // Assigned before the first await: `isScanning` already reports this scan, so
         // a Cancel arriving during validation has to reach *this* scan's controller.
         this.abortController = new AbortController()
@@ -179,6 +195,7 @@ export class LibraryScanService {
         const failures: LibraryScanFileFailure[] = []
         let discoveryFailureCount = 0
         let readFailureCount = 0
+        const readCodes = new Map<MetadataErrorCode, number>()
 
         // A cancelled first scan leaves discovery rows behind. Only a completed
         // scan ends the initial import, even if it took several attempts.
@@ -219,7 +236,11 @@ export class LibraryScanService {
                             break
                         case 'itemError':
                             if (failureStage === 'discovery') discoveryFailureCount += 1
-                            else readFailureCount += 1
+                            else {
+                                readFailureCount += 1
+                                if (update.code && metadataErrorCodes.includes(update.code))
+                                    readCodes.set(update.code, (readCodes.get(update.code) ?? 0) + 1)
+                            }
                             status.failedFiles += 1
                             if (failures.length < FAILURE_DETAIL_LIMIT) {
                                 failures.push({
@@ -231,6 +252,13 @@ export class LibraryScanService {
                             }
                             break
                         case 'completed': {
+                            // Count known failures across the whole scan, even after the UI detail cap.
+                            for (const [errorCode, count] of readCodes)
+                                log.info('library.scan.read-errors', {
+                                    scanId: status.scanId,
+                                    errorCode,
+                                    count,
+                                })
                             // Move matching can reclassify newly discovered paths after deep read.
                             status.new = update.new ?? status.new
                             status.changed = update.changed ?? status.changed
@@ -241,6 +269,7 @@ export class LibraryScanService {
                                 readFailureCount,
                                 missing: update.missing ?? 0,
                                 artworkOnly: update.artworkOnly,
+                                moves: update.moves,
                                 error: null,
                             })
                             this.stateStore.set('lastScan', {
@@ -269,6 +298,7 @@ export class LibraryScanService {
                     // An aborted deep read surfaces as a stream error — report it as a cancellation.
                     const outcome: LibraryScanOutcome = signal.aborted ? 'cancelled' : 'failed'
                     this.finishScan(status, outcome, {
+                        cause: err,
                         failures,
                         discoveryFailureCount,
                         readFailureCount,
@@ -353,6 +383,8 @@ export class LibraryScanService {
             readFailureCount: number
             missing: number
             artworkOnly?: number
+            moves?: number
+            cause?: unknown
             error: LibraryScanTerminalError | null
         },
     ): void {
@@ -387,6 +419,34 @@ export class LibraryScanService {
             error: details.error,
         }
         status.terminal = terminal
+        const logFields = {
+            scanId: status.scanId,
+            trigger: status.trigger,
+            outcome,
+            durationMs: status.finishedAt - status.startedAt,
+            discovered: status.discovered,
+            imported: status.imported,
+            failedFiles: status.failedFiles,
+            new: status.new,
+            changed: status.changed,
+            unchanged: status.unchanged,
+            missing: details.missing,
+            refreshTotal: status.refreshTotal,
+            artworkOnly: details.artworkOnly ?? null,
+            moves: details.moves ?? 0,
+            discoveryFailureCount: details.discoveryFailureCount,
+            readFailureCount: details.readFailureCount,
+            coverFailureCount: status.coverFailureCount,
+            unavailableFolders: status.unavailableFolders.length,
+            ...(details.error && !details.cause
+                ? {
+                      errorCode: details.error.code,
+                  }
+                : {}),
+        }
+        if (outcome === 'failed') log.error('library.scan.finished', details.cause, logFields)
+        else if (status.failedFiles || status.coverFailureCount) log.warn('library.scan.finished', logFields)
+        else log.info('library.scan.finished', logFields)
         this.touch(status)
     }
 

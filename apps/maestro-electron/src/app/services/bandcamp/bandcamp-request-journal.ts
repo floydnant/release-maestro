@@ -1,14 +1,8 @@
 import type { Response } from 'undici'
 import { BandcampRequestGate, BandcampRequestPurpose } from './bandcamp-request-gate'
 
-/** The requests a snapshot lists, newest last. */
-const RECENT_ENTRIES = 20
 const WINDOW_SECONDS = 300
-const emptyCounts = () => ({
-    feed: { requests: 0, rateLimited: 0 },
-    import: { requests: 0, rateLimited: 0 },
-    preview: { requests: 0, rateLimited: 0 },
-})
+
 export type BandcampRequestDetails = {
     url: string
     purpose: BandcampRequestPurpose
@@ -38,52 +32,68 @@ const publicUrl = (url: string): string => {
     return parsed.origin + parsed.pathname
 }
 
+const emptyBucket = () => ({
+    starts: 0,
+    feedStarts: 0,
+    importStarts: 0,
+    previewStarts: 0,
+    feed429: 0,
+    import429: 0,
+    preview429: 0,
+})
+
 /** Local measurements of real requests. Query strings, cookie values and email content are excluded. */
 export class BandcampRequestJournal {
-    private entries: RequestEntry[] = []
+    private readonly seconds = new Map<number, ReturnType<typeof emptyBucket>>()
     private cacheHits = 0
-    private seconds = new Map<number, ReturnType<typeof emptyCounts>>()
 
-    private prune(now: number): void {
-        for (const timestamp of this.seconds.keys()) {
-            if (timestamp <= Math.floor(now / 1000) - WINDOW_SECONDS) this.seconds.delete(timestamp)
-        }
-    }
-
-    cacheHit(): void {
+    cacheHit() {
         this.cacheHits++
     }
 
+    rateLimited(purpose: BandcampRequestPurpose) {
+        this.bucket(Date.now())[`${purpose}429`]++
+    }
+
+    private bucket(time: number) {
+        const second = Math.floor(time / 1000)
+        let bucket = this.seconds.get(second)
+        if (!bucket) {
+            bucket = emptyBucket()
+            this.seconds.set(second, bucket)
+            for (const timestamp of this.seconds.keys()) {
+                if (timestamp <= second - WINDOW_SECONDS || timestamp > second) this.seconds.delete(timestamp)
+            }
+        }
+        return bucket
+    }
+
+    /** Only an opt-in console trace needs details about the current request. */
     start(
         { url, purpose, queuedAt, chainId, hop }: BandcampRequestDetails,
         gate: BandcampRequestGate['state'],
-    ): RequestEntry {
-        const entry: RequestEntry = {
+    ): RequestEntry | null {
+        const startedAt = Date.now()
+        const bucket = this.bucket(startedAt)
+        bucket.starts++
+        bucket[`${purpose}Starts`]++
+        if (process.env.RELEASE_MAESTRO_BANDCAMP_DIAGNOSTICS !== '1') return null
+        return {
             chainId,
             hop,
-            startedAt: Date.now(),
+            startedAt,
             purpose,
             url: publicUrl(url),
-            queueWaitMs: Date.now() - queuedAt,
+            queueWaitMs: startedAt - queuedAt,
             status: null,
             durationMs: null,
             retryAfter: null,
             gate,
         }
-        const second = Math.floor(entry.startedAt / 1000)
-        const counts = this.seconds.get(second) ?? emptyCounts()
-        counts[purpose].requests++
-        this.seconds.set(second, counts)
-        this.prune(entry.startedAt)
-        this.entries.push(entry)
-        if (this.entries.length > RECENT_ENTRIES) this.entries.shift()
-        return entry
     }
 
     response(entry: RequestEntry, response: Response): void {
         entry.status = response.status
-        const counts = this.seconds.get(Math.floor(entry.startedAt / 1000))
-        if (response.status === 429 && counts) counts[entry.purpose].rateLimited++
         entry.retryAfter = response.headers.get('Retry-After')
         const location = response.headers.get('Location')
         const destination = location ? URL.parse(location, entry.url) : null
@@ -99,33 +109,37 @@ export class BandcampRequestJournal {
     finish(entry: RequestEntry, error?: string): void {
         entry.durationMs = Date.now() - entry.startedAt
         if (error) entry.error = error
-        if (process.env.RELEASE_MAESTRO_BANDCAMP_DIAGNOSTICS === '1')
-            console.info('[Bandcamp request]', JSON.stringify(entry))
+        console.info('[Bandcamp request]', JSON.stringify(entry))
     }
 
-    snapshot(now = Date.now()) {
-        const counts = (windowMs: number) => {
-            const result = emptyCounts()
-            // One-second buckets keep counts bounded and independent of journal eviction.
-            for (const [second, counts] of this.seconds) {
-                if (second <= Math.floor((now - windowMs) / 1000)) continue
-                for (const purpose of ['feed', 'import', 'preview'] satisfies BandcampRequestPurpose[]) {
-                    result[purpose].requests += counts[purpose].requests
-                    result[purpose].rateLimited += counts[purpose].rateLimited
-                }
+    traffic(gate: BandcampRequestGate['state']) {
+        const second = Math.floor(Date.now() / 1000)
+        const minute = emptyBucket()
+        const five = emptyBucket()
+        for (const [timestamp, bucket] of this.seconds) {
+            if (timestamp > second || timestamp <= second - WINDOW_SECONDS) continue
+            for (const key of Object.keys(bucket) as (keyof typeof bucket)[]) {
+                if (timestamp > second - 60) minute[key] += bucket[key]
+                five[key] += bucket[key]
             }
-            return result
         }
         return {
-            recordedAt: now,
+            ...gate,
             cacheHits: this.cacheHits,
-            lastMinute: counts(60_000),
-            lastFiveMinutes: counts(300_000),
-            recent: this.entries.map(entry => ({ ...entry })),
+            startsLastMinute: minute.starts,
+            startsLastFiveMinutes: five.starts,
+            feedStartsLastMinute: minute.feedStarts,
+            importStartsLastMinute: minute.importStarts,
+            previewStartsLastMinute: minute.previewStarts,
+            feedStartsLastFiveMinutes: five.feedStarts,
+            importStartsLastFiveMinutes: five.importStarts,
+            previewStartsLastFiveMinutes: five.previewStarts,
+            feed429LastMinute: minute.feed429,
+            import429LastMinute: minute.import429,
+            preview429LastMinute: minute.preview429,
+            feed429LastFiveMinutes: five.feed429,
+            import429LastFiveMinutes: five.import429,
+            preview429LastFiveMinutes: five.preview429,
         }
-    }
-
-    rateLimited(gate: BandcampRequestGate['state']): void {
-        console.warn('[Bandcamp rate limit]', JSON.stringify({ ...gate, ...this.snapshot() }))
     }
 }

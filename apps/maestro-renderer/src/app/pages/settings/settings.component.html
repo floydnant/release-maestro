@@ -52,6 +52,9 @@
                     </li>
                 </ul>
             </div>
+            @if (electron.isElectron) {
+                <app-log-folder-actions [api]="electron.api" />
+            }
             @if (showDevelopmentSettings) {
                 <div hlmSidebarGroup class="px-0">
                     <div hlmSidebarGroupLabel id="settings-group-development">Development</div>

@@ -43,6 +43,7 @@ describe('BandcampHttpClient', () => {
     })
 
     it('keeps real feed fetches immediate when a long import fills the five-minute window', async () => {
+        const info = jest.spyOn(console, 'info').mockImplementation()
         const imports = Array.from({ length: 150 }, (_, index) =>
             client.get(`${firstUrl}-${index}`, { purpose: 'import' }),
         )
@@ -63,6 +64,36 @@ describe('BandcampHttpClient', () => {
         await jest.advanceTimersByTimeAsync(1)
         await expect(nextImport).resolves.toMatchObject({ html: 'OK' })
         expect(fetchMock).toHaveBeenCalledTimes(156)
+        expect(info).toHaveBeenCalledWith(
+            '[main:bandcamp] bandcamp.http.wait-ended',
+            expect.objectContaining({
+                purpose: 'import',
+                queueWaitMs: 241000,
+                windowLimit: 150,
+                startsLastMinute: 1,
+            }),
+        )
+    })
+
+    it('reports a slow admission resolved from cache without counting another HTTP request', async () => {
+        const info = jest.spyOn(console, 'info').mockImplementation()
+        const release = client.holdFeedPriority()
+        const waiting = client.get(firstUrl, { purpose: 'import' })
+        await client.get(firstUrl)
+        await jest.advanceTimersByTimeAsync(6000)
+        release()
+        await jest.advanceTimersByTimeAsync(2000)
+        await expect(waiting).resolves.toMatchObject({ html: 'OK' })
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect(info).toHaveBeenCalledWith(
+            '[main:bandcamp] bandcamp.http.wait-ended',
+            expect.objectContaining({
+                queueWaitMs: 8000,
+                cacheHit: true,
+                startsLastMinute: 1,
+                windowStarts: 2,
+            }),
+        )
     })
 
     it('stops a repeated custom-domain redirect before requesting the same page again', async () => {
@@ -103,6 +134,8 @@ describe('BandcampHttpClient', () => {
     })
 
     it('keeps imports waiting through increasing cooldowns until cancellation', async () => {
+        const info = jest.spyOn(console, 'info').mockImplementation()
+        const startedAt = Date.now()
         fetchMock.mockImplementation(async () => new Response(null, { status: 429 }))
         const controller = new AbortController()
         const result = client
@@ -110,6 +143,14 @@ describe('BandcampHttpClient', () => {
             .catch(error => error)
         await jest.advanceTimersByTimeAsync(32_000)
         expect(fetchMock).toHaveBeenCalledTimes(2)
+        expect(info).toHaveBeenCalledWith(
+            '[main:bandcamp] bandcamp.http.wait-ended',
+            expect.objectContaining({
+                queueWaitMs: 32_000,
+                cooldownUntil: startedAt + 30_000,
+                cacheHit: false,
+            }),
+        )
         await jest.advanceTimersByTimeAsync(62_000)
         expect(fetchMock).toHaveBeenCalledTimes(3)
         await expect(client.get(secondUrl)).rejects.toBeInstanceOf(BandcampApiRateLimitedException)
@@ -122,6 +163,7 @@ describe('BandcampHttpClient', () => {
     })
 
     it('honors a long Retry-After without waiting indefinitely or retrying early', async () => {
+        const warnings = jest.spyOn(console, 'warn').mockImplementation()
         fetchMock.mockResolvedValueOnce(
             new Response(null, { status: 429, headers: { 'Retry-After': '3600' } }),
         )
@@ -129,6 +171,17 @@ describe('BandcampHttpClient', () => {
             retryAt: new Date('2026-10-22T11:00:00Z'),
             userFacingMessage: expect.stringContaining('Bandcamp is limiting requests'),
         })
+        expect(warnings).toHaveBeenCalledWith(
+            '[main:bandcamp] bandcamp.http.rate-limited',
+            expect.objectContaining({
+                httpStatus: 429,
+                retryAfterMs: 3600000,
+                startsLastMinute: 1,
+                startsLastFiveMinutes: 1,
+                windowLimit: 112,
+            }),
+        )
+        expect(JSON.stringify(warnings.mock.calls)).not.toContain('one.bandcamp.com')
         await jest.advanceTimersByTimeAsync(3_599_999)
         expect(fetchMock).toHaveBeenCalledTimes(1)
         await jest.advanceTimersByTimeAsync(1)

@@ -4,6 +4,9 @@
     "sourceRoot": "apps/maestro-electron/src",
     "projectType": "application",
     "tags": ["runtime:main"],
+    "namedInputs": {
+        "buildRevision": [{ "runtime": "node apps/maestro-electron/build-revision.cjs" }]
+    },
     "targets": {
         "build": {
             "executor": "nx:noop",
@@ -12,7 +15,7 @@
         "build-app": {
             "executor": "nx-electron:build",
             "cache": true,
-            "inputs": ["production", "^production", "{workspaceRoot}/package.json"],
+            "inputs": ["buildRevision", "production", "^production", "{workspaceRoot}/package.json"],
             "outputs": ["{options.outputPath}"],
             "dependsOn": ["^build"],
             "options": {
@@ -43,7 +46,7 @@
         "build-e2e": {
             "executor": "nx-electron:build",
             "cache": true,
-            "inputs": ["production", "^production", "{workspaceRoot}/package.json"],
+            "inputs": ["buildRevision", "production", "^production", "{workspaceRoot}/package.json"],
             "outputs": ["{options.outputPath}"],
             "dependsOn": ["^build", "metadata-engine:build"],
             "options": {
@@ -70,10 +73,12 @@
         },
         "package": {
             "inputs": [
+                "buildRevision",
                 "default",
                 "^default",
                 "{workspaceRoot}/package.json",
-                "{workspaceRoot}/electron-builder.json"
+                "{workspaceRoot}/electron-builder.json",
+                "{workspaceRoot}/docs/diagnostics/README.md"
             ],
             "dependsOn": [
                 "maestro-renderer:build",
@@ -92,7 +97,7 @@
                     {
                         "from": "maestro-renderer/browser",
                         "to": "maestro-renderer",
-                        "filter": ["**/*"]
+                        "filter": ["**/*", "!**/*.map"]
                     }
                 ],
                 "prepackageOnly": true,
@@ -101,10 +106,12 @@
         },
         "make": {
             "inputs": [
+                "buildRevision",
                 "default",
                 "^default",
                 "{workspaceRoot}/package.json",
-                "{workspaceRoot}/electron-builder.json"
+                "{workspaceRoot}/electron-builder.json",
+                "{workspaceRoot}/docs/diagnostics/README.md"
             ],
             "dependsOn": [
                 "maestro-renderer:build",
@@ -124,7 +131,7 @@
                     {
                         "from": "maestro-renderer/browser",
                         "to": "maestro-renderer",
-                        "filter": ["**/*"]
+                        "filter": ["**/*", "!**/*.map"]
                     }
                 ]
             },

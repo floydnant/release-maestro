@@ -143,6 +143,9 @@ const defaultScenario = (): RendererScenario => ({
         'window-minimize': { kind: 'resolve' },
         'window-toggle-maximize': { kind: 'resolve', value: false },
         'window-close': { kind: 'resolve' },
+        'diagnostics:log': { kind: 'resolve' },
+        'diagnostics:open-folder': { kind: 'resolve' },
+        'diagnostics:copy-folder-path': { kind: 'resolve' },
         'get-app-version': { kind: 'resolve', value: '0.0.0-scenario' },
         'open-url': { kind: 'resolve' },
         // A configured library keeps the onboarding route guard from redirecting

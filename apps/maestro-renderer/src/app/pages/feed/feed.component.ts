@@ -49,6 +49,7 @@ import { ElectronService } from '../../core/services'
 import { WebAudioPlayer } from '../../core/services/audio-player.service'
 import { SettingsService } from '../../core/settings/settings.service'
 import { FeedService } from '../../core/services/feed.service'
+import { createRendererLogger } from '../../core/logging/logger'
 import { IconComponent } from '../../shared/components/icon/icon.component'
 import { ProgressRingComponent } from '../../shared/components/progress-ring/progress-ring.component'
 import { IntersectionDirective } from '../../shared/directives/intersection.directive'
@@ -78,6 +79,7 @@ import { ReleaseLinksComponent } from './release-links.component'
 import { ReleaseLoadStatusComponent } from './release-load-status.component'
 
 const SEEK_BY_SECONDS = 30
+const log = createRendererLogger('feed')
 
 const getUserFacingErrorMessage = (error: unknown) => {
     if (typeof error == 'string') return error
@@ -295,10 +297,7 @@ export class FeedComponent {
             const items = await this.feedService.loadFeed(0, itemCountToFetch, [...this.loadedFeedItemIds])
             const newItems = items.filter(item => !this.loadedFeedItemIds.has(item.id))
             if (items.length != newItems.length) {
-                console.warn(
-                    'Duplicate feed items detected:',
-                    items.filter(item => this.loadedFeedItemIds.has(item.id)),
-                )
+                log.warn('feed.items.duplicate', { count: items.length - newItems.length })
             }
             newItems.forEach(item => this.loadedFeedItemIds.add(item.id))
 
@@ -313,7 +312,7 @@ export class FeedComponent {
                 emptyReason: (await this.feedService.hasFeed()) ? 'caught-up' : 'not-set-up',
             }
         } catch (error) {
-            console.error('Error loading feed state', error)
+            log.error('feed.page.failed', error)
 
             return {
                 ...state,
@@ -329,7 +328,7 @@ export class FeedComponent {
         const reloaded = await this.feedService.reloadFeedItems(ids).then(
             items => new Map(items.map(item => [item.id, item])),
             (error: unknown) => {
-                console.error('Error reloading releases', ids, error)
+                log.error('feed.retry.failed', error, { count: ids.length })
                 const failure = { message: getUserFacingErrorMessage(error) || 'Failed to load' }
                 return new Map(
                     state.items
@@ -370,7 +369,7 @@ export class FeedComponent {
             concatMap(urls =>
                 from(this.feedService.loadLinkPreviews(urls)).pipe(
                     catchError((error: unknown) => {
-                        console.warn('Failed to load link previews', urls, error)
+                        log.error('feed.preview.failed', error, { count: urls.length })
                         return of({})
                     }),
                 ),
@@ -430,7 +429,7 @@ export class FeedComponent {
                     (announcedTrackIndex !== null && tracks[announcedTrackIndex]?.streamUrl) ||
                     tracks.find(track => track.streamUrl)?.streamUrl
                 if (!streamUrl) {
-                    console.warn('No stream URL found for release:', feedItem)
+                    log.warn('feed.release.missing-stream', { itemId: feedItem.id })
                 } else {
                     // @TODO: also check if a different track but from the same feed item is playing
                     if (this.audioPlayer.currentUrl() == streamUrl) {
@@ -468,7 +467,7 @@ export class FeedComponent {
                 emailId: feedItem.data.emailId,
                 isSnoozed: this.isSnoozed(feedItem),
             })
-            .catch(err => console.error(`Failed to mark feed item ${feedItem.id} as viewed:`, err))
+            .catch(err => log.error('feed.view.failed', err, { itemId: feedItem.id }))
     }
     viewedFeedItems = new Set<string>()
     private readonly snoozedEmails = signal<ReadonlyMap<string, string>>(new Map())
@@ -482,7 +481,6 @@ export class FeedComponent {
         event?.preventDefault()
         const currentFeedItem = this.getFeedItems()[this.currentFeedIndex()]
         if (!currentFeedItem) {
-            console.warn('No current feed item to snooze')
             return
         }
 
@@ -543,14 +541,16 @@ export class FeedComponent {
         return streamUrl != null && streamUrl == this.audioPlayer.currentUrl()
     }
 
-    trackProgress(streamUrl: string | null) {
-        if (!this.isCurrentTrack(streamUrl)) return 0
-
+    // Keep progress in seconds. A percentage round trip can exceed the
+    // duration by a fraction of a millisecond and fail the control's range check.
+    readonly playbackDuration = computed(() => {
         const duration = this.audioPlayer.duration()
-        if (!Number.isFinite(duration) || duration <= 0) return 0
-
-        return Math.min(Math.max((this.audioPlayer.playerTime() / duration) * 100, 0), 100)
-    }
+        return Number.isFinite(duration) && duration > 0 ? duration : 0
+    })
+    readonly playbackPosition = computed(() => {
+        const seconds = this.audioPlayer.playerTime()
+        return Number.isFinite(seconds) ? Math.min(Math.max(seconds, 0), this.playbackDuration()) : 0
+    })
 
     @HostListener('document:keydown.ArrowDown', ['$event'])
     @HostListener('document:keydown.J', ['$event'])
@@ -559,7 +559,6 @@ export class FeedComponent {
 
         const currentFeedItem = this.getFeedItems()[this.currentFeedIndex()]
         if (!currentFeedItem) {
-            console.log('No current feed item')
             return
         }
         if (currentFeedItem.type == 'BANDCAMP.TRALBUM') {
@@ -567,14 +566,12 @@ export class FeedComponent {
                 track => track.streamUrl == this.audioPlayer.currentUrl(),
             )
             if (currentPlayingTrackIndex == -1) {
-                console.log('No current playing track')
                 return
             }
             const nextPlayableTrack = currentFeedItem.data.tracks.find(
                 (track, index) => index > currentPlayingTrackIndex && !!track.streamUrl,
             )
             if (!nextPlayableTrack) {
-                console.log('No next track to play, scrolling down')
                 this.scrollDown()
                 return
             }
@@ -597,7 +594,6 @@ export class FeedComponent {
 
         const currentFeedItem = this.getFeedItems()[this.currentFeedIndex()]
         if (!currentFeedItem) {
-            console.warn('No current feed item')
             return
         }
         if (currentFeedItem.type == 'BANDCAMP.TRALBUM') {
@@ -605,7 +601,6 @@ export class FeedComponent {
                 track => track.streamUrl == this.audioPlayer.currentUrl(),
             )
             if (currentPlayingTrackIndex == -1) {
-                console.log('No current playing track')
                 return
             }
 
@@ -617,7 +612,6 @@ export class FeedComponent {
                 }
             }
             if (prevPlayableTrackIndex == -1) {
-                console.log('No prev track to play, scrolling up')
                 this.scrollUp()
                 return
             }
@@ -635,17 +629,16 @@ export class FeedComponent {
 
         const currentFeedItem = this.getFeedItems()[this.currentFeedIndex()]
         if (!currentFeedItem) {
-            console.warn('No current feed item to open in browser')
             return
         }
         if (currentFeedItem.type == 'BANDCAMP.TRALBUM') {
             const url = currentFeedItem.data.releaseUrl
             if (!url) {
-                console.warn('No current release url')
+                log.warn('feed.release.missing-url', { itemId: currentFeedItem.id })
                 return
             }
             this.electronService.openUrl(url).catch(err => {
-                console.error('Failed to open url in browser:', err)
+                log.error('feed.release.open-url.failed', err, { itemId: currentFeedItem.id })
             })
         } else {
             assertUnreachable(currentFeedItem.type, `Unhandled feed item type:`)
@@ -655,7 +648,6 @@ export class FeedComponent {
     scrollCurrentTrackIntoView() {
         const currentFeedItem = this.getFeedItems()[this.currentFeedIndex()]
         if (!currentFeedItem) {
-            console.log('No current feed item')
             return
         }
         if (currentFeedItem.type == 'BANDCAMP.TRALBUM') {
@@ -663,7 +655,6 @@ export class FeedComponent {
                 track => track.streamUrl == this.audioPlayer.currentUrl(),
             )
             if (currentPlayingTrackIndex == -1) {
-                console.log('No current playing track')
                 return
             }
             const currentTrackElement = this.feedEntries()[
@@ -675,7 +666,7 @@ export class FeedComponent {
                     const trackRect = currentTrackElement.getBoundingClientRect()
                     const parentRect = currentTrackElement?.parentElement?.getBoundingClientRect()
                     if (!parentRect) {
-                        console.warn('Parent element not found for current track element')
+                        log.warn('feed.track.parent-missing')
                     }
 
                     const isVisible =
@@ -685,7 +676,7 @@ export class FeedComponent {
                     }
                 }, 100)
             } else {
-                console.warn('Current track element not found in the DOM')
+                log.warn('feed.track.element-missing')
             }
         } else {
             assertUnreachable(currentFeedItem.type, `Unhandled feed item type:`)

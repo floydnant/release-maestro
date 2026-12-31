@@ -3,6 +3,7 @@ import { NgIcon, provideIcons } from '@ng-icons/core'
 import {
     octCheckCircleFill,
     octCheck,
+    octCopy,
     octChevronDown,
     octGear,
     octChevronLeft,
@@ -37,6 +38,7 @@ import { semanticColor, SemanticColorIdentifier } from '../../design-tokens.gene
 
 const icons = {
     check: octCheck,
+    copy: octCopy,
     chevronDown: octChevronDown,
     settings: octGear,
     chevronUp: octChevronUp,

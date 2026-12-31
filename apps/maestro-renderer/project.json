@@ -32,6 +32,12 @@
             },
             "configurations": {
                 "production": {
+                    "sourceMap": {
+                        "scripts": true,
+                        "styles": false,
+                        "hidden": true,
+                        "sourcesContent": false
+                    },
                     "optimization": {
                         "scripts": true,
                         "styles": { "minify": true, "inlineCritical": false }

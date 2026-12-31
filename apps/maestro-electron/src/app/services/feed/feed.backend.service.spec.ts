@@ -248,6 +248,7 @@ describe('FeedBackendService email import', () => {
     )
 
     it.each([200, 404])('keeps a custom redirect to an unreadable Bandcamp album (HTTP %i)', async status => {
+        const info = jest.spyOn(console, 'info').mockImplementation()
         const custom = 'https://label.example/album/alias'
         const target = fansBoughtMusicFeedItem.data.tralbumUrl
         const fetchMock = jest
@@ -268,6 +269,13 @@ describe('FeedBackendService email import', () => {
             emails$.next(releasePacket('2026-10-02T10:00:00Z', custom))
             emails$.complete()
             expect((await updates).at(-1)).toMatchObject({ phase: 'completed' })
+            expect(info).toHaveBeenCalledWith(
+                '[main:feed] feed.import.grouping',
+                expect.objectContaining({
+                    malformedFallbacks: status === 200 ? 1 : 0,
+                    permanentHttpFallbacks: status === 404 ? 1 : 0,
+                }),
+            )
             await feedRepository.ingestFeedItems([fansBoughtMusicFeedItem])
             expect(
                 await feedRepository.listFeedItems({
@@ -282,6 +290,7 @@ describe('FeedBackendService email import', () => {
                 },
             ])
         } finally {
+            info.mockRestore()
             fetchMock.mockRestore()
         }
     })
@@ -541,6 +550,7 @@ describe('FeedBackendService email import', () => {
     })
 
     it('carries completed emails into finishing and advances only after the next batch is saved', async () => {
+        const info = jest.spyOn(console, 'info').mockImplementation()
         let finishSaving = () => {}
         const saving = new Promise<void>(resolve => (finishSaving = resolve))
         const ingest = feedRepository.ingestFeedItems.bind(feedRepository)
@@ -551,7 +561,7 @@ describe('FeedBackendService email import', () => {
         })
         const { updates, reported } = await runImport()
         // Skipped and unrelated emails still count as handled, even when they produce no releases.
-        emails$.next({ current: 1, total: 100, email: null })
+        emails$.next({ current: 1, total: 100, email: null, skipReason: 'missingHtml' })
         for (let current = 2; current <= 50; current++)
             emails$.next(packet('2026-10-01T21:40:12', current, 100))
         await new Promise<void>(resolve => setImmediate(resolve))
@@ -572,6 +582,18 @@ describe('FeedBackendService email import', () => {
             { phase: 'finishing', current: 100, total: 100 },
         ])
         expect(reported.at(-1)).toMatchObject({ phase: 'completed', totalProcessed: 100, skippedEmails: 1 })
+        expect(info).toHaveBeenCalledWith(
+            '[main:feed] feed.import.progress',
+            expect.objectContaining({
+                processed: 100,
+                total: 100,
+                skipped: 1,
+                missingHtml: 1,
+                unrecognized: 99,
+            }),
+        )
+        expect(JSON.stringify(info.mock.calls)).not.toContain('Not a Bandcamp notification')
+        info.mockRestore()
         await expect(feedRepository.getEmailImportCheckpoint('APPLE_MAIL', 'Bandcamp')).resolves.toBeNull()
     })
 
@@ -759,6 +781,63 @@ describe('FeedBackendService email import', () => {
                 newlyImported: 1,
             }),
         )
+    })
+
+    it('keeps safe retry and terminal lookup causes after request details expire', async () => {
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask'] })
+        const warn = jest.spyOn(console, 'warn').mockImplementation()
+        try {
+            const url = 'https://other.bandcamp.com/track/second?token=private'
+            scrapeTralbumInfo
+                .mockRejectedValueOnce(
+                    new FetchFailedException(
+                        'Failed to fetch page',
+                        url,
+                        new DOMException(
+                            'Request timed out at https://private.test/?token=private',
+                            'TimeoutError',
+                        ),
+                        'Retry',
+                    ),
+                )
+                .mockRejectedValueOnce(
+                    new FetchFailedException(
+                        'Failed to fetch page',
+                        url,
+                        new TypeError('fetch failed', { cause: { code: 'ENOTFOUND', hostname: 'private' } }),
+                        'Retry',
+                    ),
+                )
+                .mockRejectedValue(new BandcampApiFailedToFetchTralbumException(url, 503))
+            const { updates } = await runImport()
+            emails$.next({ current: 1, total: 1, email: fansBoughtMusicEmail })
+            emails$.complete()
+            await jest.advanceTimersByTimeAsync(1500)
+            expect((await updates).at(-1)?.phase).toBe('error')
+            expect(warn).toHaveBeenCalledWith(
+                '[main:feed] feed.lookup.retry',
+                expect.objectContaining({
+                    attempt: 1,
+                    errorMessage: 'Failed to fetch page',
+                    causeName: 'TimeoutError',
+                }),
+                expect.anything(),
+            )
+            expect(warn).toHaveBeenCalledWith(
+                '[main:feed] feed.lookup.retry',
+                expect.objectContaining({ attempt: 2, causeName: 'TypeError', errorCode: 'ENOTFOUND' }),
+                expect.anything(),
+            )
+            expect(warn).toHaveBeenCalledWith(
+                '[main:feed] feed.lookup.failed',
+                expect.objectContaining({ httpStatus: 503 }),
+                expect.anything(),
+            )
+            expect(JSON.stringify(warn.mock.calls.map(call => call[1]))).not.toMatch(/private|bandcamp\.com/i)
+        } finally {
+            warn.mockRestore()
+            jest.useRealTimers()
+        }
     })
 
     it('retries a temporary network lookup failure before completing the import', async () => {
@@ -1137,6 +1216,7 @@ describe('FeedBackendService email import', () => {
     )
 
     it('imports no releases from a fan notification without release links', async () => {
+        const info = jest.spyOn(console, 'info').mockImplementation()
         const { updates } = await runImport()
         emails$.next({ current: 1, total: 1, email: { ...fansBoughtMusicEmail, htmlBody: '' } })
         emails$.complete()
@@ -1146,6 +1226,14 @@ describe('FeedBackendService email import', () => {
             totalImported: 0,
             newlyImported: 0,
         })
+        expect(info).toHaveBeenCalledWith(
+            '[main:feed] feed.import.grouping',
+            expect.objectContaining({ unrecognized: 0, purchaseEmailsWithoutLinks: 1 }),
+        )
+        info.mockRestore()
+        await expect(
+            feedRepository.getEmailImportCheckpoint('APPLE_MAIL', 'Bandcamp'),
+        ).resolves.toBeInstanceOf(Date)
         expect(
             await feedRepository.listFeedItems({
                 index: 0,
@@ -1343,12 +1431,25 @@ describe('FeedBackendService email import', () => {
 
     it('does not checkpoint a failed import', async () => {
         const { updates } = await runImport()
+        const errorLog = jest.spyOn(console, 'error').mockImplementation()
+        const mailError = Object.assign(new Error('Can’t get mailbox "Private purchases". (-1728)'), {
+            code: 'APPLE_MAIL_EXPORT_FAILED',
+        })
 
         emails$.next(packet('2026-10-01T21:40:12'))
-        emails$.error(new Error('Mail got an error'))
+        emails$.error(mailError)
 
-        await expect(updates).resolves.toContainEqual(expect.objectContaining({ phase: 'error' }))
+        await expect(updates).resolves.toContainEqual(
+            expect.objectContaining({ phase: 'error', errorMessage: mailError.message }),
+        )
         await expect(feedRepository.getEmailImportCheckpoint('APPLE_MAIL', 'Bandcamp')).resolves.toBeNull()
+        expect(errorLog).toHaveBeenCalledWith(
+            '[main:feed] feed.import.pipeline.failed',
+            expect.objectContaining({ errorCode: 'APPLE_MAIL_EXPORT_FAILED' }),
+            mailError,
+        )
+        expect(JSON.stringify(errorLog.mock.calls.map(call => call[1]))).not.toContain('Private purchases')
+        errorLog.mockRestore()
     })
 
     it('completes with saved successes while retaining the checkpoint after skipped emails', async () => {
@@ -1356,7 +1457,7 @@ describe('FeedBackendService email import', () => {
         await feedRepository.advanceEmailImportCheckpoint('APPLE_MAIL', 'Bandcamp', checkpoint)
         const { updates } = await runImport()
 
-        emails$.next({ current: 1, total: 2, email: null })
+        emails$.next({ current: 1, total: 2, email: null, skipReason: 'scriptFailures' })
         emails$.next(releasePacket('2026-10-01T21:40:12', 'https://test.bandcamp.com/album/first'))
         emails$.complete()
 
@@ -1386,7 +1487,7 @@ describe('FeedBackendService email import', () => {
         const recovered = releasePacket('2026-09-29T08:00:00', 'https://test.bandcamp.com/album/recovered')
         const { updates } = await runImport()
         emails$.next(first)
-        emails$.next({ current: 2, total: 2, email: null })
+        emails$.next({ current: 2, total: 2, email: null, skipReason: 'scriptFailures' })
         emails$.complete()
         await updates
 
@@ -1414,8 +1515,8 @@ describe('FeedBackendService email import', () => {
 
     it('completes normally and leaves all skipped emails for the next import', async () => {
         const { updates } = await runImport()
-        emails$.next({ current: 1, total: 2, email: null })
-        emails$.next({ current: 2, total: 2, email: null })
+        emails$.next({ current: 1, total: 2, email: null, skipReason: 'scriptFailures' })
+        emails$.next({ current: 2, total: 2, email: null, skipReason: 'scriptFailures' })
         emails$.complete()
 
         await expect(updates).resolves.toContainEqual({

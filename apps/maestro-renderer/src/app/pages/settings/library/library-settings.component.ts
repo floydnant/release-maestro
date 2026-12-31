@@ -23,6 +23,9 @@ import {
     formatTrackCount,
     splitPathBaseName,
 } from '../../../shared/utils/formatting.utils'
+import { createRendererLogger } from '../../../core/logging/logger'
+
+const log = createRendererLogger('library-settings')
 
 const OUTCOME_LABELS: Record<LibraryScanTerminalResult['outcome'], string> = {
     completed: 'Completed',
@@ -226,7 +229,7 @@ export class LibrarySettingsComponent {
             }
             if (folders.length > 0) await this.library.startScan('manual')
         } catch (error) {
-            console.error('Failed to save library folders or start a scan:', error)
+            log.error(saving ? 'library.folders.save.failed' : 'library.scan.start.failed', error)
             this.actionError.set(
                 saving ? 'Could not save your library folders.' : 'Could not start the library scan.',
             )

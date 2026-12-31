@@ -39,9 +39,41 @@ const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 const EXTRACTOR_VERSION: &str = env!("EXTRACTOR_VERSION");
 const DEFAULT_PRESCAN_BATCH_SIZE: usize = 200;
 
+fn diagnostic_time() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+}
+
+fn diagnostic(level: &str, event: &str, request_id: Option<&str>) {
+    let time = diagnostic_time();
+    let record = json!({"level":level, "time":time, "event":event, "requestId":request_id});
+    // A disconnected log pipe must never affect the protocol.
+    let _ = writeln!(std::io::stderr().lock(), "{record}");
+}
+
+fn install_panic_diagnostics() {
+    let original = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info.location();
+        let file = location.and_then(|loc| Path::new(loc.file()).file_name()?.to_str());
+        let record = json!({
+            "level": "error", "event": "engine.panic", "time": diagnostic_time(), "requestId": null,
+            "module": file.unwrap_or("unknown"), "lineNumber": location.map_or(0, |loc| loc.line()),
+            "columnNumber": location.map_or(0, |loc| loc.column()),
+        });
+        let _ = writeln!(std::io::stderr().lock(), "{record}");
+        // Preserve the original payload/backtrace for stderr only.
+        original(info);
+    }));
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    for arg in &args {
+    install_panic_diagnostics();
+    let mut args = std::env::args().skip(1);
+    let mut debug = false;
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => return print_help(),
             "--version" | "-V" => {
@@ -50,12 +82,13 @@ fn main() {
             }
             // Accepted no-op flags. The worker always speaks JSONL over stdio.
             "--jsonl" => {}
-            other if other.starts_with("--log-level") => {}
-            other => eprintln!("Ignoring unknown argument: {other}"),
+            "--log-level" => debug = args.next().as_deref() == Some("debug"),
+            _ => diagnostic("warn", "engine.unknown-argument", None),
         }
     }
 
-    run_loop();
+    diagnostic("info", "engine.started", None);
+    run_loop(debug);
 }
 
 fn print_help() {
@@ -87,8 +120,8 @@ impl Emitter {
     fn write_line(&self, value: &impl serde::Serialize) {
         let line = match serde_json::to_string(value) {
             Ok(line) => line,
-            Err(error) => {
-                eprintln!("Failed to serialize protocol message: {error}");
+            Err(_) => {
+                diagnostic("error", "protocol.serialize-failed", None);
                 return;
             }
         };
@@ -169,7 +202,7 @@ struct ActiveOp {
     handle: JoinHandle<()>,
 }
 
-fn run_loop() {
+fn run_loop(debug: bool) {
     let emitter = Emitter::new();
     let stdin = std::io::stdin();
     let mut active: Option<ActiveOp> = None;
@@ -177,8 +210,8 @@ fn run_loop() {
     for line in stdin.lock().lines() {
         let line = match line {
             Ok(line) => line,
-            Err(error) => {
-                eprintln!("stdin read error: {error}");
+            Err(_) => {
+                diagnostic("error", "protocol.stdin-read-failed", None);
                 break;
             }
         };
@@ -198,6 +231,9 @@ fn run_loop() {
             }
         };
 
+        if debug {
+            diagnostic("debug", "protocol.request-received", Some(&request.id));
+        }
         // Reap a finished scan so a new operation isn't wrongly rejected as BUSY.
         if active
             .as_ref()
@@ -295,7 +331,7 @@ fn handle_read_file(emitter: &Emitter, request: Request) {
             ));
         }
     };
-    ensure_cache_dir(&params.cover_art_cache_dir);
+    ensure_cache_dir(&params.cover_art_cache_dir, &request.id);
 
     match read_song_metadata_v2(Path::new(&params.path), params.cover_art_cache_dir) {
         Ok(song) => match serde_json::to_value(&song) {
@@ -322,7 +358,7 @@ fn handle_write_tags(emitter: &Emitter, request: Request) {
             ));
         }
     };
-    ensure_cache_dir(&params.cover_art_cache_dir);
+    ensure_cache_dir(&params.cover_art_cache_dir, &request.id);
 
     match update_song_metadata(&params.path, params.update, params.cover_art_cache_dir) {
         Ok(song) => match serde_json::to_value(&song) {
@@ -505,7 +541,7 @@ fn run_read_files(
     cancel: Arc<AtomicBool>,
     finished: Arc<AtomicBool>,
 ) {
-    ensure_cache_dir(&params.cover_art_cache_dir);
+    ensure_cache_dir(&params.cover_art_cache_dir, &id);
     let total = params.paths.len();
     let mut count = 0usize;
 
@@ -601,7 +637,7 @@ fn run_scan(
     cancel: Arc<AtomicBool>,
     finished: Arc<AtomicBool>,
 ) {
-    ensure_cache_dir(&params.cover_art_cache_dir);
+    ensure_cache_dir(&params.cover_art_cache_dir, &id);
 
     // Collect the file list up front so progress events can report a total.
     let mut files: Vec<PathBuf> = Vec::new();
@@ -713,8 +749,12 @@ fn prescan_fact(path: &Path, metadata: &std::fs::Metadata) -> Option<PrescanFile
     })
 }
 
-fn ensure_cache_dir(dir: &str) {
-    if let Err(error) = std::fs::create_dir_all(dir) {
-        eprintln!("Failed to create cover art cache dir '{dir}': {error}");
+fn ensure_cache_dir(dir: &str, request_id: &str) {
+    if std::fs::create_dir_all(dir).is_err() {
+        diagnostic(
+            "error",
+            "metadata.cover-art.cache-dir-failed",
+            Some(request_id),
+        );
     }
 }

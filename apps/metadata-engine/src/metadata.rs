@@ -935,15 +935,14 @@ pub fn read_song_metadata_cancellable(
     let cover_path = tagged_file
         .primary_tag()
         .and_then(|tag| tag.pictures().first())
-        .map(|cover| {
+        .and_then(|cover| {
             let file_ext: Option<&str> = cover.mime_type().and_then(|mime| {
                 ImageFormat::from_lofty_mimetype(mime.clone()).map(|format| format.extension())
             });
             if file_ext.is_none() {
-                eprintln!(
-                    "Unsupported or missing MIME type for cover art: {:?}",
-                    cover.mime_type()
-                );
+                // Warn once per worker, even when an album repeats the same artwork.
+                static WARNED: std::sync::Once = std::sync::Once::new();
+                WARNED.call_once(|| crate::diagnostic("warn", "metadata.cover-art.unsupported", None));
                 return None;
             }
 
@@ -976,7 +975,6 @@ pub fn read_song_metadata_cancellable(
             }
             Some(cover_path)
         })
-        .flatten()
         .or_else(|| {
             Path::new(&path)
                 .parent()

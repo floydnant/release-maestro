@@ -18,9 +18,14 @@ export type Email = z.infer<typeof emailSchema>
 export type EmailImportStreamPacket = {
     current: number
     total: number
-    /** Null when this message could not be exported or read after retrying. */
-    email: Email | null
-}
+} & (
+    | { email: Email; skipReason?: never }
+    | {
+          email: null
+          skipReason:
+              'scriptFailures' | 'dataReadFailures' | 'missingHtml' | 'htmlReadFailures' | 'invalidEmails'
+      }
+)
 
 /**
  * What started an import. An `auto` import runs on app start or window focus when the last one is
